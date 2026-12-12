@@ -1,10 +1,14 @@
 import "server-only";
 import { z } from "zod";
 import { db } from "@/server/db";
+import { AppError } from "@/server/lib/errors";
 import { getSetting } from "@/server/lib/settings";
 import { normalizeWhatsapp } from "@/lib/phone";
 
 /** FC-02 Lengkapi profil peserta. */
+
+/** Jenjang dan kelas hanya boleh diubah sekali dalam periode ini. */
+export const EDUCATION_CHANGE_COOLDOWN_MONTHS = 3;
 
 export const profileSchema = z.object({
   fullName: z.string().trim().min(3, "Nama minimal 3 karakter").max(150),
@@ -20,32 +24,73 @@ export const profileSchema = z.object({
   birthDate: z.coerce.date().optional(),
   guardianName: z.string().trim().max(150).optional(),
   guardianConsent: z.boolean().optional(),
-  privacyConsent: z.literal(true, { error: "Persetujuan kebijakan privasi wajib dicentang" }),
+  /** Wajib saat profil pertama kali dibuat; pada pembaruan berikutnya persetujuan sudah tersimpan. */
+  privacyConsent: z.literal(true, { error: "Persetujuan kebijakan privasi wajib dicentang" }).optional(),
 });
 
 export function getProfile(userId: string) {
   return db.participantProfile.findUnique({ where: { userId }, include: { educationLevel: true } });
 }
 
+/** Tanggal paling cepat peserta boleh mengubah jenjang/kelas lagi (null = boleh sekarang). */
+export function educationChangeAvailableAt(changedAt: Date | null, now = new Date()) {
+  if (!changedAt) return null;
+  const next = new Date(changedAt);
+  next.setMonth(next.getMonth() + EDUCATION_CHANGE_COOLDOWN_MONTHS);
+  return next.getTime() > now.getTime() ? next : null;
+}
+
+/** Profil untuk peserta, dengan informasi kapan jenjang/kelas boleh diubah lagi. */
+export async function getParticipantProfile(userId: string) {
+  const profile = await getProfile(userId);
+  if (!profile) return null;
+  const availableAt = educationChangeAvailableAt(profile.educationChangedAt);
+  return { ...profile, educationChangeAvailableAt: availableAt?.toISOString() ?? null };
+}
+
+const dateLabel = (value: Date) =>
+  new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(value);
+
+/**
+ * Simpan profil. Perubahan jenjang atau kelas oleh peserta yang sudah pernah mengisi jenjang
+ * hanya diizinkan sekali per 3 bulan; validasinya di sini (server), bukan di form.
+ */
 export async function saveProfile(userId: string, raw: unknown) {
-  // privacyConsent hanya divalidasi (wajib true); waktunya dicatat di privacyConsentAt.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { privacyConsent, guardianConsent, ...data } = profileSchema.parse(raw);
   const policyVersion = await getSetting("privacy.policy_version");
   const now = new Date();
-  return db.participantProfile.upsert({
-    where: { userId },
-    create: {
-      ...data,
-      userId,
-      guardianConsentAt: guardianConsent ? now : null,
-      privacyConsentAt: now,
-      privacyPolicyVersion: policyVersion,
-    },
-    update: {
-      ...data,
-      ...(guardianConsent ? { guardianConsentAt: now } : {}),
-    },
+  return db.$transaction(async (tx) => {
+    const existing = await tx.participantProfile.findUnique({ where: { userId } });
+    if (!existing && privacyConsent !== true) {
+      throw new AppError("VALIDATION", "Persetujuan kebijakan privasi wajib dicentang");
+    }
+    const levelChanged = Boolean(existing?.educationLevelId) && existing!.educationLevelId !== data.educationLevelId;
+    const gradeChanged = Boolean(existing?.grade) && existing!.grade !== (data.grade ?? "");
+    const educationChanged = levelChanged || gradeChanged;
+    if (educationChanged && existing?.educationChangedAt) {
+      const availableAt = educationChangeAvailableAt(existing.educationChangedAt, now);
+      if (availableAt) {
+        throw new AppError(
+          "VALIDATION",
+          `Jenjang dan kelas hanya dapat diubah sekali dalam ${EDUCATION_CHANGE_COOLDOWN_MONTHS} bulan. Perubahan berikutnya dapat dilakukan mulai ${dateLabel(availableAt)}.`,
+        );
+      }
+    }
+    return tx.participantProfile.upsert({
+      where: { userId },
+      create: {
+        ...data,
+        userId,
+        guardianConsentAt: guardianConsent ? now : null,
+        privacyConsentAt: now,
+        privacyPolicyVersion: policyVersion,
+      },
+      update: {
+        ...data,
+        ...(guardianConsent ? { guardianConsentAt: now } : {}),
+        ...(educationChanged ? { educationChangedAt: now } : {}),
+      },
+    });
   });
 }
 

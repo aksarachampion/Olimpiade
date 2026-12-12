@@ -6,6 +6,7 @@ import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { getSetting } from "@/server/lib/settings";
+import { subjectDurationMinutes } from "@/lib/subject-catalog";
 import { awardPoints } from "@/server/modules/loyalty/service";
 import { notify } from "@/server/modules/notifications/service";
 import { scoreSession } from "@/server/modules/scoring/service";
@@ -59,7 +60,7 @@ export async function startExam(actor: Actor, raw: unknown) {
   const input = startSchema.parse(raw);
   const rs = await db.registrationSubject.findUnique({
     where: { id: input.registrationSubjectId },
-    include: { registration: true, competitionSubject: true, examSession: true },
+    include: { registration: true, competitionSubject: { include: { subject: { select: { name: true } } } }, examSession: true },
   });
   if (!rs || rs.registration.userId !== actor.id) throw notFound("Ujian");
   if (rs.registration.status !== "ACTIVE") throw invalidState("Pendaftaranmu belum aktif.");
@@ -76,7 +77,9 @@ export async function startExam(actor: Actor, raw: unknown) {
   if (now < cs.windowStartAt) throw new AppError("WINDOW_CLOSED", "Ujian belum dimulai.");
   if (now > cs.startCloseAt) throw new AppError("WINDOW_CLOSED", "Batas waktu untuk memulai ujian sudah lewat.");
 
-  const deadline = new Date(Math.min(now.getTime() + cs.durationMinutes * 60_000, cs.windowEndAt.getTime()));
+  // Durasi mengikuti aturan mapel (120 menit; Penalaran Skolastik 90 menit), sama dengan yang ditampilkan peserta.
+  const durationMinutes = subjectDurationMinutes(rs.competitionSubject.subject.name);
+  const deadline = new Date(Math.min(now.getTime() + durationMinutes * 60_000, cs.windowEndAt.getTime()));
   try {
     return await db.examSession.create({
       data: {

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AdminButton, AdminStat, ConfirmDialog, SidePanel, StatusPill } from "@/components/admin/kit";
 import { PageHeader } from "@/components/layout/page-header";
 
 type PaymentStatus = "PENDING" | "PROCESSING" | "PENDING_VERIFICATION" | "REJECTED" | "PAID" | "FAILED" | "EXPIRED" | "CANCELLED";
-type PaymentRow = { purpose: "REGISTRATION" | "SUBJECT_ADDON"; itemNames: string[]; id: string; invoiceNumber: string; reference: string; amount: string; status: PaymentStatus; createdAt: string; expiresAt: string; paidAt: string | null; verificationMethod: string | null; proofUrl?: string | null; manualProofFileKey?: string | null; failureReason: string | null; registration: { id: string; fullNameSnapshot: string; schoolNameSnapshot: string; priceAmount: string; registrationType: "FREE" | "VIP"; educationLevel: { name: string; code: string } | null; user: { id: string; name: string; email: string }; competition: { name: string }; subjects: Array<{ competitionSubject: { subject: { name: string } } }> }; statusHistory: Array<{ status: PaymentStatus; previous: PaymentStatus | null; method: string | null; note: string | null; createdAt: string; actor: { name: string; email: string; role: string } | null }> };
+type PaymentRow = { canBulkConfirm: boolean; purpose: "REGISTRATION" | "SUBJECT_ADDON"; itemNames: string[]; id: string; invoiceNumber: string; reference: string; amount: string; status: PaymentStatus; createdAt: string; expiresAt: string; paidAt: string | null; verificationMethod: string | null; proofUrl?: string | null; manualProofFileKey?: string | null; failureReason: string | null; registration: { id: string; fullNameSnapshot: string; schoolNameSnapshot: string; priceAmount: string; registrationType: "FREE" | "VIP"; educationLevel: { name: string; code: string } | null; user: { id: string; name: string; email: string }; competition: { name: string }; subjects: Array<{ competitionSubject: { subject: { name: string } } }> }; statusHistory: Array<{ status: PaymentStatus; previous: PaymentStatus | null; method: string | null; note: string | null; createdAt: string; actor: { name: string; email: string; role: string } | null }> };
 const statuses: Record<PaymentStatus, string> = { PENDING: "Menunggu pembayaran", PROCESSING: "Diproses provider", PENDING_VERIFICATION: "Menunggu verifikasi", REJECTED: "Ditolak", PAID: "Lunas", FAILED: "Gagal", EXPIRED: "Kedaluwarsa", CANCELLED: "Dibatalkan" };
 const money = (value: string | number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(Number(value));
 const itemLabel = (row: PaymentRow) =>
@@ -39,11 +39,13 @@ export function PaymentReviewManager() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  // Pilihan massal: hanya baris "Menunggu verifikasi" yang bisa dicentang; server tetap memvalidasi ulang.
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // Pilihan massal disimpan per transaksi (lintas halaman & filter). Hanya baris yang
+  // canBulkConfirm (sesuai kriteria server) yang bisa dicentang; server tetap memvalidasi ulang.
+  const [picks, setPicks] = useState<Map<string, PaymentRow>>(new Map());
   const [bulk, setBulk] = useState<{ mode: "ALL" | "SELECTED" } | null>(null);
   const [bulkEligible, setBulkEligible] = useState<number | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const busyRef = useRef(false);
   const [notice, setNotice] = useState("");
   const load = async (signal?: AbortSignal) => {
     const params = new URLSearchParams({ tab, page: String(page), pageSize: "25" });
@@ -58,26 +60,41 @@ export function PaymentReviewManager() {
     load(controller.signal).catch((cause: unknown) => { if (cause instanceof Error && cause.name !== "AbortError") setError(cause.message); }).finally(() => setLoading(false));
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [tab, q, from, to, page]);
-  const canSelect = (row: PaymentRow) => row.status === "PENDING_VERIFICATION";
-  const selectableRows = rows.filter(canSelect);
-  const allSelectableChecked = selectableRows.length > 0 && selectableRows.every((r) => selectedIds.has(r.id));
-  const toggleRow = (id: string) => setSelectedIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const toggleAllRows = () => setSelectedIds((s) => {
-    const n = new Set(s);
-    if (allSelectableChecked) selectableRows.forEach((r) => n.delete(r.id));
-    else selectableRows.forEach((r) => n.add(r.id));
-    return n;
+  const selectableRows = rows.filter((row) => row.canBulkConfirm);
+  const allSelectableChecked = selectableRows.length > 0 && selectableRows.every((r) => picks.has(r.id));
+  const pickedRows = [...picks.values()];
+  const toggleRow = (row: PaymentRow) => setPicks((current) => {
+    const next = new Map(current);
+    if (next.has(row.id)) next.delete(row.id);
+    else if (row.canBulkConfirm) next.set(row.id, row);
+    return next;
+  });
+  /** Pilih/batalkan semua baris yang memenuhi syarat pada halaman yang sedang tampil. */
+  const toggleAllRows = () => setPicks((current) => {
+    const next = new Map(current);
+    if (allSelectableChecked) selectableRows.forEach((r) => next.delete(r.id));
+    else selectableRows.forEach((r) => next.set(r.id, r));
+    return next;
   });
 
-  /** Hitung dulu peserta yang memenuhi syarat (tanpa mengubah data) sebelum dialog konfirmasi. */
+  /** Kelompok permintaan per jenis pendaftaran. SELECTED hanya membawa ID peserta yang dicentang. */
+  const bulkGroups = (mode: "ALL" | "SELECTED"): Array<{ type: "VIP" | "FREE"; registrationIds?: string[] }> => {
+    if (mode === "ALL") return [{ type: "VIP" }, { type: "FREE" }];
+    return (["VIP", "FREE"] as const).flatMap((type) => {
+      const registrationIds = [...new Set(pickedRows.filter((r) => r.registration.registrationType === type).map((r) => r.registration.id))];
+      return registrationIds.length ? [{ type, registrationIds }] : [];
+    });
+  };
+
+  /** Hitung dulu peserta yang memenuhi syarat lewat server (dryRun, tanpa mengubah data). */
   const openBulk = async (mode: "ALL" | "SELECTED") => {
+    if (mode === "SELECTED" && picks.size === 0) return;
     setBulkEligible(null);
     setBulk({ mode });
-    if (mode === "SELECTED") { setBulkEligible(selectedIds.size); return; }
-    let total = 0;
     try {
-      for (const type of ["VIP", "FREE"] as const) {
-        const response = await fetch("/api/admin/registrations/bulk-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, dryRun: true }) });
+      let total = 0;
+      for (const group of bulkGroups(mode)) {
+        const response = await fetch("/api/admin/registrations/bulk-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...group, dryRun: true }) });
         const body = await response.json();
         if (!response.ok) throw new Error(body.error?.message ?? "Jumlah peserta gagal dihitung.");
         total += body.eligible;
@@ -91,29 +108,33 @@ export function PaymentReviewManager() {
 
   /** Jalankan konfirmasi massal lewat service review yang sama dengan verifikasi satuan. */
   const runBulk = async () => {
-    if (!bulk || bulkBusy) return;
-    setBulkBusy(true); setError(""); setNotice("");
+    if (!bulk || busyRef.current) return;
+    if (bulkEligible === 0) { setBulk(null); setError("Tidak ada peserta yang memenuhi syarat konfirmasi."); return; }
+    busyRef.current = true; setBulkBusy(true); setError(""); setNotice("");
+    let problem = "";
     try {
-      const picked = rows.filter((r) => selectedIds.has(r.id));
-      const types = bulk.mode === "ALL" ? (["VIP", "FREE"] as const) : ([...new Set(picked.map((r) => r.registration.registrationType))] as Array<"VIP" | "FREE">);
       let confirmed = 0; const failed: string[] = []; const skipped: string[] = [];
-      for (const type of types) {
-        const ids = bulk.mode === "SELECTED" ? picked.filter((r) => r.registration.registrationType === type).map((r) => r.registration.id) : undefined;
-        const response = await fetch("/api/admin/registrations/bulk-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type, ...(ids ? { registrationIds: ids } : {}) }) });
+      for (const group of bulkGroups(bulk.mode)) {
+        const response = await fetch("/api/admin/registrations/bulk-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(group) });
         const body = await response.json();
         if (!response.ok) throw new Error(body.error?.message ?? "Konfirmasi massal gagal.");
         confirmed += body.confirmed.length;
         failed.push(...body.failed.map((f: { reason: string }) => f.reason));
         skipped.push(...body.skipped.map((s: { reason: string }) => s.reason));
       }
-      setSelectedIds(new Set());
+      setPicks(new Map());
       setNotice(`${confirmed} peserta berhasil dikonfirmasi · ${failed.length} gagal diproses · ${skipped.length} dilewati${skipped.length ? " (tidak memenuhi syarat)" : ""}.`);
-      await load();
+      if (failed.length) problem = `${failed.length} peserta gagal diproses: ${failed[0]}`;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Konfirmasi massal gagal.");
+      problem = cause instanceof Error ? cause.message : "Konfirmasi massal gagal.";
     } finally {
+      busyRef.current = false;
       setBulkBusy(false);
       setBulk(null);
+      // load() membersihkan pesan error; pesan hasil proses ditampilkan setelah data dimuat ulang.
+      void load()
+        .catch((cause: unknown) => { problem ||= cause instanceof Error ? cause.message : "Data transaksi gagal dimuat ulang."; })
+        .finally(() => { if (problem) setError(problem); });
     }
   };
 
@@ -136,12 +157,13 @@ export function PaymentReviewManager() {
       <div className="flex flex-wrap gap-2">{[["ALL", "Semua"], ["WAITING", "Menunggu"], ["PAID", "Lunas"], ["FAILED", "Ditolak / gagal"], ["ANOMALY", "Anomali"], ["CANCELLED", "Dibatalkan"]].map(([value, label]) => <button key={value} onClick={() => { setTab(value); setPage(1); }} className={`min-h-10 rounded-full px-4 text-sm font-semibold ${tab === value ? "bg-brand-navy text-white" : "border border-line bg-surface text-ink"}`}>{label}</button>)}</div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><label className="flex flex-col gap-1 text-xs font-semibold text-ink-muted">Cari nama, email, invoice, atau referensi<input value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm text-ink" /></label><label className="flex flex-col gap-1 text-xs font-semibold text-ink-muted">Dari tanggal<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm text-ink" /></label><label className="flex flex-col gap-1 text-xs font-semibold text-ink-muted">Sampai tanggal<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm text-ink" /></label></div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm text-ink-muted" aria-live="polite">{selectedIds.size} peserta dipilih</span>
-        {selectedIds.size > 0 && <AdminButton disabled={bulkBusy} onClick={() => void openBulk("SELECTED")}>Konfirmasi Peserta Terpilih</AdminButton>}
+        <span className="text-sm text-ink-muted" aria-live="polite">{picks.size} peserta dipilih</span>
+        {picks.size > 0 && <AdminButton disabled={bulkBusy} onClick={() => void openBulk("SELECTED")}>Konfirmasi Peserta Terpilih</AdminButton>}
+        {picks.size > 0 && <AdminButton variant="secondary" disabled={bulkBusy} onClick={() => setPicks(new Map())}>Batalkan pilihan</AdminButton>}
         <AdminButton variant="primary" disabled={bulkBusy} onClick={() => void openBulk("ALL")}>Konfirmasi Semua</AdminButton>
       </div>
       {notice && <p role="status" className="rounded-xl bg-success/10 px-4 py-3 text-sm font-semibold text-success">{notice}</p>}
-      <div className="overflow-x-auto rounded-2xl border border-line-soft"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-canvas text-xs text-ink-muted"><tr><th className="px-4 py-3"><input type="checkbox" aria-label="Pilih semua transaksi yang menunggu verifikasi" className="size-4 accent-brand-blue" checked={allSelectableChecked} disabled={selectableRows.length === 0} onChange={toggleAllRows} /></th><th className="px-4 py-3">Pembeli / transaksi</th><th className="px-4 py-3">Item</th><th className="px-4 py-3">Total</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Waktu</th><th className="px-4 py-3">Aksi</th></tr></thead><tbody>{rows.map((row) => <tr key={row.id} className="border-t border-line-soft"><td className="px-4 py-3"><input type="checkbox" className="size-4 accent-brand-blue" aria-label={`Pilih ${row.registration.user.name || row.registration.fullNameSnapshot}`} title={canSelect(row) ? "" : "Hanya transaksi menunggu verifikasi yang bisa dikonfirmasi"} disabled={!canSelect(row)} checked={selectedIds.has(row.id)} onChange={() => toggleRow(row.id)} /></td><td className="px-4 py-3"><div className="font-semibold">{row.registration.user.name || row.registration.fullNameSnapshot}</div><div className="text-xs text-ink-muted">{row.registration.user.email}</div><div className="font-mono text-[11px] text-ink-muted">{row.invoiceNumber}</div></td><td className="px-4 py-3"><div>{row.registration.competition.name}</div><div className="text-xs text-ink-muted">{itemLabel(row)}</div></td><td className="px-4 py-3 font-semibold">{money(row.amount)}</td><td className="px-4 py-3"><StatusPill status={row.status} label={statuses[row.status]} /></td><td className="px-4 py-3 text-xs text-ink-muted">{dateTime(row.createdAt)}</td><td className="px-4 py-3"><AdminButton variant="secondary" onClick={() => void open(row)}>Detail</AdminButton></td></tr>)}</tbody></table>{!loading && rows.length === 0 && <p className="px-4 py-8 text-center text-sm text-ink-muted">Tidak ada transaksi pada filter ini.</p>}{loading && <p className="px-4 py-4 text-sm text-ink-muted">Memuat transaksi…</p>}</div>
+      <div className="overflow-x-auto rounded-2xl border border-line-soft"><table className="w-full min-w-[850px] text-left text-sm"><thead className="bg-canvas text-xs text-ink-muted"><tr><th className="px-4 py-3"><input type="checkbox" aria-label="Pilih semua transaksi yang menunggu verifikasi" className="size-4 accent-brand-blue" checked={allSelectableChecked} disabled={selectableRows.length === 0} onChange={toggleAllRows} /></th><th className="px-4 py-3">Pembeli / transaksi</th><th className="px-4 py-3">Item</th><th className="px-4 py-3">Total</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Waktu</th><th className="px-4 py-3">Aksi</th></tr></thead><tbody>{rows.map((row) => <tr key={row.id} className="border-t border-line-soft"><td className="px-4 py-3"><input type="checkbox" className="size-4 accent-brand-blue" aria-label={`Pilih ${row.registration.user.name || row.registration.fullNameSnapshot}`} title={row.canBulkConfirm ? "" : "Hanya bukti pendaftaran yang menunggu verifikasi dan memenuhi syarat yang bisa dikonfirmasi"} disabled={!row.canBulkConfirm} checked={picks.has(row.id)} onChange={() => toggleRow(row)} /></td><td className="px-4 py-3"><div className="font-semibold">{row.registration.user.name || row.registration.fullNameSnapshot}</div><div className="text-xs text-ink-muted">{row.registration.user.email}</div><div className="font-mono text-[11px] text-ink-muted">{row.invoiceNumber}</div></td><td className="px-4 py-3"><div>{row.registration.competition.name}</div><div className="text-xs text-ink-muted">{itemLabel(row)}</div></td><td className="px-4 py-3 font-semibold">{money(row.amount)}</td><td className="px-4 py-3"><StatusPill status={row.status} label={statuses[row.status]} /></td><td className="px-4 py-3 text-xs text-ink-muted">{dateTime(row.createdAt)}</td><td className="px-4 py-3"><AdminButton variant="secondary" onClick={() => void open(row)}>Detail</AdminButton></td></tr>)}</tbody></table>{!loading && rows.length === 0 && <p className="px-4 py-8 text-center text-sm text-ink-muted">Tidak ada transaksi pada filter ini.</p>}{loading && <p className="px-4 py-4 text-sm text-ink-muted">Memuat transaksi…</p>}</div>
       <div className="flex items-center justify-between text-sm text-ink-muted"><span>{total} transaksi · halaman {page} dari {Math.max(1, Math.ceil(total / 25))}</span><div className="flex gap-2"><AdminButton disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Sebelumnya</AdminButton><AdminButton disabled={page * 25 >= total} onClick={() => setPage((p) => p + 1)}>Berikutnya</AdminButton></div></div>
     </section>
     <SidePanel open={!!selected} onClose={() => setSelected(null)} title={selected?.invoiceNumber ?? "Detail pembayaran"} subtitle={selected ? `${selected.registration.user.name} · ${selected.registration.user.email}` : undefined} wide footer={selected?.status === "PENDING_VERIFICATION" ? <><AdminButton variant="danger" disabled={busy} onClick={() => void review("REJECT")}>Tolak</AdminButton><AdminButton variant="primary" disabled={busy} onClick={() => void review("APPROVE")}>Setujui & tandai lunas</AdminButton></> : undefined}>
@@ -151,7 +173,13 @@ export function PaymentReviewManager() {
       open={!!bulk}
       onClose={() => { if (!bulkBusy) setBulk(null); }}
       title={bulk?.mode === "SELECTED" ? "Konfirmasi peserta terpilih?" : "Konfirmasi semua peserta?"}
-      text={bulkEligible === null ? "Menghitung peserta yang memenuhi syarat…" : `${bulkEligible} peserta akan diproses. Hanya peserta yang bukti pembayarannya menunggu verifikasi yang dikonfirmasi; peserta lain dilewati dan alasannya ditampilkan setelah proses selesai.`}
+      text={bulkEligible === null
+        ? "Menghitung peserta yang memenuhi syarat…"
+        : bulk?.mode === "SELECTED"
+          ? `${bulkEligible} dari ${picks.size} peserta terpilih memenuhi syarat dan akan dikonfirmasi. Peserta lain dilewati dan alasannya ditampilkan setelah proses selesai.`
+          : bulkEligible === 0
+            ? "Tidak ada peserta yang memenuhi syarat konfirmasi saat ini."
+            : `${bulkEligible} peserta akan dikonfirmasi. Hanya peserta yang bukti pembayarannya menunggu verifikasi yang dikonfirmasi; peserta lain dilewati dan alasannya ditampilkan setelah proses selesai.`}
       confirmLabel={bulkBusy ? "Memproses…" : "Ya, konfirmasi"}
       onConfirm={() => void runBulk()}
     />

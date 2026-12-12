@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { getCurrentActor } from "@/server/auth/session";
 import { errorResponse } from "@/server/lib/errors";
-import { getProfile, saveProfile } from "@/server/modules/profile/service";
+import { getParticipantProfile, saveProfile } from "@/server/modules/profile/service";
 
 async function participantActor() {
   const actor = await getCurrentActor();
@@ -13,14 +13,19 @@ async function participantActor() {
 export async function GET() {
   const auth = await participantActor();
   if ("response" in auth) return auth.response;
-  return Response.json({ profile: await getProfile(auth.actor.id) });
+  try {
+    return Response.json({ profile: await getParticipantProfile(auth.actor.id) });
+  } catch (error) {
+    return errorResponse(error);
+  }
 }
 
 export async function PUT(request: NextRequest) {
   const auth = await participantActor();
   if ("response" in auth) return auth.response;
   try {
-    return Response.json({ profile: await saveProfile(auth.actor.id, await request.json()) });
+    await saveProfile(auth.actor.id, await request.json());
+    return Response.json({ profile: await getParticipantProfile(auth.actor.id) });
   } catch (error) {
     return errorResponse(error);
   }

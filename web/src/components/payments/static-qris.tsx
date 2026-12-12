@@ -35,7 +35,7 @@ export function StaticQrisImage({ className = "" }: { className?: string }) {
           src={STATIC_QRIS_SRC}
           alt="QRIS statis panitia Aksara Champion"
           onError={() => setMissing(true)}
-          className="h-auto w-full max-w-[280px] object-contain sm:max-w-[320px]"
+          className="mx-auto block h-auto w-full max-w-[340px] object-contain sm:max-w-[460px]"
         />
       </a>
       <figcaption className="text-xs text-ink-muted">Ketuk QRIS untuk membukanya ukuran penuh.</figcaption>

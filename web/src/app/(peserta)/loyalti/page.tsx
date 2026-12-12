@@ -94,7 +94,7 @@ export default async function LoyaltiPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[17px] font-bold">Leaderboard loyalti</h2>
             <span className="inline-flex items-center gap-1.5 text-xs font-bold">
-              <span className="size-2 rounded-full bg-[#1E9E5A]" aria-hidden="true" />
+              <span className="size-2 rounded-full bg-success" aria-hidden="true" />
               Live · {participants} peserta
             </span>
           </div>
@@ -125,7 +125,7 @@ export default async function LoyaltiPage() {
                   <span className="text-sm font-semibold">{h.what}</span>
                   <span className="text-xs text-ink-muted">{h.when}</span>
                 </span>
-                <span className="tabular flex-none text-sm font-semibold text-[#1A7F4B]">
+                <span className="tabular flex-none text-sm font-semibold text-success">
                   +{formatNumber(h.points)}
                 </span>
               </li>

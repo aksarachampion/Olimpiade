@@ -119,6 +119,13 @@ enum PaymentStatus {
   CANCELLED
 }
 
+/// Kasus peserta yang melapor sudah bayar untuk tagihan kedaluwarsa. Menunggu keputusan admin di antrean terpisah.
+enum ExpiredPaymentCaseStatus {
+  AWAITING_REVIEW
+  REJECTED
+  APPROVED
+}
+
 /// REGISTRATION = tagihan pendaftaran VIP; SUBJECT_ADDON = tagihan tambah mapel setelah VIP aktif.
 enum PaymentPurpose {
   REGISTRATION
@@ -290,6 +297,7 @@ model User {
   calendarCreated       CalendarAgenda[]               @relation("CalendarCreatedBy")
   calendarUpdated       CalendarAgenda[]               @relation("CalendarUpdatedBy")
   paymentHistory        PaymentStatusHistory[]         @relation("PaymentHistoryActor")
+  expiryCasesReviewed   PaymentExpiryCase[]            @relation("ExpiryCaseReviewedBy")
 
   @@index([role, status])
   @@map("users")
@@ -347,6 +355,8 @@ model ParticipantProfile {
   guardianConsentAt    DateTime?       @map("guardian_consent_at") @db.Timestamptz
   privacyConsentAt     DateTime?       @map("privacy_consent_at") @db.Timestamptz
   privacyPolicyVersion String?         @map("privacy_policy_version")
+  /// Terakhir kali peserta mengubah jenjang/kelas. Perubahan berikutnya baru boleh 3 bulan kemudian.
+  educationChangedAt   DateTime?       @map("education_changed_at") @db.Timestamptz
   createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz
   updatedAt            DateTime        @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -686,10 +696,30 @@ model Payment {
   webhooks      PaymentWebhook[]
   statusHistory PaymentStatusHistory[]
   addedSubjects RegistrationSubject[]
+  expiryCase    PaymentExpiryCase?
 
   @@index([registrationId])
   @@index([createdAt])
   @@map("payments")
+}
+
+model PaymentExpiryCase {
+  id              String                   @id @default(uuid(7)) @db.Uuid
+  paymentId       String                   @unique @map("payment_id") @db.Uuid
+  payment         Payment                  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  status          ExpiredPaymentCaseStatus @default(AWAITING_REVIEW)
+  proofFileKey    String?                  @map("proof_file_key")
+  proofUploadedAt DateTime?                @map("proof_uploaded_at") @db.Timestamptz
+  proofUploadKey  String?                  @map("proof_upload_key")
+  reviewedById    String?                  @map("reviewed_by") @db.Uuid
+  reviewedBy      User?                    @relation("ExpiryCaseReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
+  reviewedAt      DateTime?                @map("reviewed_at") @db.Timestamptz
+  reviewNote      String?                  @map("review_note")
+  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime                 @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([status, createdAt])
+  @@map("payment_expiry_cases")
 }
 
 model PaymentStatusHistory {

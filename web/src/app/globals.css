@@ -74,6 +74,8 @@
   --color-line-soft: #262a45;
   --color-line-strong: #454b72;
   --color-brand-blue-soft: #262c5e;
+  /* Highlight (mis. baris peringkat kamu) harus gelap di Dark Mode agar teks tetap terbaca. */
+  --color-brand-lime-soft: #2c3412;
   --color-brand-blue-tint: #1f2450;
   --color-brand-blue-deep: #aab3ff;
   --color-brand-navy: #2a2f55;

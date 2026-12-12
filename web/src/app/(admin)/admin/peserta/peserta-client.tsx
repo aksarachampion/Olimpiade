@@ -222,7 +222,6 @@ export function PesertaClient() {
         <AdminStat
           label="Pendaftaran aktif"
           value={activeRegs.length}
-          hint={`${activeRegs.filter((r) => r.type === "VIP").length} VIP · ${activeRegs.filter((r) => r.type === "FREE").length} Gratis`}
           icon="check"
           tone="green"
           href="/admin/pendaftaran"

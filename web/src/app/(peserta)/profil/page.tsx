@@ -1,13 +1,43 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/layout/page-header";
-import { requireParticipant } from "@/server/auth/session";
-import { sampleMemberSince, sampleProfile } from "@/lib/sample/profil";
+import { getCurrentActor, requireParticipant } from "@/server/auth/session";
+import { db } from "@/server/db";
+import { getParticipantProfile } from "@/server/modules/profile/service";
+import { sampleMemberSince } from "@/lib/sample/profil";
+import type { JenjangId, ProfileData } from "@/lib/sample/profil";
 import { ProfileForm } from "./profile-form";
 
 export const metadata: Metadata = { title: "Profil" };
 
+/** Kode jenjang di database → pilihan jenjang pada form profil. */
+const formJenjangByCode: Record<string, JenjangId> = { SD: "SD", SMP: "SMP", SMA: "SMA", UNIVERSITAS: "PT" };
+
 export default async function ProfilPage() {
   const user = await requireParticipant();
+  const actor = await getCurrentActor();
+  if (!actor) throw new Error("Sesi tidak ditemukan.");
+  const [profile, levels] = await Promise.all([
+    getParticipantProfile(actor.id),
+    db.educationLevel.findMany({ where: { isActive: true }, select: { id: true, code: true } }),
+  ]);
+
+  const levelIds: Partial<Record<JenjangId, string>> = {};
+  for (const level of levels) {
+    const jenjang = formJenjangByCode[level.code];
+    if (jenjang) levelIds[jenjang] = level.id;
+  }
+
+  // Data dari database; akun baru hanya terisi nama dari akun.
+  const initial: ProfileData = profile
+    ? {
+        fullName: profile.fullName,
+        address: profile.address,
+        whatsapp: profile.whatsappNumber,
+        school: profile.schoolName,
+        jenjang: profile.educationLevel ? (formJenjangByCode[profile.educationLevel.code] ?? "") : "",
+        grade: profile.grade ?? "",
+      }
+    : { fullName: user.name, address: "", whatsapp: "", school: "", jenjang: "", grade: "" };
 
   return (
     <>
@@ -19,7 +49,9 @@ export default async function ProfilPage() {
         email={user.email}
         role={user.role}
         memberSince={sampleMemberSince}
-        initial={{ ...sampleProfile, fullName: user.name }}
+        initial={initial}
+        levelIds={levelIds}
+        educationLockedUntil={profile?.educationChangeAvailableAt ?? null}
       />
     </>
   );
