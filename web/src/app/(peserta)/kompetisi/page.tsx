@@ -10,7 +10,6 @@ import {
   upcomingSubjects,
 } from "@/lib/sample/kompetisi";
 import { AddedSubjectList } from "./added-subject-list";
-import { KisiCard } from "./kisi-card";
 import { DeviceCheck } from "./device-check";
 
 export const metadata: Metadata = { title: "My Competition" };
@@ -89,9 +88,6 @@ export default function KompetisiPage() {
 
           {/* Mapel tambahan yang sudah lunas */}
           <AddedSubjectList />
-
-          {/* Kisi-kisi gratis (300 pendaftar pertama) */}
-          <KisiCard />
 
           {/* Komposisi soal */}
           <Card className="flex flex-col gap-3.5 rounded-[20px] sm:p-5">

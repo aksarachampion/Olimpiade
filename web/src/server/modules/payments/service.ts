@@ -14,7 +14,7 @@ import { isRegistrationOpen } from "@/server/modules/competitions/service";
 import { activateFreeRegistrationIfReady, activateRegistration, pricingOf } from "@/server/modules/registrations/service";
 import { getProvider } from "./provider";
 import { staticQrisConfigured } from "@/server/modules/payments/static-qris";
-import { canReviewUploadedProof, isAllowedPaymentTransition } from "./policies";
+import { canReviewUploadedProof, isAllowedPaymentTransition, type ReviewablePaymentStatus } from "./policies";
 
 /**
  * M-07 Pembayaran VIP.
@@ -60,6 +60,17 @@ export async function createPayment(actor: Actor, registrationId: string, idempo
     if (open) return { payment: open, created: false };
     const alreadyPaid = await tx.payment.findFirst({ where: { registrationId, purpose: "REGISTRATION", status: "PAID" }, orderBy: { createdAt: "desc" } });
     if (alreadyPaid) return { payment: alreadyPaid, created: false };
+    // Tagihan lama yang sudah lewat batas waktu ditandai EXPIRED (riwayat tetap disimpan), supaya tidak ada tagihan
+    // yang masih tampak aktif berdampingan dengan tagihan baru.
+    const stale = await tx.payment.findMany({
+      where: { registrationId, purpose: "REGISTRATION", status: { in: [...OPEN] }, expiresAt: { lte: now } },
+      select: { id: true, status: true },
+    });
+    for (const old of stale) {
+      const changed = await tx.payment.updateMany({ where: { id: old.id, status: old.status }, data: { status: "EXPIRED" } });
+      if (changed.count !== 1) continue;
+      await tx.paymentStatusHistory.create({ data: { paymentId: old.id, previous: old.status, status: "EXPIRED", method: "MANUAL", note: "Batas waktu tagihan habis; peserta membuat tagihan QRIS baru." } });
+    }
     const payment = await tx.payment.create({
       data: { registrationId, reference: paymentReference(), invoiceNumber: invoiceNumber(), provider: "STATIC_MANUAL", amount: reg.priceAmount, expiresAt, idempotencyKey, qrPayload: "/api/payments/qris" },
     });
@@ -197,7 +208,7 @@ export async function requestSubjectAddon(actor: Actor, raw: unknown) {
  * Tandai lunas + aktifkan pendaftaran (status VIP). Satu-satunya jalan ke PAID.
  * Mengembalikan false bila pembayaran sudah final (dipanggil ulang = aman).
  */
-async function markPaid(
+export async function markPaid(
   tx: Tx,
   paymentId: string,
   opts: { method: PaymentVerificationMethod; paidAt: Date; verifiedBy?: Actor; proofFileKey?: string; feeAmount?: bigint; reason?: string },
@@ -603,6 +614,7 @@ export async function listPaymentsAdmin(raw: unknown) {
             schoolNameSnapshot: true,
             priceAmount: true,
             registrationType: true,
+            status: true,
             educationLevel: { select: { name: true, code: true } },
             user: { select: { id: true, name: true, email: true } },
             competition: { select: { name: true, vipPrice: true, vipIncludedSubjects: true, vipExtraSubjectPrice: true } },
@@ -614,7 +626,31 @@ export async function listPaymentsAdmin(raw: unknown) {
     }),
     db.payment.groupBy({ by: ["status"], orderBy: { status: "asc" }, _count: { _all: true }, _sum: { amount: true } }),
   ]);
-  return { total, page: f.page, pageSize: f.pageSize, rows: await withItemNames(rows), summary };
+  const named = await withItemNames(rows);
+  return {
+    total,
+    page: f.page,
+    pageSize: f.pageSize,
+    rows: named.map((row) => ({ ...row, canBulkConfirm: isBulkConfirmable(row) })),
+    summary,
+  };
+}
+
+/**
+ * Sama dengan kriteria `eligibleWhere` di /api/admin/registrations/bulk-review. Dipakai hanya
+ * untuk menentukan checkbox di tabel; server bulk-review tetap memvalidasi ulang saat dijalankan.
+ */
+export function isBulkConfirmable(row: {
+  purpose: "REGISTRATION" | "SUBJECT_ADDON";
+  status: ReviewablePaymentStatus;
+  manualProofFileKey: string | null;
+  manualProofUploadedAt: Date | null;
+  registration: { registrationType: "FREE" | "VIP"; status: string };
+}) {
+  if (row.purpose !== "REGISTRATION" || row.status !== "PENDING_VERIFICATION") return false;
+  if (!row.manualProofFileKey || !row.manualProofUploadedAt) return false;
+  return (row.registration.registrationType === "VIP" && row.registration.status === "AWAITING_PAYMENT")
+    || (row.registration.registrationType === "FREE" && row.registration.status === "PENDING_REVIEW");
 }
 
 /**
@@ -689,6 +725,7 @@ export function listMyPayments(userId: string) {
       manualProofFileKey: true,
       manualProofUploadedAt: true,
       failureReason: true,
+      expiryCase: { select: { status: true, reviewNote: true, proofUploadedAt: true } },
       registration: { select: { id: true, competition: { select: { name: true } } } },
     },
   });

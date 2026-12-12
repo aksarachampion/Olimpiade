@@ -9,3 +9,5 @@ import "./policy-reading.test.mjs";
 import "./registration-flow.test.mjs";
 import "./medal.test.mjs";
 import "./subject-master.test.mjs";
+import "./subject-catalog.test.mjs";
+import "./payment-proof-policy.test.mjs";

@@ -99,17 +99,25 @@ export function ProfileForm({
   role,
   memberSince,
   initial,
+  levelIds,
+  educationLockedUntil,
 }: {
   email: string;
   role: SessionUser["role"];
   memberSince: string;
   initial: ProfileData;
+  /** ID jenjang di database untuk tiap pilihan jenjang form. */
+  levelIds: Partial<Record<JenjangId, string>>;
+  /** ISO tanggal ketika jenjang/kelas boleh diubah lagi; null = boleh sekarang. */
+  educationLockedUntil: string | null;
 }) {
   const reduce = useReducedMotion();
   const [saved, setSaved] = useState<ProfileData>(initial);
   const [values, setValues] = useState<ProfileData>(initial);
   const [errors, setErrors] = useState<Errors>({});
   const [status, setStatus] = useState<SaveState>("idle");
+  const [serverError, setServerError] = useState("");
+  const [lockedUntil, setLockedUntil] = useState<string | null>(educationLockedUntil);
   const timers = useRef<number[]>([]);
 
   useEffect(() => {
@@ -154,22 +162,45 @@ export function ProfileForm({
       document.getElementById(`profil-${firstError}`)?.focus();
       return;
     }
+    const clean: ProfileData = {
+      ...values,
+      fullName: values.fullName.trim().replace(/\s+/g, " "),
+      address: values.address.trim(),
+      school: values.school.trim(),
+      whatsapp: "+" + normalizeWhatsapp(values.whatsapp),
+    };
+    const educationLevelId = levelIds[clean.jenjang as JenjangId];
+    if (!educationLevelId) {
+      setServerError("Jenjang belum tersedia di sistem. Hubungi administrator.");
+      setStatus("error");
+      return;
+    }
     setStatus("saving");
-    // DEMO: simulasi API-PART-02, tidak ada penulisan ke server.
-    timers.current.push(
-      window.setTimeout(() => {
-        const clean: ProfileData = {
-          ...values,
-          fullName: values.fullName.trim().replace(/\s+/g, " "),
-          address: values.address.trim(),
-          school: values.school.trim(),
-          whatsapp: "+" + normalizeWhatsapp(values.whatsapp),
-        };
+    setServerError("");
+    fetch("/api/user/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fullName: clean.fullName,
+        address: clean.address,
+        whatsappNumber: clean.whatsapp,
+        schoolName: clean.school,
+        educationLevelId,
+        grade: clean.grade,
+      }),
+    })
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error?.message ?? "Profil gagal disimpan.");
         setValues(clean);
         setSaved(clean);
+        setLockedUntil(body.profile?.educationChangeAvailableAt ?? null);
         setStatus("saved");
-      }, 900),
-    );
+      })
+      .catch((cause: unknown) => {
+        setServerError(cause instanceof Error ? cause.message : "Profil gagal disimpan.");
+        setStatus("error");
+      });
   };
 
   const reset = () => {
@@ -371,6 +402,7 @@ export function ProfileForm({
                   <select
                     id={id}
                     value={values.jenjang}
+                    disabled={!!lockedUntil}
                     onChange={(e) => update("jenjang", e.target.value as JenjangId | "")}
                     onBlur={() => blur("jenjang")}
                     aria-invalid={!!errors.jenjang}
@@ -399,7 +431,7 @@ export function ProfileForm({
                   <select
                     id={id}
                     value={values.grade}
-                    disabled={!jenjang}
+                    disabled={!jenjang || !!lockedUntil}
                     onChange={(e) => update("grade", e.target.value)}
                     aria-describedby={describedBy}
                     className={cx(inputClass, "appearance-none pr-11 disabled:cursor-not-allowed disabled:opacity-60")}
@@ -417,6 +449,18 @@ export function ProfileForm({
               )}
             </Field>
           </div>
+
+          {lockedUntil && (
+            <Note>
+              Jenjang dan kelas baru saja diubah. Perubahan berikutnya dapat dilakukan mulai{" "}
+              {new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(lockedUntil))}.
+            </Note>
+          )}
+          {serverError && (
+            <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-sm font-semibold text-danger">
+              {serverError}
+            </p>
+          )}
 
           {values.jenjang !== saved.jenjang && saved.jenjang !== "" && (
             <Note>

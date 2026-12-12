@@ -5,7 +5,7 @@ import { Icon } from "@/components/ui/icon";
 import { Note } from "@/components/ui/primitives";
 import { redirect } from "next/navigation";
 import { getCurrentActor, requireParticipant } from "@/server/auth/session";
-import { listMyCertificates } from "@/server/modules/certificates/service";
+import { listMyCertificates, MAX_CERTIFICATE_EVENTS } from "@/server/modules/certificates/service";
 import { CertificateList } from "./certificate-list";
 
 export const metadata: Metadata = { title: "Sertifikat" };
@@ -46,6 +46,12 @@ export default async function SertifikatPage() {
         subtitle="Satu sertifikat untuk setiap mata pelajaran sesuai medal yang kamu raih"
       />
       <CertificateList certificates={certificates} pending={pending} />
+      <Note className="flex items-start gap-3">
+        <Icon name="info" size={18} className="mt-0.5 flex-none text-brand-blue" />
+        <span>
+          Sertifikat hanya tersedia untuk maksimal {MAX_CERTIFICATE_EVENTS} event terbaru. Sertifikat dari event yang lebih lama akan kedaluwarsa dan tidak dapat diakses kembali.
+        </span>
+      </Note>
       <Note className="flex items-start gap-3">
         <Icon name="shield" size={18} className="mt-0.5 flex-none text-brand-blue" />
         <span>

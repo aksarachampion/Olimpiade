@@ -13,7 +13,6 @@ import { announcements, currentEvent, journey, stats } from "@/lib/sample-data";
 import { requireParticipant } from "@/server/auth/session";
 import CountUp from "@/components/reactbits/CountUp";
 import { JourneyPanel } from "@/components/peserta/journey-panel";
-import { VipCard } from "@/components/vip-card";
 import { LivePaymentLabel, LiveSubjectCount, LiveSubjectHint, LiveSubjectProgress } from "@/components/peserta/vip-live";
 import { LiquidAsciiTrophy } from "@/components/motion/liquid-ascii-trophy";
 
@@ -146,19 +145,8 @@ export default async function BerandaPage() {
         </div>
 
         <div className="grid min-w-0 gap-5 sm:grid-cols-2 xl:grid-cols-1">
-          {currentEvent.tier === "VIP" ? (
-            <Card className="flex flex-col items-center gap-4 sm:col-span-2 xl:col-span-1">
-              <div className="flex w-full items-center justify-between gap-2">
-                <h2 className="text-base font-semibold">Kartu VIP kamu</h2>
-                <Badge tone="lime">Aktif</Badge>
-              </div>
-              <VipCard width={230} />
-              <p className="text-center text-xs text-ink-muted">
-                Gerakkan kursor di atas kartu, ketuk untuk membalik.
-              </p>
-            </Card>
-          ) : (
-            // Peserta jalur gratis: ajakan upgrade, bukan kartu VIP.
+          {/* Kartu VIP dihapus dari Beranda. Peserta jalur gratis tetap melihat ajakan upgrade. */}
+          {currentEvent.tier !== "VIP" && (
             <Card className="flex flex-col gap-3 sm:col-span-2 xl:col-span-1">
               <Badge tone="lime" className="self-start">
                 VIP

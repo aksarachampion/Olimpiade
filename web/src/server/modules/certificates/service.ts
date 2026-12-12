@@ -125,8 +125,30 @@ export async function revokeCertificate(actor: Actor, id: string, reason: string
 }
 
 /** Sertifikat milik peserta yang sedang login, satu kartu per mapel. Status PENDING tidak bisa diunduh. */
+/** Sertifikat peserta hanya tersedia untuk sejumlah event terbaru. */
+export const MAX_CERTIFICATE_EVENTS = 3;
+
+/**
+ * Event yang sertifikatnya masih aktif bagi peserta: N event terbaru berdasarkan tanggal selesai
+ * (fallback tanggal mulai, lalu tanggal dibuat). Dihitung per peserta dari database.
+ * Sertifikat di luar daftar ini tidak dihapus; hanya aksesnya yang kedaluwarsa.
+ */
+export async function activeCertificateCompetitionIds(userId: string) {
+  const issued = await db.certificate.findMany({
+    where: { userId, status: "ISSUED" },
+    select: { competitionId: true, competition: { select: { eventEndAt: true, eventStartAt: true, createdAt: true } } },
+  });
+  const latest = new Map<string, number>();
+  for (const c of issued) {
+    const at = (c.competition.eventEndAt ?? c.competition.eventStartAt ?? c.competition.createdAt).getTime();
+    latest.set(c.competitionId, Math.max(at, latest.get(c.competitionId) ?? 0));
+  }
+  return new Set([...latest].sort((a, b) => b[1] - a[1]).slice(0, MAX_CERTIFICATE_EVENTS).map(([id]) => id));
+}
+
 export async function listMyCertificates(userId: string) {
-  const rows = await db.certificate.findMany({
+  const active = await activeCertificateCompetitionIds(userId);
+  const found = await db.certificate.findMany({
     where: { userId, status: { in: ["ISSUED", "PENDING"] } },
     orderBy: [{ issuedAt: "desc" }, { createdAt: "desc" }],
     include: {
@@ -135,6 +157,7 @@ export async function listMyCertificates(userId: string) {
       rankingResult: { select: { rank: true, awardCategory: true, rankingRun: { select: { participantCount: true } } } },
     },
   });
+  const rows = found.filter((c) => c.status === "PENDING" || active.has(c.competitionId));
   return rows.map((c) => {
     const medal = c.rankingResult ? resolveMedal(c.rankingResult.awardCategory, c.rankingResult.rank, c.rankingResult.rankingRun.participantCount) : null;
     return {
@@ -171,6 +194,8 @@ export async function getOwnedCertificatePdfData(userId: string, id: string) {
     },
   });
   if (!c) return null;
+  // Di luar N event terbaru: sertifikat kedaluwarsa dan tidak boleh diunduh.
+  if (!(await activeCertificateCompetitionIds(userId)).has(c.competitionId)) return null;
   const medal = c.rankingResult ? resolveMedal(c.rankingResult.awardCategory, c.rankingResult.rank, c.rankingResult.rankingRun.participantCount) : null;
   if (!medal) return null;
   return {
@@ -190,6 +215,8 @@ export async function getOwnedCertificatePdfData(userId: string, id: string) {
 
 /** Catat unduhan (dipanggil oleh route unduh PDF). */
 export async function recordDownload(userId: string, id: string) {
+  const owned = await db.certificate.findFirst({ where: { id, userId, status: "ISSUED" }, select: { competitionId: true } });
+  if (!owned || !(await activeCertificateCompetitionIds(userId)).has(owned.competitionId)) throw notFound("Sertifikat");
   const res = await db.certificate.updateMany({ where: { id, userId, status: "ISSUED" }, data: { downloadCount: { increment: 1 } } });
   if (!res.count) throw notFound("Sertifikat");
 }

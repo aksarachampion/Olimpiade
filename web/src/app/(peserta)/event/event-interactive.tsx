@@ -7,9 +7,9 @@ import { Card, IconTile, cx } from "@/components/ui/primitives";
 import { PolicyPdfReader } from "@/components/policy-pdf-reader";
 import {
   levels,
-  subjectDuration,
   type LevelKey,
 } from "@/lib/sample/event";
+import { subjectDurationMinutes } from "@/lib/subject-catalog";
 import { canConsentAfterPdfClose, registrationHandoffUrl } from "@/lib/policy-reading";
 
 /** Kartu panduan menahan alur event sampai PDF dibuka, ditutup, dan persetujuan tercatat server-side. */
@@ -122,7 +122,7 @@ export function SubjectsByLevel({ subjectsByLevel }: { subjectsByLevel: Record<L
         </div>
       </div>
       <ul id={panelId} role="tabpanel" className="flex flex-wrap gap-2.5">
-        {subjectsByLevel[level].map(({ name, durationMinutes }) => (
+        {subjectsByLevel[level].map(({ name }) => (
           <li
             key={name}
             className="inline-flex items-center gap-2 rounded-xl border border-line px-3.5 py-2.5 text-sm font-semibold"
@@ -130,7 +130,7 @@ export function SubjectsByLevel({ subjectsByLevel }: { subjectsByLevel: Record<L
             <span aria-hidden="true" className="size-2 rounded-full bg-brand-blue" />
             {name}
             <span className="text-xs font-medium text-ink-muted">
-              {durationMinutes || subjectDuration(name)} mnt
+              {subjectDurationMinutes(name)} mnt
             </span>
           </li>
         ))}

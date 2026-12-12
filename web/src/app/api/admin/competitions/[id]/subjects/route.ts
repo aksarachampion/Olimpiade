@@ -3,6 +3,7 @@ import { getCurrentActor, STAFF_ROLES } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
 import { AppError, errorResponse } from "@/server/lib/errors";
+import { isCatalogSubject, subjectDurationMinutes } from "@/lib/subject-catalog";
 
 const levelMap = {
   SD: { name: "SD/MI", sortOrder: 1 },
@@ -38,11 +39,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         create: { code: input.levelCode, name: levelInfo.name, sortOrder: levelInfo.sortOrder },
         update: { name: levelInfo.name, sortOrder: levelInfo.sortOrder, isActive: true },
       });
-      let master = await tx.subject.findUnique({ where: { educationLevelId_code: { educationLevelId: level.id, code: input.code } } });
-      if (master && master.name !== input.name) throw new AppError("CONFLICT", `Kode ${input.code} sudah dipakai untuk "${master.name}" pada jenjang ini.`);
-      if (!master) master = await tx.subject.create({ data: { educationLevelId: level.id, code: input.code, name: input.name, isActive: true } });
+      // Hanya mapel dari daftar resmi jenjang ini yang boleh dijadwalkan.
+      if (!isCatalogSubject(input.levelCode, input.name)) throw new AppError("VALIDATION", `"${input.name}" bukan mata pelajaran resmi untuk ${levelInfo.name}.`);
+      // Pakai master yang sudah ada (nama sama pada jenjang ini) agar tidak tercipta mapel ganda.
+      let master = await tx.subject.findFirst({ where: { educationLevelId: level.id, name: input.name }, orderBy: [{ isActive: "desc" }, { code: "asc" }] });
+      if (!master) {
+        const sameCode = await tx.subject.findUnique({ where: { educationLevelId_code: { educationLevelId: level.id, code: input.code } } });
+        if (sameCode) throw new AppError("CONFLICT", `Kode ${input.code} sudah dipakai untuk "${sameCode.name}" pada jenjang ini.`);
+        master = await tx.subject.create({ data: { educationLevelId: level.id, code: input.code, name: input.name, isActive: true } });
+      } else if (!master.isActive) {
+        master = await tx.subject.update({ where: { id: master.id }, data: { isActive: true } });
+      }
       const existing = await tx.competitionSubject.findUnique({ where: { competitionId_subjectId: { competitionId, subjectId: master.id } } });
-      const schedule = { windowStartAt: input.windowStartAt, startCloseAt: input.startCloseAt, windowEndAt: input.windowEndAt, durationMinutes: input.durationMinutes, questionCount: input.questionCount };
+      const schedule = { windowStartAt: input.windowStartAt, startCloseAt: input.startCloseAt, windowEndAt: input.windowEndAt, durationMinutes: subjectDurationMinutes(input.name), questionCount: input.questionCount };
       const row = existing
         ? await tx.competitionSubject.update({ where: { id: existing.id }, data: schedule })
         : await tx.competitionSubject.create({ data: { competitionId, subjectId: master.id, ...schedule } });
