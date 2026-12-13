@@ -16,12 +16,26 @@ import CountUp from "@/components/reactbits/CountUp";
 import { JourneyPanel } from "@/components/peserta/journey-panel";
 import { LivePaymentLabel, LiveSubjectCount, LiveSubjectHint, LiveSubjectProgress } from "@/components/peserta/vip-live";
 import { LiquidAsciiTrophy } from "@/components/motion/liquid-ascii-trophy";
+import { getCurrentActor } from "@/server/auth/session";
+import { listMyExams } from "@/server/modules/exams/service";
 
 export const metadata: Metadata = { title: "Beranda" };
 
 export default async function BerandaPage() {
   const user = await requireParticipant();
   const firstName = user.name.split(" ")[0];
+  const actor = await getCurrentActor();
+  // Ujian nyata dari database; link memakai ID pendaftaran mapel (bukan kode sampel).
+  const myExams = actor ? await listMyExams(actor.id) : [];
+  const journeyView = {
+    ...journey,
+    exams: myExams.map((e) => ({
+      code: e.registrationSubjectId,
+      name: e.competitionSubject.subject.name,
+      startsAt: e.competitionSubject.windowStartAt.toISOString(),
+      durationMinutes: e.competitionSubject.durationMinutes,
+    })),
+  };
 
   return (
     <>
@@ -34,7 +48,7 @@ export default async function BerandaPage() {
       </PageHeader>
 
       {/* Status bar Terdaftar → Ujian → Selesai + hero hitung mundur (berjalan tiap detik). */}
-      <JourneyPanel data={journey} aside={<RegistrationStatus />} />
+      <JourneyPanel data={journeyView} aside={<RegistrationStatus />} />
 
       {/* Ringkasan angka */}
       {/* FC-03: tiga cabang utama dashboard (UI-PAR-01). */}
@@ -106,7 +120,7 @@ export default async function BerandaPage() {
               }
             />
             <ul>
-              {journey.exams.map((s) => (
+              {journeyView.exams.map((s) => (
                 <li
                   key={s.code}
                   className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-soft py-3"

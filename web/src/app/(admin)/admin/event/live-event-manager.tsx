@@ -109,6 +109,18 @@ export function LiveEventManager() {
     if (result?.competition) setEditDraft(eventDraft(result.competition as Competition));
   };
 
+  const deleteSubject = async (item: { id: string; subject: { name: string } }) => {
+    if (!active || !window.confirm(`Hapus jadwal ${item.subject.name}?`)) return;
+    setSaving(true); setError(""); setSuccess("");
+    try {
+      const response = await fetch(`/api/admin/competitions/${active.id}/subjects/${item.id}`, { method: "DELETE" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error?.message ?? "Jadwal mapel gagal dihapus.");
+      setSuccess("Jadwal mapel dihapus."); await load();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Jadwal mapel gagal dihapus."); }
+    finally { setSaving(false); }
+  };
+
   const selectEvent = (row: Competition) => { setSelected(row.id); setEditDraft(eventDraft(row)); };
   const selectCatalogSubject = (id: string) => {
     setCatalogSubjectId(id);
@@ -176,7 +188,7 @@ export function LiveEventManager() {
             <div className="sm:col-span-2"><button className={btn} disabled={saving}>{saving ? "Menyimpan…" : "Simpan perubahan event"}</button></div>
           </form>
           <div className="grid gap-3 md:grid-cols-2">
-            <div className="rounded-xl border border-line bg-surface p-4"><h4 className="font-semibold">Mapel event</h4><ul className="mt-2 flex flex-col gap-2 text-sm">{active.subjects.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2"><span>{item.subject.name} · {item.subject.educationLevel.name} · {dateValue(item.windowStartAt).replace("T", " ")} – selesai {new Date(new Date(item.windowStartAt).getTime() + item.durationMinutes * 60_000).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB</span>{active.status === "DRAFT" && <button type="button" className="text-xs font-semibold text-brand-blue-deep underline" onClick={() => { setEditingSubjectId(item.id); setCatalogSubjectId(item.subject.id); setSubject({ levelCode: item.subject.educationLevel.code, code: item.subject.code, name: item.subject.name, date: dateValue(item.windowStartAt).slice(0, 10), time: dateValue(item.windowStartAt).slice(11, 16), durationMinutes: item.durationMinutes, questionCount: item.questionCount }); }}>Edit jadwal</button>}</li>)}</ul>
+            <div className="rounded-xl border border-line bg-surface p-4"><h4 className="font-semibold">Mapel event</h4><ul className="mt-2 flex flex-col gap-2 text-sm">{active.subjects.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2"><span>{item.subject.name} · {item.subject.educationLevel.name} · {dateValue(item.windowStartAt).replace("T", " ")} – selesai {new Date(new Date(item.windowStartAt).getTime() + item.durationMinutes * 60_000).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB</span>{(() => { const start = new Date(item.windowStartAt).getTime(); const end = start + item.durationMinutes * 60_000; const now = Date.now(); return <span className="rounded-full bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{now < start ? "Akan datang" : now <= end ? "Sedang berlangsung" : "Selesai"}</span>; })()}{active.status === "DRAFT" && <button type="button" className="text-xs font-semibold text-danger underline" onClick={() => void deleteSubject(item)}>Hapus</button>}{active.status === "DRAFT" && <button type="button" className="text-xs font-semibold text-brand-blue-deep underline" onClick={() => { setEditingSubjectId(item.id); setCatalogSubjectId(item.subject.id); setSubject({ levelCode: item.subject.educationLevel.code, code: item.subject.code, name: item.subject.name, date: dateValue(item.windowStartAt).slice(0, 10), time: dateValue(item.windowStartAt).slice(11, 16), durationMinutes: item.durationMinutes, questionCount: item.questionCount }); }}>Edit jadwal</button>}</li>)}</ul>
               {active.status === "DRAFT" && <form onSubmit={(event) => void addSubject(event)} className="mt-4 grid gap-2 border-t border-line pt-3">
                 <label className="text-xs font-semibold text-ink-muted">Jenjang<select className={`${input} mt-1`} disabled={!!editingSubjectId} value={subject.levelCode} onChange={(e) => { setCatalogSubjectId(""); setSubject({ ...subject, levelCode: e.target.value, code: "", name: "" }); }}><option value="SD">SD/MI</option><option value="SMP">SMP/MTs</option><option value="SMA">SMA/MA/SMK</option><option value="UNIVERSITAS">Universitas</option></select></label>
                 <label className="text-xs font-semibold text-ink-muted">Mata pelajaran (sesuai jenjang)<select required className={`${input} mt-1`} disabled={!!editingSubjectId} value={catalogSubjectId} onChange={(e) => selectCatalogSubject(e.target.value)}><option value="">Pilih mata pelajaran…</option>{subjectCatalog.filter((item) => item.educationLevel.code === subject.levelCode && (item.id === catalogSubjectId || !active.subjects.some((added) => added.subject.id === item.id))).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>

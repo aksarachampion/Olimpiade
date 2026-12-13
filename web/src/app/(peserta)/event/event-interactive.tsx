@@ -1,15 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Icon } from "@/components/ui/icon";
-import { Card, IconTile, cx } from "@/components/ui/primitives";
+import { ButtonLink, Card, IconTile, cx } from "@/components/ui/primitives";
+import { estimatedServerNowMs, formatClock, serverOffsetMs } from "@/lib/exam-clock";
 import { PolicyPdfReader } from "@/components/policy-pdf-reader";
 import {
   levels,
   type LevelKey,
 } from "@/lib/sample/event";
-import { subjectDurationMinutes } from "@/lib/subject-catalog";
 import { canConsentAfterPdfClose, registrationHandoffUrl } from "@/lib/policy-reading";
 
 /** Kartu panduan menahan alur event sampai PDF dibuka, ditutup, dan persetujuan tercatat server-side. */
@@ -87,7 +87,47 @@ export function GuideCard({ eventId, initialPackage, alreadyConsented }: { event
 }
 
 /** Daftar mapel per jenjang dengan tab. */
-export function SubjectsByLevel({ subjectsByLevel }: { subjectsByLevel: Record<LevelKey, Array<{ name: string; durationMinutes: number }>> }) {
+type ScheduleItem = { id: string; name: string; durationMinutes: number; questionCount: number; windowStartAt: string; startCloseAt: string; windowEndAt: string };
+
+const fmtTime = (iso: string) => new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso));
+const fmtDay = (iso: string) => new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(iso));
+
+/** Card jadwal mapel: status & hitung mundur dari waktu server; tombol hanya saat jendela ujian dibuka. */
+function SubjectScheduleCard({ item, examId, serverNow }: { item: ScheduleItem; examId: string | null; serverNow: string }) {
+  const [offset] = useState(() => serverOffsetMs(serverNow, Date.now()));
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const est = estimatedServerNowMs(now, offset);
+  const start = Date.parse(item.windowStartAt);
+  const windowEnd = Date.parse(item.windowEndAt);
+  // Selesai = mulai + durasi, dibatasi akhir jendela (sama dengan aturan server).
+  const finishAt = Math.min(start + item.durationMinutes * 60_000, windowEnd);
+  const status = est < start ? "UPCOMING" : est <= finishAt ? "RUNNING" : "ENDED";
+  const left = Math.max(0, Math.ceil((start - est) / 1000));
+  const badge = status === "UPCOMING" ? "Akan datang" : status === "RUNNING" ? "Sedang berlangsung" : "Selesai";
+  const badgeClass = status === "RUNNING" ? "bg-brand-lime text-brand-navy" : status === "UPCOMING" ? "bg-brand-blue-soft text-brand-blue-deep" : "bg-canvas text-ink-muted";
+  return (
+    <article className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <span className="text-base font-bold">{item.name}</span>
+        <span className={cx("rounded-full px-3 py-1 text-xs font-bold", badgeClass)}>{badge}</span>
+      </div>
+      <p className="text-sm text-ink-muted">{fmtDay(item.windowStartAt)}</p>
+      <p className="text-sm font-semibold">Mulai {fmtTime(item.windowStartAt)} · Selesai {fmtTime(new Date(finishAt).toISOString())} WIB · {item.durationMinutes} menit · {item.questionCount} soal</p>
+      {status === "UPCOMING" && <p className="tabular text-sm font-semibold text-brand-blue-deep">Dimulai dalam {formatClock(left)}</p>}
+      {status === "ENDED" && <p className="text-sm text-ink-muted">Ujian telah berakhir.</p>}
+      {status === "RUNNING" && examId && (
+        <ButtonLink href={`/ujian/${examId}`} variant="blue" className="min-h-11 self-start px-5 text-sm font-bold">Mulai Ujian</ButtonLink>
+      )}
+      {status === "RUNNING" && !examId && <p className="text-sm text-ink-muted">Kamu belum terdaftar pada mapel ini.</p>}
+    </article>
+  );
+}
+
+export function SubjectsByLevel({ subjectsByLevel, myExamIds, serverNow }: { subjectsByLevel: Record<LevelKey, ScheduleItem[]>; myExamIds: Record<string, string>; serverNow: string }) {
   const [level, setLevel] = useState<LevelKey>("SMA");
   const panelId = useId();
 
@@ -121,20 +161,12 @@ export function SubjectsByLevel({ subjectsByLevel }: { subjectsByLevel: Record<L
           })}
         </div>
       </div>
-      <ul id={panelId} role="tabpanel" className="flex flex-wrap gap-2.5">
-        {subjectsByLevel[level].map(({ name }) => (
-          <li
-            key={name}
-            className="inline-flex items-center gap-2 rounded-xl border border-line px-3.5 py-2.5 text-sm font-semibold"
-          >
-            <span aria-hidden="true" className="size-2 rounded-full bg-brand-blue" />
-            {name}
-            <span className="text-xs font-medium text-ink-muted">
-              {subjectDurationMinutes(name)} mnt
-            </span>
-          </li>
+      <div id={panelId} role="tabpanel" className="grid gap-3 md:grid-cols-2">
+        {subjectsByLevel[level].length === 0 && <p className="text-sm text-ink-muted">Belum ada mapel untuk jenjang ini.</p>}
+        {subjectsByLevel[level].map((item) => (
+          <SubjectScheduleCard key={item.id} item={item} examId={myExamIds[item.id] ?? null} serverNow={serverNow} />
         ))}
-      </ul>
+      </div>
     </Card>
   );
 }

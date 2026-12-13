@@ -3,7 +3,7 @@
  * Event ini tidak pernah dipilih sebagai event default dan tidak boleh ditampilkan sebagai
  * kompetisi resmi. Simulasi pembayaran hanya aktif di luar production.
  */
-export const DEMO_SLUG_PREFIX = "demo-payment-";
+export const DEMO_SLUG_PREFIX = "demo-";
 export const DEMO_COMPETITION_SLUG = "demo-payment-test";
 export const DEMO_EVENT_NAME = "Aksara Champion - DEMO PAYMENT TEST";
 export const DEMO_EVENT_LABEL = "DEMO / KHUSUS PENGUJIAN";

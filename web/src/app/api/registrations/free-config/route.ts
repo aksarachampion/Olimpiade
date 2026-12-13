@@ -1,4 +1,5 @@
 import { getCurrentActor } from "@/server/auth/session";
+import { excludeDemoCompetitions } from "@/lib/demo-event";
 import { db } from "@/server/db";
 import { isCurrentFreeEvidenceConfiguration } from "@/server/modules/registrations/policies";
 import { getProfile, isProfileComplete } from "@/server/modules/profile/service";
@@ -17,7 +18,7 @@ export async function GET(request: Request) {
   const requestedEventId = rawEventId ?? undefined;
   const competition = await db.competition.findFirst({
     where: {
-      ...(requestedEventId ? { id: requestedEventId } : {}),
+      ...(requestedEventId ? { id: requestedEventId } : excludeDemoCompetitions),
       status: "PUBLISHED",
       registrationOpenAt: { lte: now },
       registrationCloseAt: { gt: now },

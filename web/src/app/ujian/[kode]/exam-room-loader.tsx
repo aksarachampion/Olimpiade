@@ -1,10 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import type { ExamPackage } from "@/lib/sample/ujian";
+import type { ExamEntry } from "./exam-room";
 
-// Ruang ujian hanya dirender di browser: state awalnya (sisa waktu, jawaban
-// tersimpan di perangkat) bergantung pada jam & localStorage pengguna.
+// Ruang ujian hanya dirender di browser: hitung mundur memakai jam server + offset lokal.
 const ExamRoom = dynamic(() => import("./exam-room").then((m) => m.ExamRoom), {
   ssr: false,
   loading: () => (
@@ -14,6 +13,6 @@ const ExamRoom = dynamic(() => import("./exam-room").then((m) => m.ExamRoom), {
   ),
 });
 
-export function ExamRoomLoader({ exam }: { exam: ExamPackage }) {
-  return <ExamRoom exam={exam} />;
+export function ExamRoomLoader({ entry }: { entry: ExamEntry }) {
+  return <ExamRoom entry={entry} />;
 }

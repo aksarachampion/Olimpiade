@@ -184,7 +184,7 @@ function previewNow(p: Exclude<Preview, "auto" | "bayar">, exams: Exam[]) {
 
 /* ---------------- Komponen utama ---------------- */
 
-export function JourneyPanel({
+function JourneyPanelInner({
   data,
   aside,
 }: {
@@ -760,4 +760,18 @@ function Countdown({ left, label }: { left: number | null; label: string }) {
       </div>
     </div>
   );
+}
+
+/** Tanpa ujian aktif: tampilkan kartu sederhana (tidak memanggil logika jadwal yang membutuhkan minimal satu ujian). */
+export function JourneyPanel({ data, aside }: { data: JourneyData; aside: ReactNode }) {
+  if (data.exams.length === 0) {
+    return (
+      <section className="flex min-h-[300px] flex-col justify-center gap-3 rounded-[28px] border border-line bg-surface p-6 sm:p-8">
+        <h2 className="text-xl font-bold">Belum ada ujian</h2>
+        <p className="text-sm leading-relaxed text-ink-muted">Jadwal ujian akan muncul di sini setelah pendaftaran mapelmu aktif.</p>
+        {aside}
+      </section>
+    );
+  }
+  return <JourneyPanelInner data={data} aside={aside} />;
 }

@@ -261,7 +261,9 @@ export async function submitExam(actor: Actor, sessionId: string, clientId: stri
   if ((await getSetting("exam.single_active_session")) && s.activeClientId && s.activeClientId !== clientId) {
     throw new AppError("CONFLICT", "Ujian sedang dibuka di perangkat/tab lain.");
   }
-  await finalizeSubmission(s.id, "MANUAL", now < s.deadlineAt ? now : s.deadlineAt);
+  // Tepat pada/setelah deadline server dihitung pengumpulan otomatis (waktu submit = deadline, UP-04).
+  const onTime = now < s.deadlineAt;
+  await finalizeSubmission(s.id, onTime ? "MANUAL" : "AUTO", onTime ? now : s.deadlineAt);
   return { submitted: true, status: "SUBMITTED" as const };
 }
 
@@ -330,4 +332,55 @@ export async function monitorCompetitionSubject(competitionSubjectId: string) {
   const count = Object.fromEntries(byStatus.map((b) => [b.status, b._count._all]));
   const started = Object.values(count).reduce((a, b) => a + b, 0);
   return { registered, notStarted: registered - started, count, disconnected, sessions };
+}
+
+/**
+ * Data halaman ruang ujian untuk satu pendaftaran mapel. Hanya pemilik yang boleh melihat.
+ * Fase dihitung dari jam SERVER. Soal TIDAK disertakan di sini (hanya setelah ujian dimulai).
+ */
+export async function getExamEntry(actor: Actor, registrationSubjectId: string, now = new Date()) {
+  const rs = await db.registrationSubject.findUnique({
+    where: { id: registrationSubjectId },
+    include: {
+      registration: { select: { userId: true, status: true } },
+      competitionSubject: { include: { subject: { select: { name: true, educationLevel: { select: { name: true } } } }, competition: { select: { name: true } } } },
+      examSession: { select: { id: true, status: true, deadlineAt: true, submittedAt: true } },
+    },
+  });
+  if (!rs || rs.registration.userId !== actor.id || rs.registration.status !== "ACTIVE") return null;
+  const cs = rs.competitionSubject;
+  const session = rs.examSession;
+  const phase: "UPCOMING" | "OPEN" | "IN_PROGRESS" | "DONE" | "MISSED" = session
+    ? session.status === "IN_PROGRESS" ? "IN_PROGRESS" : "DONE"
+    : now < cs.windowStartAt
+      ? "UPCOMING"
+      : now <= cs.startCloseAt
+        ? "OPEN"
+        : "MISSED";
+  return {
+    registrationSubjectId: rs.id,
+    subject: cs.subject.name,
+    level: cs.subject.educationLevel.name,
+    eventName: cs.competition.name,
+    windowStartAt: cs.windowStartAt.toISOString(),
+    startCloseAt: cs.startCloseAt.toISOString(),
+    windowEndAt: cs.windowEndAt.toISOString(),
+    durationMinutes: subjectDurationMinutes(cs.subject.name),
+    packageReady: cs.packageStatus === "LOCKED",
+    phase,
+    session: session ? { id: session.id, status: session.status, deadlineAt: session.deadlineAt.toISOString() } : null,
+    serverNow: now.toISOString(),
+  };
+}
+
+/** Status sesi untuk polling: waktu server, deadline (ikut perpanjangan), dan status. */
+export async function getSessionStatus(actor: Actor, sessionId: string) {
+  const s = await ownSession(actor, sessionId);
+  return {
+    status: s.status,
+    submitType: s.submitType,
+    deadlineAt: s.deadlineAt.toISOString(),
+    extendedMinutes: s.extendedMinutes,
+    serverNow: new Date().toISOString(),
+  };
 }

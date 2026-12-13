@@ -4,6 +4,7 @@ import { db } from "@/server/db";
 import { AppError, errorResponse } from "@/server/lib/errors";
 import { writeAudit } from "@/server/lib/audit";
 import { isValidAgendaRange } from "@/server/modules/calendar/policies";
+import { deriveEventAgendas, deriveSubjectAgendas, overlapsRange } from "@/server/modules/calendar/derive";
 
 const category = z.enum(["REGISTRATION_OPENING", "REGISTRATION_CLOSING", "PAYMENT_PERIOD", "SUBJECT_SELECTION", "PARTICIPANT_ANNOUNCEMENT", "COMPETITION_EXAM", "RESULT_ANNOUNCEMENT", "CERTIFICATE_DISTRIBUTION", "OTHER"]);
 const agendaStatus = z.enum(["SCHEDULED", "IN_PROGRESS", "COMPLETED", "CANCELLED"]);
@@ -41,7 +42,22 @@ export async function GET(request: Request) {
       include: { createdBy: { select: { id: true, name: true } }, updatedBy: { select: { id: true, name: true } } },
       orderBy: { startAt: "asc" },
     });
-    return Response.json({ agendas });
+    // Agenda turunan: jadwal event & ujian dibaca langsung dari sumbernya (tanpa tabel sinkron).
+    const now = new Date();
+    const rangeStart = start ? new Date(start) : null;
+    const rangeEnd = end ? new Date(end) : null;
+    const [events, subjects] = await Promise.all([
+      db.competition.findMany({ take: 500, select: { id: true, name: true, status: true, registrationOpenAt: true, registrationCloseAt: true, eventStartAt: true, eventEndAt: true, resultAnnounceAt: true } }),
+      db.competitionSubject.findMany({ take: 2000, select: { id: true, competitionId: true, windowStartAt: true, windowEndAt: true, status: true, subject: { select: { name: true } }, competition: { select: { name: true, status: true } } } }),
+    ]);
+    const derived = [...deriveEventAgendas(events, now), ...deriveSubjectAgendas(subjects, now)].filter((d) =>
+      overlapsRange(d.startAt, d.endAt, rangeStart, rangeEnd) &&
+      (!parsedCategory?.success || d.category === parsedCategory.data) &&
+      (!parsedStatus?.success || d.status === parsedStatus.data),
+    );
+    const manual = agendas.map((a) => ({ ...a, source: "MANUAL" as const, readOnly: false as const }));
+    const merged = [...manual, ...derived].sort((x, y) => new Date(x.startAt).getTime() - new Date(y.startAt).getTime());
+    return Response.json({ agendas: merged });
   } catch (error) { return errorResponse(error); }
 }
 

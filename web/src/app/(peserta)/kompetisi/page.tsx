@@ -3,18 +3,22 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Badge, ButtonLink, Card, Note } from "@/components/ui/primitives";
 import { currentEvent } from "@/lib/sample-data";
-import {
-  examRules,
-  questionComposition,
-  readySubject,
-  upcomingSubjects,
-} from "@/lib/sample/kompetisi";
+import { examRules, questionComposition } from "@/lib/sample/kompetisi";
+import { getCurrentActor } from "@/server/auth/session";
+import { listMyExams } from "@/server/modules/exams/service";
 import { AddedSubjectList } from "./added-subject-list";
 import { DeviceCheck } from "./device-check";
 
 export const metadata: Metadata = { title: "My Competition" };
 
-export default function KompetisiPage() {
+const fmtWib = (d: Date) => new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(d);
+
+export default async function KompetisiPage() {
+  // Mapel nyata dari pendaftaran aktif; link ujian memakai ID pendaftaran mapel.
+  const actor = await getCurrentActor();
+  const exams = actor ? await listMyExams(actor.id) : [];
+  const ready = exams.find((e) => e.phase === "OPEN" || e.phase === "IN_PROGRESS" || e.phase === "LOBBY");
+  const upcoming = exams.filter((e) => e.phase === "UPCOMING");
   return (
     <>
       <PageHeader
@@ -36,40 +40,46 @@ export default function KompetisiPage() {
       <div className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
         <section aria-label="Mapel saya" className="flex min-w-0 flex-col gap-3.5">
           {/* Mapel yang siap dikerjakan */}
-          <article className="flex flex-wrap items-center gap-5 rounded-3xl bg-brand-navy p-5 text-white sm:p-6">
-            <span className="flex size-14 flex-none items-center justify-center rounded-2xl bg-brand-lime text-[15px] font-semibold text-brand-navy">
-              {readySubject.code}
-            </span>
-            <span className="flex min-w-0 flex-[1_1_220px] flex-col gap-1.5">
-              <span className="text-xs font-bold text-brand-lime">SIAP DIMULAI</span>
-              <span className="text-xl font-semibold">{readySubject.name}</span>
-              <span className="text-[13px] text-brand-mist">
-                {readySubject.window} · {readySubject.questions} soal ·{" "}
-                {readySubject.durationMinutes} menit
+          {ready ? (
+            <article className="flex flex-wrap items-center gap-5 rounded-3xl bg-brand-navy p-5 text-white sm:p-6">
+              <span className="flex size-14 flex-none items-center justify-center rounded-2xl bg-brand-lime text-[15px] font-semibold text-brand-navy">
+                {ready.competitionSubject.subject.name.slice(0, 3).toUpperCase()}
               </span>
-            </span>
-            <ButtonLink
-              href={`/ujian/${readySubject.slug}`}
-              variant="lime"
-              className="min-h-12 w-full px-[22px] text-[15px] font-semibold sm:w-auto"
-            >
-              Mulai ujian <Icon name="arrowRight" size={18} />
-            </ButtonLink>
-          </article>
+              <span className="flex min-w-0 flex-[1_1_220px] flex-col gap-1.5">
+                <span className="text-xs font-bold text-brand-lime">
+                  {ready.phase === "OPEN" || ready.phase === "IN_PROGRESS" ? "SIAP DIMULAI" : "MENUNGGU JADWAL"}
+                </span>
+                <span className="text-xl font-semibold">{ready.competitionSubject.subject.name}</span>
+                <span className="text-[13px] text-brand-mist">
+                  {fmtWib(ready.competitionSubject.windowStartAt)} · {ready.competitionSubject.questionCount} soal ·{" "}
+                  {ready.competitionSubject.durationMinutes} menit
+                </span>
+              </span>
+              <ButtonLink
+                href={`/ujian/${ready.registrationSubjectId}`}
+                variant="lime"
+                className="min-h-12 w-full px-[22px] text-[15px] font-semibold sm:w-auto"
+              >
+                Mulai ujian <Icon name="arrowRight" size={18} />
+              </ButtonLink>
+            </article>
+          ) : (
+            <Card className="rounded-[20px] text-sm text-ink-muted">Belum ada ujian yang dibuka untuk akunmu.</Card>
+          )}
 
           {/* Mapel yang belum dibuka */}
-          {upcomingSubjects.map((s) => (
+          {upcoming.map((e) => (
             <article
-              key={s.code}
+              key={e.registrationSubjectId}
               className="flex flex-wrap items-center gap-4 rounded-[20px] border border-line bg-surface px-5 py-[18px]"
             >
               <span className="flex size-12 flex-none items-center justify-center rounded-[14px] bg-brand-blue-soft text-[13px] font-semibold text-brand-blue-deep">
-                {s.code}
+                {e.competitionSubject.subject.name.slice(0, 3).toUpperCase()}
               </span>
               <span className="flex min-w-0 flex-[1_1_200px] flex-col gap-1">
-                <span className="text-base font-bold">{s.name}</span>
+                <span className="text-base font-bold">{e.competitionSubject.subject.name}</span>
                 <span className="text-[13px] text-ink-muted">
-                  {s.when} · 30 soal · 120 menit
+                  {fmtWib(e.competitionSubject.windowStartAt)} · {e.competitionSubject.questionCount} soal · {e.competitionSubject.durationMinutes} menit
                 </span>
               </span>
               <span className="flex flex-wrap items-center gap-2.5">

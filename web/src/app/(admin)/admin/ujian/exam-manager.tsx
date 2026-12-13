@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge, Note } from "@/components/ui/primitives";
 import {
   AdminButton,
   AdminStat,
-  ConfirmDialog,
   DataTable,
   RowAction,
   Segmented,
@@ -15,36 +14,67 @@ import {
   useToast,
   type Column,
 } from "@/components/admin/kit";
-import { addMinutes } from "@/lib/sample/admin-data/events";
-import { examSessions, MONITOR_CLOCK, type ExamSession } from "@/lib/sample/admin-data/exam-monitor";
-import { initialWindows, simulate, type ExamWindow } from "./exam-utils";
+import { fetchExamOverview } from "./exam-utils";
+import type { ExamSession, ExamWindow, SeriesPoint } from "./exam-types";
 import { LiveMonitor } from "./live-monitor";
 
 type View = "jendela" | "monitor";
-export type Sim = { clock: string; tick: number; sessions: ExamSession[]; windows: ExamWindow[] };
+
+/** Data monitor dari server. `loaded` false sebelum pemuatan pertama berhasil. */
+export type Sim = {
+  loaded: boolean;
+  clock: string;
+  sessions: ExamSession[];
+  windows: ExamWindow[];
+  series: Record<string, SeriesPoint[]>;
+};
+
+const EMPTY: Sim = { loaded: false, clock: "--:--", sessions: [], windows: [], series: {} };
 
 const pkgLabel = { DRAFT: "Draf", REVIEW: "Ditinjau", APPROVED: "Disetujui", LOCKED: "Terkunci" } as const;
 
-function step(s: Sim): Sim {
-  const clock = addMinutes(s.clock, 1);
-  const tick = s.tick + 1;
-  return { ...s, clock, tick, sessions: simulate(s.sessions, s.windows, clock, tick) };
-}
+const REFRESH_MS = 15000;
 
 export function ExamManager() {
   const toast = useToast();
-  const [sim, setSim] = useState<Sim>({ clock: MONITOR_CLOCK, tick: 0, sessions: examSessions, windows: initialWindows });
+  const [sim, setSim] = useState<Sim>(EMPTY);
+  const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>("monitor");
   const [auto, setAuto] = useState(true);
-  const [selected, setSelected] = useState<string>("evt-gladi-sub-sma-mat");
-  const [pending, setPending] = useState<{ kind: "open" | "close"; w: ExamWindow } | null>(null);
+  const [selected, setSelected] = useState<string>("");
 
-  // Pembaruan berkala (FSD: ±15 detik). setState hanya di callback interval, bukan sinkron di effect.
+  // Pemuatan dari server: muat awal, lalu polling ±15 detik selama "Perbarui otomatis" aktif.
   useEffect(() => {
-    if (!auto) return;
-    const t = setInterval(() => setSim((s) => step(s)), 15000);
-    return () => clearInterval(t);
+    let alive = true;
+    const load = () =>
+      fetchExamOverview().then(
+        (data) => {
+          if (!alive) return;
+          setSim({ loaded: true, clock: data.clock, windows: data.windows, sessions: data.sessions, series: data.series });
+          setError(null);
+        },
+        (err: unknown) => {
+          if (alive) setError(err instanceof Error ? err.message : "Gagal memuat data ujian.");
+        },
+      );
+    void load();
+    const t = auto ? setInterval(() => void load(), REFRESH_MS) : null;
+    return () => {
+      alive = false;
+      if (t) clearInterval(t);
+    };
   }, [auto]);
+
+  // Pembaruan manual (tombol Perbarui dan setelah aksi perpanjangan).
+  const refresh = useCallback(async () => {
+    try {
+      const data = await fetchExamOverview();
+      setSim({ loaded: true, clock: data.clock, windows: data.windows, sessions: data.sessions, series: data.series });
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memuat data ujian.");
+    }
+  }, []);
 
   const { windows, sessions } = sim;
   const open = windows.filter((w) => w.windowStatus === "OPEN");
@@ -59,20 +89,17 @@ export function ExamManager() {
     return list.length ? list.filter((s) => s.status === "SUBMITTED").length : w.submitted;
   };
 
-  const tryOpen = (w: ExamWindow) => {
-    if (w.packageStatus !== "LOCKED") {
-      toast(
-        `Jendela ${w.subjectName} ${w.levelCode} tidak dapat dibuka: paket soal masih "${pkgLabel[w.packageStatus]}", harus Terkunci`,
-        "danger",
-      );
-      return;
-    }
-    setPending({ kind: "open", w });
-  };
-
   const monitor = (w: ExamWindow) => {
     setSelected(w.id);
     setView("monitor");
+  };
+
+  const openWindowInfo = (w: ExamWindow) => {
+    if (w.packageStatus !== "LOCKED") {
+      toast(`${w.subjectName} ${w.levelCode}: paket soal masih "${pkgLabel[w.packageStatus]}", harus Terkunci agar jendela dapat berjalan`, "danger");
+      return;
+    }
+    toast(`Jendela ${w.subjectName} ${w.levelCode} dibuka otomatis pada ${w.windowStart.slice(11, 16)} WIB`, "info");
   };
 
   const eventOptions = Array.from(new Map(windows.map((w) => [w.eventId, w.eventName])).entries()).map(([value, label]) => ({
@@ -150,12 +177,18 @@ export function ExamManager() {
         showBack={false}
       >
         <AdminButton icon="refresh" onClick={() => {
-          setSim((s) => step(s));
+          void refresh();
           toast("Data monitor diperbarui", "info");
         }}>
           Perbarui
         </AdminButton>
       </PageHeader>
+
+      {error && (
+        <Note>
+          Data belum dapat dimuat: {error} Pembaruan otomatis tetap mencoba setiap 15 detik.
+        </Note>
+      )}
 
       <section aria-label="Ringkasan ujian" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <AdminStat label="Jendela dibuka" value={open.length} hint={`${upcoming.length} terjadwal`} icon="clock" tone="lime" />
@@ -166,7 +199,7 @@ export function ExamManager() {
           icon="lock"
           tone={readyUpcoming === upcoming.length ? "green" : "amber"}
         />
-        <AdminStat label="Sesi sedang mengerjakan" value={active} hint={`Jam simulasi ${sim.clock} WIB`} icon="user" tone="navy" />
+        <AdminStat label="Sesi sedang mengerjakan" value={active} hint={`Pukul ${sim.clock} WIB`} icon="user" tone="navy" />
         <AdminStat
           label="Gangguan koneksi"
           value={issues}
@@ -227,19 +260,11 @@ export function ExamManager() {
           pageSize={12}
           emptyText="Tidak ada jendela ujian sesuai filter"
           exportName="jendela-ujian"
-          onRowClick={(w) => (w.windowStatus === "SCHEDULED" ? tryOpen(w) : monitor(w))}
+          onRowClick={(w) => (w.windowStatus === "SCHEDULED" ? openWindowInfo(w) : monitor(w))}
           rowActions={(w) => (
             <>
               {w.windowStatus === "SCHEDULED" && (
-                <RowAction icon="lock" label={`Buka jendela ${w.subjectName} ${w.levelCode}`} onClick={() => tryOpen(w)} />
-              )}
-              {w.windowStatus === "OPEN" && (
-                <RowAction
-                  icon="close"
-                  tone="danger"
-                  label={`Tutup jendela ${w.subjectName} ${w.levelCode}`}
-                  onClick={() => setPending({ kind: "close", w })}
-                />
+                <RowAction icon="lock" label={`Info jadwal ${w.subjectName} ${w.levelCode}`} onClick={() => openWindowInfo(w)} />
               )}
               <RowAction icon="eye" label={`Monitor ${w.subjectName} ${w.levelCode}`} onClick={() => monitor(w)} />
             </>
@@ -248,65 +273,23 @@ export function ExamManager() {
       ) : (
         <LiveMonitor
           sim={sim}
-          setSim={setSim}
           selected={selected}
           onSelect={setSelected}
           auto={auto}
           onAuto={setAuto}
           onRefresh={() => {
-            setSim((s) => step(s));
+            void refresh();
             toast("Data monitor diperbarui", "info");
           }}
+          onChanged={() => void refresh()}
           onShowWindows={() => setView("jendela")}
         />
       )}
 
       <Note>
-        Simulasi hari-H: gladi bersih 10 Des 2026 pukul {MONITOR_CLOCK} WIB; setiap pembaruan memajukan jam simulasi 1 menit.
-        Ujian Aksara Champion Desember 2026 berlangsung 27–29 Des 2026. Data contoh.
+        Data langsung dari server (waktu server {sim.clock} WIB) dan diperbarui setiap 15 detik saat &quot;Perbarui otomatis&quot; aktif.
+        Pembukaan dan penutupan jendela mengikuti jadwal event; tidak ada tombol buka/tutup manual.
       </Note>
-
-      <ConfirmDialog
-        open={pending?.kind === "open"}
-        onClose={() => setPending(null)}
-        title={`Buka jendela ${pending?.w.subjectName ?? ""} ${pending?.w.levelCode ?? ""}?`}
-        text="Paket soal sudah terkunci. Peserta terdaftar dapat mulai mengerjakan hingga batas mulai. Biasanya jendela dibuka otomatis sesuai jadwal; gunakan ini hanya untuk penanganan manual."
-        confirmLabel="Buka jendela"
-        onConfirm={() => {
-          if (!pending) return;
-          const id = pending.w.id;
-          setSim((s) => ({ ...s, windows: s.windows.map((w) => (w.id === id ? { ...w, windowStatus: "OPEN" } : w)) }));
-          setSelected(id);
-          toast(`Jendela ${pending.w.subjectName} ${pending.w.levelCode} dibuka`);
-        }}
-      />
-      <ConfirmDialog
-        open={pending?.kind === "close"}
-        onClose={() => setPending(null)}
-        title={`Tutup jendela ${pending?.w.subjectName ?? ""} ${pending?.w.levelCode ?? ""} sekarang?`}
-        text="Semua sesi yang masih mengerjakan akan dikumpulkan otomatis dengan jawaban tersimpan terakhir. Peserta yang belum mulai ditandai tidak hadir."
-        confirmLabel="Tutup jendela"
-        danger
-        requireReason
-        onConfirm={(reason) => {
-          if (!pending) return;
-          const id = pending.w.id;
-          setSim((s) => ({
-            ...s,
-            windows: s.windows.map((w) => (w.id === id ? { ...w, windowStatus: "CLOSED" } : w)),
-            sessions: s.sessions.map((x) => {
-              if (x.windowId !== id) return x;
-              if (x.status === "IN_PROGRESS") {
-
-                return { ...x, status: "SUBMITTED", submitMode: "AUTO", submittedAt: s.clock };
-              }
-              if (x.status === "NOT_STARTED") return { ...x, status: "ABSENT" };
-              return x;
-            }),
-          }));
-          toast(`Jendela ditutup (alasan: ${reason}). Sesi berjalan dikumpulkan otomatis.`, "warning");
-        }}
-      />
     </>
   );
 }
