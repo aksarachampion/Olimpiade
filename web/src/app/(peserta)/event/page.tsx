@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { excludeDemoCompetitions } from "@/lib/demo-event";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { Icon } from "@/components/ui/icon";
@@ -37,17 +38,22 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
   const requestedPackage = params.jenis === "gratis" ? "FREE" : params.jenis === "vip" ? "VIP" : null;
   const now = new Date();
   const competition = invalidEventId ? null : await db.competition.findFirst({
-    where: { ...(requestedEventId ? { id: requestedEventId } : {}), status: "PUBLISHED", registrationOpenAt: { lte: now }, registrationCloseAt: { gt: now } },
+    where: { ...(requestedEventId ? { id: requestedEventId } : excludeDemoCompetitions), status: "PUBLISHED", registrationOpenAt: { lte: now }, registrationCloseAt: { gt: now } },
     orderBy: { registrationOpenAt: "desc" },
-    include: { subjects: { where: { status: "SCHEDULED", subject: { isActive: true } }, select: { durationMinutes: true, subject: { select: { name: true, educationLevel: { select: { code: true } } } } } } },
+    include: { subjects: { where: { status: "SCHEDULED", subject: { isActive: true } }, select: { id: true, durationMinutes: true, questionCount: true, windowStartAt: true, startCloseAt: true, windowEndAt: true, subject: { select: { name: true, educationLevel: { select: { code: true } } } } } } },
   });
   const granted = competition ? await db.registration.count({ where: { competitionId: competition.id, kisiGrantedAt: { not: null } } }) : 0;
   const alreadyConsented = competition && requestedPackage ? await hasActiveEventConsent(competition.id) : false;
-  const subjectsByLevel: Record<LevelKey, Array<{ name: string; durationMinutes: number }>> = { SD: [], SMP: [], SMA: [], PT: [] };
+  type ScheduleItem = { id: string; name: string; durationMinutes: number; questionCount: number; windowStartAt: string; startCloseAt: string; windowEndAt: string };
+  const subjectsByLevel: Record<LevelKey, ScheduleItem[]> = { SD: [], SMP: [], SMA: [], PT: [] };
+  // ID pendaftaran mapel milik peserta yang login (dipakai untuk tombol Mulai Ujian).
+  const actor = await getCurrentActor();
+  const myRegs = actor && competition ? await db.registrationSubject.findMany({ where: { registration: { userId: actor.id, competitionId: competition.id, status: "ACTIVE" } }, select: { id: true, competitionSubjectId: true } }) : [];
+  const myExamIds: Record<string, string> = Object.fromEntries(myRegs.map((r) => [r.competitionSubjectId, r.id]));
   for (const item of competition?.subjects ?? []) {
     const code = item.subject.educationLevel.code;
     const key: LevelKey | null = code === "SD" || code === "SMP" || code === "SMA" ? code : code === "UNIVERSITAS" ? "PT" : null;
-    if (key) subjectsByLevel[key].push({ name: item.subject.name, durationMinutes: item.durationMinutes });
+    if (key) subjectsByLevel[key].push({ id: item.id, name: item.subject.name, durationMinutes: item.durationMinutes, questionCount: item.questionCount, windowStartAt: item.windowStartAt.toISOString(), startCloseAt: item.startCloseAt.toISOString(), windowEndAt: item.windowEndAt.toISOString() });
   }
   const formatDate = (date: Date | null) => date ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Jakarta" }).format(date) : "Belum ditentukan";
   const quota = competition?.kisiQuota ?? 0;
@@ -167,7 +173,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
 
       <MySubjectsCard />
 
-      <SubjectsByLevel subjectsByLevel={subjectsByLevel} />
+      <SubjectsByLevel subjectsByLevel={subjectsByLevel} myExamIds={myExamIds} serverNow={new Date().toISOString()} />
 
       <section className="flex flex-wrap items-center gap-4 rounded-3xl border border-dashed border-line-strong bg-surface p-6 sm:p-7">
         <IconTile tone="gray" className="size-12 rounded-[14px]">

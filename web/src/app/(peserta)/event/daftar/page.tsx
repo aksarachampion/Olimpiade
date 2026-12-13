@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { db } from "@/server/db";
+import { excludeDemoCompetitions } from "@/lib/demo-event";
 import { getCurrentActor } from "@/server/auth/session";
 import { Breadcrumb } from "../steps";
 import { RegistrationWizard } from "./registration-wizard";
@@ -52,7 +53,7 @@ export default async function DaftarPage({ searchParams }: PageProps<"/event/daf
   const now = new Date();
   const competition = await db.competition.findFirst({
     where: {
-      ...(requestedEventId ? { id: requestedEventId } : {}),
+      ...(requestedEventId ? { id: requestedEventId } : excludeDemoCompetitions),
       status: "PUBLISHED",
       registrationOpenAt: { lte: now },
       registrationCloseAt: { gt: now },

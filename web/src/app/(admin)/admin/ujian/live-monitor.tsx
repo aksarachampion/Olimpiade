@@ -1,11 +1,10 @@
 "use client";
 
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Card, ProgressBar, cx } from "@/components/ui/primitives";
 import {
   AdminButton,
-  ConfirmDialog,
   DataTable,
   Field,
   RowAction,
@@ -19,8 +18,7 @@ import {
   type Column,
 } from "@/components/admin/kit";
 import { useSessionUser } from "@/components/layout/session-user";
-import { addMinutes } from "@/lib/sample/admin-data/events";
-import { autosaveSeries, sessionTimeline, type ExamSession } from "@/lib/sample/admin-data/exam-monitor";
+import type { ExamSession } from "./exam-types";
 import { deadline, remaining } from "./exam-utils";
 import type { Sim } from "./exam-manager";
 
@@ -41,7 +39,7 @@ type Minutes = "5" | "10" | "15" | "30";
 
 export function LiveMonitor({
   sim,
-  setSim,
+  onChanged,
   selected,
   onSelect,
   auto,
@@ -50,7 +48,7 @@ export function LiveMonitor({
   onShowWindows,
 }: {
   sim: Sim;
-  setSim: Dispatch<SetStateAction<Sim>>;
+  onChanged: () => void;
   selected: string;
   onSelect: (id: string) => void;
   auto: boolean;
@@ -65,7 +63,6 @@ export function LiveMonitor({
   const [extend, setExtend] = useState<ExamSession[] | null>(null);
   const [minutes, setMinutes] = useState<Minutes>("10");
   const [reason, setReason] = useState("");
-  const [voiding, setVoiding] = useState<ExamSession | null>(null);
 
   const monitorable = sim.windows.filter(
     (w) => w.windowStatus === "OPEN" || sim.sessions.some((s) => s.windowId === w.id),
@@ -102,11 +99,7 @@ export function LiveMonitor({
     { label: "Gangguan koneksi", value: conn, cls: conn ? "bg-danger-soft text-danger" : "bg-canvas text-ink" },
   ];
 
-  const base = autosaveSeries(w.id);
-  const series = base.map((_, i) => {
-    const p = base[(i + sim.tick) % base.length];
-    return { minute: addMinutes(sim.clock, i - 29), saves: p.saves, errors: p.errors };
-  });
+  const series = sim.series[w.id] ?? [];
   const maxSave = Math.max(...series.map((p) => p.saves), 1);
   const totalErr = series.reduce((n, p) => n + p.errors, 0);
 
@@ -125,39 +118,44 @@ export function LiveMonitor({
     setExtend(eligible);
   };
 
-  const doExtend = () => {
+  const doExtend = async () => {
     if (!extend) return;
-    const ids = new Set(extend.map((s) => s.id));
     const m = Number(minutes);
-    setSim((s) => ({
-      ...s,
-      sessions: s.sessions.map((x) => (ids.has(x.id) ? { ...x, extraMinutes: x.extraMinutes + m } : x)),
-    }));
-    toast(
-      extend.length === 1
-        ? `Waktu ${extend[0].name} diperpanjang ${m} menit (tercatat di audit log)`
-        : `${extend.length} sesi diperpanjang ${m} menit (tercatat di audit log)`,
-    );
+    const failed: string[] = [];
+    let lastError = "";
+    for (const s of extend) {
+      const res = await fetch(`/api/admin/exams/sessions/${s.id}/extend`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ minutes: m, reason }),
+      });
+      if (!res.ok) {
+        failed.push(s.name);
+        const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+        lastError = body?.error?.message ?? lastError;
+      }
+    }
+    const ok = extend.length - failed.length;
+    if (ok > 0) {
+      toast(
+        ok === 1 ? `Waktu ${extend[0].name} diperpanjang ${m} menit (tercatat di audit log)` : `${ok} sesi diperpanjang ${m} menit (tercatat di audit log)`,
+      );
+      onChanged();
+    }
+    if (failed.length) toast(`Gagal memperpanjang ${failed.join(", ")}: ${lastError}`, "danger");
     setExtend(null);
   };
 
   const askVoid = (s: ExamSession) => {
-    if (s.status === "VOID") {
-      toast("Sesi ini sudah dibatalkan", "info");
-      return;
-    }
-    if (s.status === "ABSENT") {
-      toast("Peserta tidak hadir — tidak ada sesi untuk dibatalkan", "info");
-      return;
-    }
-    setVoiding(s);
+    // Pembatalan sesi (VOID) belum memiliki endpoint di mesin ujian; tidak ada perubahan data.
+    toast(`Pembatalan sesi ${s.name} belum tersedia: belum ada aksi VOID di mesin ujian.`, "warning");
   };
 
   const exportLog = () => {
     const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
     const lines = [["No. peserta", "Nama", "Sekolah", "Waktu", "Aktivitas"].map(esc).join(",")];
     rows.forEach((s) =>
-      sessionTimeline(s).forEach((t) => lines.push([s.participantNo, s.name, s.school, t.at, t.text].map(esc).join(","))),
+      s.timeline.forEach((t) => lines.push([s.participantNo, s.name, s.school, t.at, t.text].map(esc).join(","))),
     );
     const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
@@ -199,9 +197,9 @@ export function LiveMonitor({
       header: "Sisa waktu",
       align: "right",
       sortable: true,
-      value: (s) => remaining(s, w, sim.clock) ?? -1,
+      value: (s) => remaining(s, sim.clock) ?? -1,
       render: (s) => {
-        const left = remaining(s, w, sim.clock);
+        const left = remaining(s, sim.clock);
         if (left === null) return <span className="text-ink-muted">—</span>;
         return (
           <span className={cx("tabular font-medium", left <= 10 && "text-danger")}>
@@ -429,7 +427,7 @@ export function LiveMonitor({
                 ["Status", <SessionPill key="s" s={detail} />],
                 ["Perangkat", detail.device],
                 ["Mulai", detail.startedAt ? `${detail.startedAt} WIB` : "—"],
-                ["Batas selesai", detail.startedAt ? `${deadline(detail, w)} WIB` : "—"],
+                ["Batas selesai", detail.startedAt ? `${deadline(detail)} WIB` : "—"],
                 ["Terjawab", `${detail.answered} dari 30`],
                 ["Autosave terakhir", detail.lastSave ? `${detail.lastSave} WIB` : "—"],
               ].map(([k, v]) => (
@@ -459,7 +457,7 @@ export function LiveMonitor({
             <div className="flex flex-col gap-2">
               <h3 className="text-sm font-semibold tracking-tight">Linimasa aktivitas</h3>
               <ol className="flex flex-col">
-                {sessionTimeline(detail).map((t, i) => (
+                {detail.timeline.map((t, i) => (
                   <li key={`${t.at}-${i}`} className="flex gap-3">
                     <span className="flex flex-col items-center">
                       <span
@@ -531,24 +529,7 @@ export function LiveMonitor({
         </div>
       </SidePanel>
 
-      <ConfirmDialog
-        open={voiding !== null}
-        onClose={() => setVoiding(null)}
-        title={`Batalkan sesi ${voiding?.name ?? ""}?`}
-        text="Sesi dinyatakan tidak sah (VOID) dan tidak masuk penilaian maupun peringkat. Tindakan ini tercatat di audit log."
-        confirmLabel="Batalkan sesi"
-        danger
-        requireReason
-        onConfirm={(r) => {
-          if (!voiding) return;
-          const id = voiding.id;
-          setSim((s) => ({
-            ...s,
-            sessions: s.sessions.map((x) => (x.id === id ? { ...x, status: "VOID", voidReason: r } : x)),
-          }));
-          toast(`Sesi ${voiding.name} dibatalkan`, "warning");
-        }}
-      />
+
     </div>
   );
 }

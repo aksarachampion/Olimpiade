@@ -11,3 +11,5 @@ import "./medal.test.mjs";
 import "./subject-master.test.mjs";
 import "./subject-catalog.test.mjs";
 import "./payment-proof-policy.test.mjs";
+import "./calendar-derive.test.mjs";
+import "./exam-clock.test.mjs";

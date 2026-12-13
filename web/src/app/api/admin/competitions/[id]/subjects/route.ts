@@ -50,6 +50,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       } else if (!master.isActive) {
         master = await tx.subject.update({ where: { id: master.id }, data: { isActive: true } });
       }
+      // Satu peserta hanya bisa mengikuti satu ujian dalam satu waktu: jadwal mapel dalam event yang sama tidak boleh bentrok.
+      const clash = await tx.competitionSubject.findFirst({
+        where: { competitionId, NOT: { subjectId: master.id }, windowStartAt: { lt: input.windowEndAt }, windowEndAt: { gt: input.windowStartAt } },
+        include: { subject: { select: { name: true } } },
+      });
+      if (clash) throw new AppError("CONFLICT", `Jadwal bentrok dengan ${clash.subject.name} (${clash.windowStartAt.toISOString()} – ${clash.windowEndAt.toISOString()}). Atur waktu mapel agar tidak tumpang tindih.`);
       const existing = await tx.competitionSubject.findUnique({ where: { competitionId_subjectId: { competitionId, subjectId: master.id } } });
       const schedule = { windowStartAt: input.windowStartAt, startCloseAt: input.startCloseAt, windowEndAt: input.windowEndAt, durationMinutes: subjectDurationMinutes(input.name), questionCount: input.questionCount };
       const row = existing

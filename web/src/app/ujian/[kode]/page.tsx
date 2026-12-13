@@ -1,18 +1,24 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getSampleExam } from "@/lib/sample/ujian";
+import { getCurrentActor, requireParticipant } from "@/server/auth/session";
+import { getExamEntry } from "@/server/modules/exams/service";
 import { ExamRoomLoader } from "./exam-room-loader";
 
 export const metadata: Metadata = { title: "Ruang Ujian" };
 
-export default async function UjianPage({
-  params,
-}: {
-  params: Promise<{ kode: string }>;
-}) {
-  const { kode } = await params;
-  const exam = getSampleExam(kode);
-  if (!exam) notFound();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-  return <ExamRoomLoader exam={exam} />;
+/**
+ * Parameter adalah id pendaftaran mapel. Hanya pemilik pendaftaran yang aktif yang bisa membukanya;
+ * soal tidak dikirim di sini (hanya setelah server memulai ujian).
+ */
+export default async function UjianPage({ params }: { params: Promise<{ kode: string }> }) {
+  await requireParticipant();
+  const actor = await getCurrentActor();
+  const { kode } = await params;
+  if (!actor || !UUID.test(kode)) notFound();
+  const entry = await getExamEntry(actor, kode);
+  if (!entry) notFound();
+
+  return <ExamRoomLoader entry={entry} />;
 }

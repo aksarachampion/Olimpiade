@@ -2,127 +2,416 @@
 
 import Link from "next/link";
 import { ThemeLogo } from "@/components/brand/theme-logo";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/ui/icon";
 import { ButtonLink, cx } from "@/components/ui/primitives";
 import PaperConfetti, { type PaperConfettiHandle } from "@/components/reactbits/PaperConfetti";
-import { levelOf, type ExamPackage } from "@/lib/sample/ujian";
+import { levelOf } from "@/lib/sample/ujian";
+import { formatClock, nextClientSeq, remainingSeconds, secondsUntil, serverOffsetMs } from "@/lib/exam-clock";
 
 /*
- * Ruang ujian (tampilan + perilaku sisi klien).
- * Untuk sementara jawaban disimpan di localStorage perangkat. Pada modul ujian
- * sebenarnya, setiap pilihan dikirim ke API autosave dan timer mengikuti jam server.
+ * Ruang ujian. Waktu, deadline, dan validasi jawaban berasal dari SERVER.
+ * Klien hanya menampilkan hitung mundur (offset dari jam server) dan mengirim jawaban
+ * ke API autosave. Jawaban yang belum terkirim disimpan sementara di localStorage
+ * agar tidak hilang saat koneksi terputus atau halaman di-refresh.
  */
 
-type Saved = {
-  endsAt: number;
-  answers: Record<number, number>;
-  flags: Record<number, boolean>;
-  cur: number;
+export type ExamEntry = {
+  registrationSubjectId: string;
+  subject: string;
+  level: string;
+  eventName: string;
+  windowStartAt: string;
+  startCloseAt: string;
+  windowEndAt: string;
+  durationMinutes: number;
+  packageReady: boolean;
+  phase: "UPCOMING" | "OPEN" | "IN_PROGRESS" | "DONE" | "MISSED";
+  session: { id: string; status: string; deadlineAt: string } | null;
+  serverNow: string;
 };
 
-const storageKey = (code: string) => `ac-ujian-${code}`;
+type ExamQuestion = { text: string; options: string[]; optionIds: string[] };
+export type ExamView = { subject: string; level: string; eventName: string; questions: ExamQuestion[] };
 
-function loadSaved(exam: ExamPackage): Saved {
+type PendingAnswer = { selectedOptionId: string | null; isFlagged: boolean; clientSeq: number };
+
+const pendingKey = (sessionId: string) => `ac-ujian-pending-${sessionId}`;
+
+function loadPending(sessionId: string): Record<number, PendingAnswer> {
   try {
-    const raw = localStorage.getItem(storageKey(exam.code));
-    if (raw) return JSON.parse(raw) as Saved;
+    const raw = localStorage.getItem(pendingKey(sessionId));
+    return raw ? (JSON.parse(raw) as Record<number, PendingAnswer>) : {};
   } catch {
-    // data rusak: mulai baru
+    return {};
   }
-  return {
-    endsAt: Date.now() + exam.durationMinutes * 60_000,
-    answers: {},
-    flags: {},
-    cur: 1,
-  };
 }
 
-function formatClock(totalSeconds: number) {
-  const s = Math.max(0, totalSeconds);
-  const hh = String(Math.floor(s / 3600)).padStart(2, "0");
-  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
-  const ss = String(s % 60).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
+function savePending(sessionId: string, data: Record<number, PendingAnswer>) {
+  try {
+    if (Object.keys(data).length === 0) localStorage.removeItem(pendingKey(sessionId));
+    else localStorage.setItem(pendingKey(sessionId), JSON.stringify(data));
+  } catch {
+    // penyimpanan penuh/diblokir: jawaban tetap ada di memori halaman
+  }
 }
 
-export function ExamRoom({ exam }: { exam: ExamPackage }) {
+/** Id klien per tab (satu perangkat aktif per sesi dicek server). */
+function getClientId() {
+  const key = "ac-exam-client";
+  let id = sessionStorage.getItem(key);
+  if (!id || id.length < 8) {
+    id = crypto.randomUUID();
+    sessionStorage.setItem(key, id);
+  }
+  return id;
+}
+
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+export function ExamRoom({ entry }: { entry: ExamEntry }) {
+  const [clientId] = useState(() => getClientId());
+  const [offset, setOffset] = useState(() => serverOffsetMs(entry.serverNow, Date.now()));
+  const [localNow, setLocalNow] = useState(() => Date.now());
+  const [session, setSession] = useState(entry.session);
+  const [view, setView] = useState<{ sessionId: string; deadlineAt: string; exam: ExamView; answers: Record<number, number>; flags: Record<number, boolean> } | null>(null);
+  const [message, setMessage] = useState("");
+  const [starting, setStarting] = useState(false);
+  const startedRef = useRef(false);
+
+  useEffect(() => {
+    const id = setInterval(() => setLocalNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const startsIn = secondsUntil(entry.windowStartAt, offset, localNow);
+
+  async function beginExam() {
+    setStarting(true);
+    setMessage("");
+    try {
+      let sessionId = session?.id;
+      if (!sessionId) {
+        const res = await fetch("/api/exam/start", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ registrationSubjectId: entry.registrationSubjectId, clientId }) });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error?.message ?? "Ujian belum dapat dimulai.");
+        sessionId = body.sessionId as string;
+      }
+      const paperRes = await fetch(`/api/exam/sessions/${sessionId}/paper`, { cache: "no-store" });
+      const paper = await paperRes.json();
+      if (!paperRes.ok) throw new Error(paper.error?.message ?? "Soal belum dapat dimuat.");
+      const questions: ExamQuestion[] = paper.questions.map((q: { content: string; options: Array<{ id: string; content: string }> }) => ({
+        text: q.content,
+        options: q.options.map((o) => o.content),
+        optionIds: q.options.map((o) => o.id),
+      }));
+      const answers: Record<number, number> = {};
+      const flags: Record<number, boolean> = {};
+      for (const a of paper.answers as Array<{ questionNumber: number; selectedOptionId: string | null; isFlagged: boolean }>) {
+        const q = paper.questions.find((x: { number: number }) => x.number === a.questionNumber);
+        if (q && a.selectedOptionId) {
+          const idx = q.options.findIndex((o: { id: string }) => o.id === a.selectedOptionId);
+          if (idx >= 0) answers[a.questionNumber] = idx;
+        }
+        if (a.isFlagged) flags[a.questionNumber] = true;
+      }
+      setOffset(serverOffsetMs(paper.session.serverNow, Date.now()));
+      setSession({ id: sessionId, status: "IN_PROGRESS", deadlineAt: paper.session.deadlineAt });
+      setView({
+        sessionId,
+        deadlineAt: paper.session.deadlineAt,
+        exam: { subject: paper.subject, level: entry.level, eventName: entry.eventName, questions },
+        answers,
+        flags,
+      });
+    } catch (cause) {
+      startedRef.current = false;
+      setMessage(cause instanceof Error ? cause.message : "Ujian belum dapat dimulai.");
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  // Mulai otomatis saat jadwal server tercapai (atau langsung melanjutkan sesi yang sudah berjalan).
+  useEffect(() => {
+    if (startedRef.current || view) return;
+    if (entry.phase === "DONE" || entry.phase === "MISSED") return;
+    if (!session && startsIn > 0) return;
+    if (!session && !entry.packageReady) return;
+    startedRef.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- memulai ujian mengikuti jadwal server.
+    void beginExam();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dijalankan sekali saat jadwal tercapai.
+  }, [startsIn, session, view, entry.phase, entry.packageReady]);
+
+  if (view) {
+    return <ExamRunning key={view.sessionId} exam={view.exam} sessionId={view.sessionId} clientId={clientId} deadlineAt={view.deadlineAt} offset0={offset} initialAnswers={view.answers} initialFlags={view.flags} />;
+  }
+
+  if (entry.phase === "DONE") return <ExamNotice title="Ujian sudah selesai" text="Jawabanmu sudah dikumpulkan. Hasil diumumkan oleh panitia." />;
+  if (entry.phase === "MISSED") return <ExamNotice title="Batas waktu memulai sudah lewat" text="Ujian ini tidak dapat dimulai lagi karena jadwal telah berakhir." />;
+  if (!session && !entry.packageReady) return <ExamNotice title="Ujian belum dapat dimulai" text="Paket soal belum siap. Hubungi panitia." />;
+  if (message) return <ExamNotice title="Ujian belum dapat dimulai" text={message} action={<button type="button" onClick={() => { startedRef.current = false; setMessage(""); }} className="min-h-11 rounded-xl bg-brand-blue px-5 text-sm font-bold text-white">Coba lagi</button>} />;
+
+  return (
+    <main className="flex min-h-screen items-center justify-center p-4 sm:p-6">
+      <section className="flex w-full max-w-xl flex-col items-center gap-4 rounded-3xl border border-line bg-surface p-6 text-center sm:p-8">
+        <p className="text-sm font-semibold text-ink-muted">{entry.eventName}</p>
+        <h1 className="text-2xl font-bold">{entry.subject} · {entry.level}</h1>
+        {starting || startsIn === 0 ? (
+          <p className="text-sm font-semibold text-ink-muted" role="status">Memuat soal…</p>
+        ) : (
+          <>
+            <p className="text-sm text-ink-muted">Ujian dibuka otomatis pada waktu server berikut.</p>
+            <p className="tabular text-5xl font-semibold tracking-tight" aria-live="off">{formatClock(startsIn)}</p>
+            <p className="text-xs text-ink-muted">Hitung mundur mengikuti jam server WIB. Soal tampil setelah ujian dimulai.</p>
+          </>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function ExamNotice({ title, text, action }: { title: string; text: string; action?: ReactNode }) {
+  return (
+    <main className="flex min-h-screen items-center justify-center p-4 sm:p-6">
+      <section className="flex w-full max-w-md flex-col items-center gap-3 rounded-3xl border border-line bg-surface p-6 text-center sm:p-8">
+        <h1 className="text-xl font-bold">{title}</h1>
+        <p className="text-sm leading-relaxed text-ink-muted">{text}</p>
+        {action}
+        <ButtonLink href="/beranda" variant="outline">Kembali ke beranda</ButtonLink>
+      </section>
+    </main>
+  );
+}
+
+function ExamRunning({
+  exam,
+  sessionId,
+  clientId,
+  deadlineAt,
+  offset0,
+  initialAnswers,
+  initialFlags,
+}: {
+  exam: ExamView;
+  sessionId: string;
+  clientId: string;
+  deadlineAt: string;
+  offset0: number;
+  initialAnswers: Record<number, number>;
+  initialFlags: Record<number, boolean>;
+}) {
   const total = exam.questions.length;
-  const [initial] = useState(() => loadSaved(exam));
-  const endsAt = initial.endsAt;
-
-  const [cur, setCur] = useState(initial.cur);
-  const [answers, setAnswers] = useState(initial.answers);
-  const [flags, setFlags] = useState(initial.flags);
+  const [cur, setCur] = useState(1);
+  const [answers, setAnswers] = useState<Record<number, number>>(initialAnswers);
+  const [flags, setFlags] = useState<Record<number, boolean>>(initialFlags);
+  const [offset, setOffset] = useState(offset0);
+  const [serverDeadline, setServerDeadline] = useState(deadlineAt);
+  const [serverEnded, setServerEnded] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [saving, setSaving] = useState(false);
+  const [initialQueue] = useState(() => loadPending(sessionId));
+  const [pendingCount, setPendingCount] = useState(() => Object.keys(initialQueue).length);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [syncError, setSyncError] = useState("");
   const [online, setOnline] = useState(() => navigator.onLine);
   const [leftCount, setLeftCount] = useState(0);
   const [showLeaveWarning, setShowLeaveWarning] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const remaining = Math.ceil((endsAt - now) / 1000);
+  const queue = useRef<Record<number, PendingAnswer>>(initialQueue);
+  const lastSeq = useRef(0);
+  const flushing = useRef(false);
+  const flushTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const submitGuard = useRef(false);
+  // Pelanggaran & aktivitas tab dikirim ke server secara batch (lihat /events).
+  const eventQueue = useRef<Array<{ type: string; at: string }>>([]);
+
+
+  const remaining = remainingSeconds(serverDeadline, offset, now);
   const timeUp = remaining <= 0;
-  const finished = submitted || timeUp;
+  const finished = submitted || timeUp || !!serverEnded;
 
-  // Timer berjalan tiap detik.
+  // Timer berjalan tiap detik (dihitung dari deadline server + offset).
   useEffect(() => {
     if (finished) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [finished]);
 
-  // Simpan progres ke perangkat setiap ada perubahan.
-  useEffect(() => {
-    if (finished) {
-      localStorage.removeItem(storageKey(exam.code));
-      return;
+  const flushEvents = useCallback(async () => {
+    if (eventQueue.current.length === 0) return;
+    const batch = eventQueue.current.splice(0, 50);
+    try {
+      const res = await fetch(`/api/exam/sessions/${sessionId}/events`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ clientId, events: batch }) });
+      if (!res.ok) throw new Error("events");
+    } catch {
+      eventQueue.current.unshift(...batch); // dicoba lagi pada batch berikutnya
     }
-    const data: Saved = { endsAt, answers, flags, cur };
-    localStorage.setItem(storageKey(exam.code), JSON.stringify(data));
-  }, [exam.code, endsAt, answers, flags, cur, finished]);
+  }, [clientId, sessionId]);
 
-  // Status koneksi.
+  function recordEvent(type: string) {
+    eventQueue.current.push({ type, at: new Date().toISOString() });
+    if (type === "VISIBILITY_HIDDEN") setLeftCount((c) => c + 1);
+  }
+
+  // Kirim jawaban tertunda ke server. Berurutan, idempoten (clientSeq), dan dicoba ulang bila gagal.
+  const flush = useCallback(async () => {
+    if (flushing.current) return;
+    flushing.current = true;
+    try {
+      for (const key of Object.keys(queue.current)) {
+        const qn = Number(key);
+        const item = queue.current[qn];
+        if (!item) continue;
+        const res = await fetch(`/api/exam/sessions/${sessionId}/answers`, {
+          method: "POST",
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ clientId, questionNumber: qn, selectedOptionId: item.selectedOptionId, clientSeq: item.clientSeq, isFlagged: item.isFlagged }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          if (res.status === 409 || res.status === 403 || body?.error?.code === "WINDOW_CLOSED") {
+            setServerEnded(body?.error?.message ?? "Ujian sudah tidak aktif.");
+            return;
+          }
+          throw new Error(body?.error?.message ?? "Jawaban belum tersimpan.");
+        }
+        // Hapus hanya bila belum digantikan oleh perubahan baru selama pengiriman.
+        if (queue.current[qn] === item) delete queue.current[qn];
+      }
+      setSyncError("");
+    } catch (cause) {
+      setSyncError(cause instanceof Error ? cause.message : "Jawaban belum tersimpan; dicoba lagi otomatis.");
+    } finally {
+      flushing.current = false;
+      savePending(sessionId, queue.current);
+      setPendingCount(Object.keys(queue.current).length);
+    }
+  }, [clientId, sessionId]);
+
+  const scheduleFlush = useCallback(() => {
+    clearTimeout(flushTimer.current);
+    flushTimer.current = setTimeout(() => void flush(), 400);
+  }, [flush]);
+
+  // Autosave berkala sebagai cadangan (jika ada yang tertinggal) + saat kembali online.
   useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    window.addEventListener("online", on);
-    window.addEventListener("offline", off);
+    if (finished) return;
+    const id = setInterval(() => void flush(), 5000);
+    const onOnline = () => { setOnline(true); recordEvent("RESUME"); void flush(); };
+    const onOffline = () => { setOnline(false); recordEvent("OFFLINE"); };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     return () => {
-      window.removeEventListener("online", on);
-      window.removeEventListener("offline", off);
+      clearInterval(id);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
     };
-  }, []);
+  }, [finished, flush]);
 
-  // Catat saat peserta meninggalkan tab; tampilkan peringatan saat kembali.
+  // Sinkron status & deadline dari server (perpanjangan, sesi ditutup, dsb.).
+  useEffect(() => {
+    if (finished) return;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/exam/sessions/${sessionId}/status`, { cache: "no-store" });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error?.message ?? "Status ujian gagal dimuat.");
+        setOffset(serverOffsetMs(body.serverNow, Date.now()));
+        setServerDeadline(body.deadlineAt);
+        if (body.status !== "IN_PROGRESS") setServerEnded(body.status);
+      } catch {
+        setSyncError("Koneksi ke server bermasalah; waktu dihitung ulang saat tersambung.");
+      }
+    };
+    void poll();
+    const id = setInterval(() => void poll(), 15000);
+    return () => clearInterval(id);
+  }, [finished, sessionId]);
+
+  // Peserta meninggalkan tab: dicatat; peringatan saat kembali.
   useEffect(() => {
     if (finished) return;
     const onVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        setLeftCount((c) => c + 1);
-      } else {
-        setShowLeaveWarning(true);
-      }
+      if (document.visibilityState === "hidden") recordEvent("VISIBILITY_HIDDEN");
+      else { recordEvent("VISIBILITY_VISIBLE"); setShowLeaveWarning(true); }
     };
+    const onBlur = () => recordEvent("WINDOW_BLUR");
+    const onFocus = () => recordEvent("WINDOW_FOCUS");
+    const onCopy = () => recordEvent("COPY_ATTEMPT");
+    const onPaste = () => recordEvent("PASTE_ATTEMPT");
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("copy", onCopy);
+    document.addEventListener("paste", onPaste);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
     window.addEventListener("beforeunload", onBeforeUnload);
+    const flushId = setInterval(() => void flushEvents(), 5000);
     return () => {
+      clearInterval(flushId);
       document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("copy", onCopy);
+      document.removeEventListener("paste", onPaste);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
       window.removeEventListener("beforeunload", onBeforeUnload);
     };
-  }, [finished]);
+  }, [finished, flushEvents]);
 
-  useEffect(() => () => clearTimeout(saveTimer.current), []);
+  useEffect(() => () => clearTimeout(flushTimer.current), []);
+
+  function enqueue(questionNumber: number, selectedOptionId: string | null, isFlagged: boolean, nowMs: number) {
+    const seq = nextClientSeq(lastSeq.current, nowMs);
+    lastSeq.current = seq;
+    queue.current[questionNumber] = { selectedOptionId, isFlagged, clientSeq: seq };
+    savePending(sessionId, queue.current);
+    setPendingCount(Object.keys(queue.current).length);
+    scheduleFlush();
+  }
+
+  const optionIdAt = (qn: number, idx: number | undefined) => (idx === undefined ? null : exam.questions[qn - 1]?.optionIds[idx] ?? null);
+
+  // Submit hanya sekali: klien menunggu konfirmasi server; server juga menolak pengiriman ganda.
+  const submitNow = useCallback(async () => {
+    if (submitGuard.current) return;
+    submitGuard.current = true;
+    setSubmitting(true);
+    try {
+      await flush();
+      await flushEvents();
+      const res = await fetch(`/api/exam/sessions/${sessionId}/submit`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ clientId }) });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error?.message ?? "Ujian gagal dikirim.");
+      setSubmitted(true);
+      savePending(sessionId, {});
+    } catch (cause) {
+      submitGuard.current = false;
+      setSyncError(cause instanceof Error ? cause.message : "Ujian gagal dikirim.");
+    } finally {
+      setSubmitting(false);
+    }
+  }, [clientId, flush, flushEvents, sessionId]);
+
+  // Otomatis dikumpulkan saat deadline server tercapai.
+  useEffect(() => {
+    if (timeUp && !submitGuard.current && !serverEnded) void submitNow();
+  }, [timeUp, serverEnded, submitNow]);
 
   function pick(option: number) {
+    if (finished) return;
     setAnswers((a) => ({ ...a, [cur]: option }));
-    setSaving(true);
-    clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => setSaving(false), 500);
+    enqueue(cur, optionIdAt(cur, option), !!flags[cur], now);
+  }
+
+  function toggleFlag() {
+    if (finished) return;
+    const next = !flags[cur];
+    setFlags((f) => ({ ...f, [cur]: next }));
+    enqueue(cur, optionIdAt(cur, answers[cur]), next, now);
   }
 
   function go(n: number) {
@@ -132,6 +421,7 @@ export function ExamRoom({ exam }: { exam: ExamPackage }) {
 
   const answeredCount = Object.keys(answers).length;
   const flaggedCount = Object.values(flags).filter(Boolean).length;
+  const saving = pendingCount > 0 || submitting;
 
   if (finished) {
     return (
@@ -159,6 +449,8 @@ export function ExamRoom({ exam }: { exam: ExamPackage }) {
 
   const saveState = !online
     ? { text: "Offline — jawaban disimpan di perangkat", short: "Offline", color: "text-warning", dot: "bg-warning" }
+    : syncError
+      ? { text: "Belum tersimpan — dicoba lagi otomatis", short: "Gagal simpan", color: "text-danger", dot: "bg-danger" }
     : saving
       ? { text: "Menyimpan…", short: "Menyimpan…", color: "text-ink-muted", dot: "bg-ink-muted" }
       : { text: "Tersimpan", short: "Tersimpan", color: "text-success", dot: "bg-success" };
@@ -296,7 +588,7 @@ export function ExamRoom({ exam }: { exam: ExamPackage }) {
             </button>
             <button
               type="button"
-              onClick={() => setFlags((f) => ({ ...f, [cur]: !isFlagged }))}
+              onClick={() => toggleFlag()}
               aria-pressed={isFlagged}
               className={cx(
                 "inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 px-[18px] text-sm font-bold sm:w-auto",
@@ -420,7 +712,7 @@ export function ExamRoom({ exam }: { exam: ExamPackage }) {
               type="button"
               onClick={() => {
                 setConfirmOpen(false);
-                setSubmitted(true);
+                void submitNow();
               }}
               className="min-h-12 rounded-xl bg-brand-navy px-5 text-sm font-bold text-white hover:bg-[#1b1e33]"
             >
@@ -607,7 +899,7 @@ function Finished({
   total,
   leftCount,
 }: {
-  exam: ExamPackage;
+  exam: ExamView;
   timeUp: boolean;
   answered: number;
   total: number;
