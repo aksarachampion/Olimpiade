@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { WibClock } from "@/components/layout/wib-clock";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon, type IconName } from "@/components/ui/icon";
 import {
@@ -28,7 +29,9 @@ export default async function BerandaPage() {
         title={`Halo, ${firstName}`}
         subtitle={`${currentEvent.name} · ${currentEvent.level}`}
         showBack={false}
-      />
+      >
+        <WibClock />
+      </PageHeader>
 
       {/* Status bar Terdaftar → Ujian → Selesai + hero hitung mundur (berjalan tiap detik). */}
       <JourneyPanel data={journey} aside={<RegistrationStatus />} />

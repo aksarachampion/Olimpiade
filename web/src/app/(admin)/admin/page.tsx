@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { WibClock } from "@/components/layout/wib-clock";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge, Card, cx } from "@/components/ui/primitives";
 import {
@@ -30,7 +31,9 @@ export default async function AdminPage() {
         subtitle="Pantau pendaftaran, pembayaran, dan peserta per hari, minggu, atau bulan."
         showSearch={false}
         showBack={false}
-      />
+      >
+        <WibClock />
+      </PageHeader>
 
       <OpsOverview />
 
