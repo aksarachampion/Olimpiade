@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useRef, useState, type MouseEvent } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { Icon } from "@/components/ui/icon";
-import { Badge, Button, ButtonLink, Card, IconTile, cx } from "@/components/ui/primitives";
-import { merchProducts, type MerchProduct } from "@/lib/sample/merchandise";
+import { Badge, Button, Card, IconTile, cx } from "@/components/ui/primitives";
 import {
   formatCode,
   verifyPath,
@@ -15,45 +14,35 @@ import { VerificationQr } from "./verification-qr";
 
 type Pending = { id: string; subject: string; event: string; status: string; note: string };
 
-const tints: Record<MerchProduct["tint"], string> = {
-  lime: "bg-brand-lime-soft",
-  blue: "bg-[#E8EBFF]",
-  sky: "bg-[#DCEFFF]",
-  mist: "bg-brand-mist",
+/** Produk merchandise unggulan (is_featured_upsell) untuk tawaran setelah unduh. */
+export type UpsellProduct = {
+  name: string;
+  description: string | null;
+  priceLabel: string;
+  imageUrl: string | null;
+  buyHref: string;
 };
-
-/** Produk "upgrade" unggulan per tipe sertifikat (DEMO: belum ada flag is_upgrade_offer). */
-function upgradeFor(cert: Certificate): MerchProduct | undefined {
-  const name = cert.type === "Juara" ? "Medali Juara" : "Plakat Akrilik";
-  return merchProducts.find((p) => p.name === name) ?? merchProducts[0];
-}
 
 export function CertificateList({
   certificates,
   pending,
+  upsell,
 }: {
   certificates: Certificate[];
   pending: readonly Pending[];
+  upsell: UpsellProduct | null;
 }) {
   const reduce = useReducedMotion();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [offer, setOffer] = useState<{ cert: Certificate; product: MerchProduct; n: number } | null>(null);
-  const [downloading, setDownloading] = useState<string | null>(null);
+  const [offer, setOffer] = useState<{ cert: Certificate; product: UpsellProduct; n: number } | null>(null);
   const [copied, setCopied] = useState<{ id: string; ok: boolean } | null>(null);
-  const [reminded, setReminded] = useState<Set<string>>(() => new Set());
 
   function onDownload(cert: Certificate) {
-    // Unduhan berjalan lewat tautan; tawaran merchandise (FC-09) muncul setelahnya.
-    setDownloading(cert.id);
-    window.setTimeout(() => {
-      setDownloading(null);
-      const product = upgradeFor(cert);
-      // Tidak ada produk upgrade: tawaran dilewati tanpa menghalangi unduhan.
-      if (!product) return;
-      setOffer((o) => ({ cert, product, n: (o?.n ?? 0) + 1 }));
-      const d = dialogRef.current;
-      if (d && !d.open) d.showModal();
-    }, 700);
+    // Unduhan berjalan lewat tautan; tawaran merchandise (FC-09) muncul bila ada produk unggulan.
+    if (!upsell) return;
+    setOffer((o) => ({ cert, product: upsell, n: (o?.n ?? 0) + 1 }));
+    const d = dialogRef.current;
+    if (d && !d.open) d.showModal();
   }
 
   async function onCopy(cert: Certificate) {
@@ -155,7 +144,6 @@ export function CertificateList({
                     </div>
 
                     <div className="mt-auto flex flex-wrap gap-2.5">
-                      {/* DEMO: PDF dibuat on-the-fly. Produksi: signed URL berumur pendek (API-CERT-02). */}
                       <a
                         href={c.pdfHref}
                         target="_blank"
@@ -166,24 +154,12 @@ export function CertificateList({
                         className={cx(
                           "inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-[18px] text-sm font-bold transition",
                           isWinner
-                            ? "bg-brand-navy text-white hover:bg-[#1b1e33]"
+                            ? "bg-brand-navy text-white hover:bg-[#1b1e33] dark:bg-brand-blue dark:hover:bg-brand-blue-deep"
                             : "bg-brand-blue text-white hover:bg-brand-blue-deep",
                         )}
                       >
-                        {downloading === c.id ? (
-                          <>
-                            <span
-                              aria-hidden="true"
-                              className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
-                            />
-                            Mengunduh…
-                          </>
-                        ) : (
-                          <>
-                            <Icon name="download" size={18} />
-                            Unduh PDF
-                          </>
-                        )}
+                        <Icon name="download" size={18} />
+                        Unduh PDF
                       </a>
                       <Button variant="outline" onClick={() => onCopy(c)} className="flex-1">
                         <Icon name={copyState?.ok ? "check" : "qr"} size={18} className={cx(copyState?.ok && "text-success")} />
@@ -201,26 +177,22 @@ export function CertificateList({
         )}
       </section>
 
-      <section aria-labelledby="sertifikat-proses" className="flex flex-col gap-4">
-        <h2 id="sertifikat-proses" className="text-lg font-semibold tracking-tight">
-          Belum tersedia
-        </h2>
-        <Card className="flex flex-col divide-y divide-line-soft p-0 sm:p-0">
-          {pending.map((p) => {
-            const on = reminded.has(p.id);
-            const processing = p.status === "Sedang diproses";
-            return (
+      {pending.length > 0 && (
+        <section aria-labelledby="sertifikat-proses" className="flex flex-col gap-4">
+          <h2 id="sertifikat-proses" className="text-lg font-semibold tracking-tight">
+            Belum tersedia
+          </h2>
+          <Card className="flex flex-col divide-y divide-line-soft p-0 sm:p-0">
+            {pending.map((p) => (
               <div key={p.id} className="flex flex-wrap items-center gap-4 p-5 sm:px-6">
                 <IconTile tone="gray">
-                  <Icon name={processing ? "clock" : "lock"} />
+                  <Icon name="clock" />
                 </IconTile>
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[15px] font-semibold">{p.subject}</span>
-                    <Badge tone={processing ? "blue" : "amber"}>
-                      {processing && (
-                        <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-brand-blue" />
-                      )}
+                    <Badge tone="blue">
+                      <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-brand-blue" />
                       {p.status}
                     </Badge>
                   </div>
@@ -228,27 +200,11 @@ export function CertificateList({
                     {p.event} · {p.note}
                   </span>
                 </div>
-                <Button
-                  variant={on ? "ghost" : "outline"}
-                  size="md"
-                  aria-pressed={on}
-                  onClick={() =>
-                    setReminded((s) => {
-                      const next = new Set(s);
-                      if (next.has(p.id)) next.delete(p.id);
-                      else next.add(p.id);
-                      return next;
-                    })
-                  }
-                >
-                  <Icon name={on ? "check" : "bell"} size={18} className={cx(on && "text-success")} />
-                  {on ? "Kami akan mengabari" : "Ingatkan saya"}
-                </Button>
               </div>
-            );
-          })}
-        </Card>
-      </section>
+            ))}
+          </Card>
+        </section>
+      )}
 
       {/* UI-PAR-19: Tawaran Upgrade Merchandise (FC-09). <dialog> bawaan menangani fokus & Escape. */}
       <dialog
@@ -285,32 +241,41 @@ export function CertificateList({
             </div>
 
             <div className="flex items-center gap-4 rounded-3xl border border-line p-3">
-              <div
-                className={cx(
-                  "flex size-24 flex-none items-center justify-center rounded-2xl text-brand-navy",
-                  tints[offer.product.tint],
+              <div className="relative flex size-24 flex-none items-center justify-center overflow-hidden rounded-2xl bg-canvas text-ink-muted">
+                {offer.product.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={offer.product.imageUrl} alt={offer.product.name} className="absolute inset-0 size-full object-cover" />
+                ) : (
+                  <Icon name="image" size={32} strokeWidth={1.6} />
                 )}
-              >
-                <Icon name="image" size={32} strokeWidth={1.6} />
               </div>
               <div className="flex min-w-0 flex-col gap-1">
                 <Badge tone="lime" className="self-start">Upgrade</Badge>
                 <span className="text-[15px] font-semibold">{offer.product.name}</span>
-                <span className="text-[13px] text-ink-muted">{offer.product.desc}</span>
-                <span className="text-sm font-semibold">[HARGA]</span>
+                {offer.product.description && (
+                  <span className="line-clamp-2 text-[13px] text-ink-muted">{offer.product.description}</span>
+                )}
+                <span className="tabular text-sm font-semibold">{offer.product.priceLabel}</span>
               </div>
             </div>
 
             <p className="text-center text-lg font-semibold tracking-tight">Tertarik?</p>
 
             <div className="grid grid-cols-2 gap-2.5">
-              <ButtonLink href="/beranda" variant="outline" onClick={closeDialog}>
+              <Button variant="outline" onClick={closeDialog}>
                 Tidak
-              </ButtonLink>
-              <ButtonLink href="/merchandise" variant="lime" onClick={closeDialog}>
-                Ya
-                <Icon name="arrowRight" size={16} />
-              </ButtonLink>
+              </Button>
+              <a
+                href={offer.product.buyHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={closeDialog}
+                aria-label={`Beli ${offer.product.name} di Orderonline.id (tab baru)`}
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-lime px-[18px] text-sm font-bold text-brand-navy transition hover:brightness-95"
+              >
+                Ya, lihat
+                <Icon name="arrowUpRight" size={16} />
+              </a>
             </div>
           </motion.div>
         )}

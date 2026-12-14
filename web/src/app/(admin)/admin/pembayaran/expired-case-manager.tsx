@@ -138,11 +138,11 @@ export function ExpiredCaseManager() {
 
 
   return (
-    <section className="rounded-3xl border border-black/5 bg-white p-6 shadow-sm">
+    <section className="rounded-3xl border border-line-soft bg-surface p-6 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-lg font-semibold">Antrean Pelaporan Tagihan Kedaluwarsa</h2>
-          <p className="mt-1 text-sm text-black/60">
+          <p className="mt-1 text-sm text-ink-muted">
             Peserta melaporkan sudah membayar tagihan yang sudah kedaluwarsa. Kasus ini tidak otomatis lunas; keputusan ada di admin.
           </p>
         </div>
@@ -158,12 +158,12 @@ export function ExpiredCaseManager() {
       <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="overflow-x-auto">
           {loading ? (
-            <p className="py-8 text-sm text-black/50">Memuat antrean…</p>
+            <p className="py-8 text-sm text-ink-muted">Memuat antrean…</p>
           ) : cases.length === 0 ? (
-            <p className="py-8 text-sm text-black/50">Tidak ada kasus pada status ini.</p>
+            <p className="py-8 text-sm text-ink-muted">Tidak ada kasus pada status ini.</p>
           ) : (
             <table className="w-full text-left text-sm">
-              <thead className="text-xs uppercase text-black/50">
+              <thead className="text-xs uppercase text-ink-muted">
                 <tr>
                   <th className="py-2 pr-3">Peserta</th>
                   <th className="py-2 pr-3">Tagihan</th>
@@ -177,11 +177,11 @@ export function ExpiredCaseManager() {
                   <tr
                     key={item.id}
                     onClick={() => { setSelectedId(item.id); setMessage(null); }}
-                    className={`cursor-pointer border-t border-black/5 hover:bg-black/[0.02] ${selectedId === item.id ? "bg-brand-navy/5" : ""}`}
+                    className={`cursor-pointer border-t border-line-soft hover:bg-canvas ${selectedId === item.id ? "bg-brand-navy/5" : ""}`}
                   >
                     <td className="py-2 pr-3">
                       <div className="font-medium">{item.payment.registration.fullName}</div>
-                      <div className="text-xs text-black/50">{item.payment.registration.account.email}</div>
+                      <div className="text-xs text-ink-muted">{item.payment.registration.account.email}</div>
                     </td>
                     <td className="py-2 pr-3 font-mono text-xs">{item.payment.invoiceNumber}</td>
                     <td className="py-2 pr-3">{rupiah(Number(item.payment.amount))}</td>
@@ -196,29 +196,29 @@ export function ExpiredCaseManager() {
 
         <div>
           {!detail ? (
-            <p className="py-8 text-sm text-black/50">Pilih kasus untuk melihat bukti dan riwayat.</p>
+            <p className="py-8 text-sm text-ink-muted">Pilih kasus untuk melihat bukti dan riwayat.</p>
           ) : (
             <div className="flex flex-col gap-4">
-              <div className="rounded-2xl bg-black/[0.03] p-4 text-sm">
+              <div className="rounded-2xl bg-canvas p-4 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-semibold">{detail.payment.registration.fullName}</div>
                   <StatusPill status={detail.status === "AWAITING_REVIEW" ? "PENDING_VERIFICATION" : detail.status === "APPROVED" ? "PAID" : "REJECTED"} label={statusLabel(detail.status)} />
                 </div>
                 <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-                  <dt className="text-black/50">Akun</dt><dd>{detail.payment.registration.account.name} · {detail.payment.registration.account.email}</dd>
-                  <dt className="text-black/50">Sekolah</dt><dd>{detail.payment.registration.school}</dd>
-                  <dt className="text-black/50">Kompetisi</dt><dd>{detail.payment.registration.competition}</dd>
-                  <dt className="text-black/50">Tagihan</dt><dd className="font-mono">{detail.payment.invoiceNumber}</dd>
-                  <dt className="text-black/50">Nominal</dt><dd>{rupiah(Number(detail.payment.amount))}</dd>
-                  <dt className="text-black/50">Dibuat</dt><dd>{fmtDate(detail.payment.createdAt, true)}</dd>
-                  <dt className="text-black/50">Kedaluwarsa</dt><dd>{fmtDate(detail.payment.expiresAt, true)}</dd>
-                  <dt className="text-black/50">Bukti dikirim</dt><dd>{detail.proofUploadedAt ? fmtDate(detail.proofUploadedAt, true) : "—"}</dd>
+                  <dt className="text-ink-muted">Akun</dt><dd>{detail.payment.registration.account.name} · {detail.payment.registration.account.email}</dd>
+                  <dt className="text-ink-muted">Sekolah</dt><dd>{detail.payment.registration.school}</dd>
+                  <dt className="text-ink-muted">Kompetisi</dt><dd>{detail.payment.registration.competition}</dd>
+                  <dt className="text-ink-muted">Tagihan</dt><dd className="font-mono">{detail.payment.invoiceNumber}</dd>
+                  <dt className="text-ink-muted">Nominal</dt><dd>{rupiah(Number(detail.payment.amount))}</dd>
+                  <dt className="text-ink-muted">Dibuat</dt><dd>{fmtDate(detail.payment.createdAt, true)}</dd>
+                  <dt className="text-ink-muted">Kedaluwarsa</dt><dd>{fmtDate(detail.payment.expiresAt, true)}</dd>
+                  <dt className="text-ink-muted">Bukti dikirim</dt><dd>{detail.proofUploadedAt ? fmtDate(detail.proofUploadedAt, true) : "—"}</dd>
                 </dl>
               </div>
 
               {detail.hasProof ? (
                 // eslint-disable-next-line @next/next/no-img-element -- bukti dilayani dari rute privat
-                <img src={`/api/payments/${detail.payment.id}/late-proof`} alt="Bukti pembayaran tagihan kedaluwarsa" className="max-h-96 w-full rounded-2xl border border-black/10 bg-white object-contain" />
+                <img src={`/api/payments/${detail.payment.id}/late-proof`} alt="Bukti pembayaran tagihan kedaluwarsa" className="max-h-96 w-full rounded-2xl border border-line bg-surface object-contain" />
               ) : (
                 <p className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-800">Bukti tidak ditemukan. Jangan setujui kasus ini.</p>
               )}
@@ -227,12 +227,12 @@ export function ExpiredCaseManager() {
                 <h3 className="text-sm font-semibold">Semua tagihan pendaftaran ini</h3>
                 <ul className="mt-2 flex flex-col gap-2 text-xs">
                   {detail.payment.registration.payments.map((p) => (
-                    <li key={p.id} className={`rounded-xl border p-3 ${p.id === detail.payment.id ? "border-brand-navy/40" : "border-black/10"}`}>
+                    <li key={p.id} className={`rounded-xl border p-3 ${p.id === detail.payment.id ? "border-brand-navy/40" : "border-line"}`}>
                       <div className="flex flex-wrap justify-between gap-2">
                         <span className="font-mono">{p.invoiceNumber}</span>
                         <span>{paymentLabel[p.status] ?? p.status} · {rupiah(Number(p.amount))}</span>
                       </div>
-                      <div className="mt-1 text-black/50">
+                      <div className="mt-1 text-ink-muted">
                         Dibuat {fmtDate(p.createdAt, true)} · Kedaluwarsa {fmtDate(p.expiresAt, true)}
                         {p.paidAt ? ` · Dibayar ${fmtDate(p.paidAt, true)}` : ""}
                         {p.hasProof ? " · Ada bukti" : ""}
@@ -245,10 +245,10 @@ export function ExpiredCaseManager() {
               {detail.history && detail.history.length > 0 && (
                 <div>
                   <h3 className="text-sm font-semibold">Riwayat</h3>
-                  <ul className="mt-2 flex flex-col gap-1 text-xs text-black/70">
+                  <ul className="mt-2 flex flex-col gap-1 text-xs text-ink-muted">
                     {detail.history.map((h, i) => (
                       <li key={i}>
-                        <span className="text-black/50">{fmtDate(h.createdAt, true)}</span> · {h.previous ? `${paymentLabel[h.previous] ?? h.previous} → ` : ""}{paymentLabel[h.status] ?? h.status}
+                        <span className="text-ink-muted">{fmtDate(h.createdAt, true)}</span> · {h.previous ? `${paymentLabel[h.previous] ?? h.previous} → ` : ""}{paymentLabel[h.status] ?? h.status}
                         {h.actor ? ` · ${h.actor.name}` : ""}
                         {h.note ? ` · ${historyNote(h.note)}` : ""}
                       </li>
@@ -258,18 +258,18 @@ export function ExpiredCaseManager() {
               )}
 
               {detail.reviewNote && !isOpen && (
-                <p className="rounded-2xl bg-black/[0.03] p-3 text-sm">Catatan keputusan: {detail.reviewNote}</p>
+                <p className="rounded-2xl bg-canvas p-3 text-sm">Catatan keputusan: {detail.reviewNote}</p>
               )}
 
               {isOpen && (
-                <div className="flex flex-col gap-3 rounded-2xl border border-black/10 p-4">
+                <div className="flex flex-col gap-3 rounded-2xl border border-line p-4">
                   <label className="text-sm font-medium" htmlFor="expired-case-note">Catatan keputusan (wajib)</label>
                   <TextArea id="expired-case-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Contoh: bukti transfer cocok dengan nominal dan tanggal" />
                   <div className="flex flex-wrap gap-2">
                     <AdminButton variant="primary" disabled={busy} onClick={() => decide("APPROVE")}>Setujui &amp; lunasi</AdminButton>
                     <AdminButton variant="danger" disabled={busy} onClick={() => decide("REJECT")}>Tolak dengan alasan</AdminButton>
                   </div>
-                  <p className="text-xs text-black/50">Persetujuan memakai alur pelunasan yang sama dengan pembayaran biasa, termasuk pengaman pembayaran ganda.</p>
+                  <p className="text-xs text-ink-muted">Persetujuan memakai alur pelunasan yang sama dengan pembayaran biasa, termasuk pengaman pembayaran ganda.</p>
                 </div>
               )}
             </div>

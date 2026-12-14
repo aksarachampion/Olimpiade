@@ -12,7 +12,7 @@ export default async function NotifikasiPage() {
     <>
       <PageHeader
         title="Notifikasi"
-        subtitle="Kabar pendaftaran, pembayaran, jadwal ujian, hasil, dan hadiah untukmu."
+        subtitle="Kabar pendaftaran, pembayaran, jadwal ujian, dan hasil untukmu."
       />
       <NotificationCenter />
     </>

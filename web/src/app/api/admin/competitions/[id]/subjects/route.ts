@@ -11,6 +11,7 @@ const levelMap = {
   SMA: { name: "SMA/MA/SMK", sortOrder: 3 },
   UNIVERSITAS: { name: "Universitas", sortOrder: 4 },
 } as const;
+const wib = (d: Date) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(d);
 const schema = z.object({
   levelCode: z.enum(["SD", "SMP", "SMA", "UNIVERSITAS"]),
   // Kode katalog Universitas (mis. AC-UNIVERSITAS-BIN) lebih panjang dari 10 karakter.
@@ -50,12 +51,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       } else if (!master.isActive) {
         master = await tx.subject.update({ where: { id: master.id }, data: { isActive: true } });
       }
-      // Satu peserta hanya bisa mengikuti satu ujian dalam satu waktu: jadwal mapel dalam event yang sama tidak boleh bentrok.
+      // Peserta hanya mengikuti mapel jenjangnya sendiri, jadi bentrok dicek per jenjang dalam event yang sama.
       const clash = await tx.competitionSubject.findFirst({
-        where: { competitionId, NOT: { subjectId: master.id }, windowStartAt: { lt: input.windowEndAt }, windowEndAt: { gt: input.windowStartAt } },
+        where: { competitionId, NOT: { subjectId: master.id }, subject: { educationLevelId: level.id }, windowStartAt: { lt: input.windowEndAt }, windowEndAt: { gt: input.windowStartAt } },
         include: { subject: { select: { name: true } } },
       });
-      if (clash) throw new AppError("CONFLICT", `Jadwal bentrok dengan ${clash.subject.name} (${clash.windowStartAt.toISOString()} – ${clash.windowEndAt.toISOString()}). Atur waktu mapel agar tidak tumpang tindih.`);
+      if (clash) throw new AppError("CONFLICT", `Jadwal bentrok dengan ${clash.subject.name} ${levelInfo.name} (${wib(clash.windowStartAt)} – ${wib(clash.windowEndAt)} WIB). Atur waktu mapel agar tidak tumpang tindih.`);
       const existing = await tx.competitionSubject.findUnique({ where: { competitionId_subjectId: { competitionId, subjectId: master.id } } });
       // Durasi ujian selalu sama dengan selisih waktu mulai dan selesai (WIB) yang diatur admin.
       const durationMinutes = Math.round((input.windowEndAt.getTime() - input.windowStartAt.getTime()) / 60_000);

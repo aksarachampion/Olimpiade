@@ -1,4 +1,4 @@
-// DATA CONTOH halaman My Competition (belum terhubung ke backend).
+// DATA CONTOH halaman Kompetisi Saya (belum terhubung ke backend).
 
 export const readySubject = {
   code: "MAT",

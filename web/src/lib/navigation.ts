@@ -20,7 +20,7 @@ export const pesertaNav: NavGroup[] = [
     items: [
       { href: "/beranda", label: "Beranda", icon: "home", ui: "UI-PAR-01" },
       { href: "/event", label: "Pilih Event", icon: "calendar", ui: "UI-PAR-03" },
-      { href: "/kompetisi", label: "My Competition", icon: "clipboard", ui: "UI-PAR-06" },
+      { href: "/kompetisi", label: "Kompetisi Saya", icon: "clipboard", ui: "UI-PAR-06" },
       { href: "/pembayaran", label: "Pembayaran", icon: "qr" },
     ],
   },
@@ -81,19 +81,20 @@ export const adminNavGroups: AdminNavGroup[] = [
   {
     title: "Peserta",
     items: [
-      { href: "/admin/peserta", label: "Peserta", icon: "user", ui: "UI-ADM-02" },
+      { href: "/admin/peserta", label: "Peserta", icon: "user", ui: "UI-ADM-02", staffOnly: true },
       { href: "/admin/pendaftaran", label: "Pendaftaran", icon: "clipboard", ui: "UI-ADM-07", staffOnly: true },
+      { href: "/admin/pendaftaran/bukti", label: "Bukti & Benefit VIP", icon: "check", ui: "UI-ADM-07B", staffOnly: true },
       { href: "/admin/pembayaran", label: "Pembayaran", icon: "qr", ui: "UI-ADM-08", staffOnly: true },
     ],
   },
   {
     title: "Event & Ujian",
     items: [
-      { href: "/admin/event", label: "Event", icon: "calendar", ui: "UI-ADM-06" },
+      { href: "/admin/event", label: "Event", icon: "calendar", ui: "UI-ADM-06", staffOnly: true },
       { href: "/admin/kalender", label: "Kalender Agenda", icon: "calendar", ui: "UI-ADM-06", staffOnly: true },
       { href: "/admin/ujian", label: "Pelaksanaan Ujian", icon: "clock", ui: "UI-ADM-11" },
-      { href: "/admin/jenjang", label: "Jenjang", icon: "flag", ui: "UI-ADM-04" },
-      { href: "/admin/mapel", label: "Mata Pelajaran", icon: "book", ui: "UI-ADM-05" },
+      { href: "/admin/jenjang", label: "Jenjang", icon: "flag", ui: "UI-ADM-04", staffOnly: true },
+      { href: "/admin/mapel", label: "Mata Pelajaran", icon: "book", ui: "UI-ADM-05", staffOnly: true },
     ],
   },
   {
@@ -102,24 +103,24 @@ export const adminNavGroups: AdminNavGroup[] = [
       { href: "/admin/bank-soal", label: "Bank Soal", icon: "layers", ui: "UI-ADM-09" },
       { href: "/admin/soal", label: "Kelola Soal", icon: "edit", ui: "UI-ADM-10" },
       { href: "/admin/penilaian", label: "Penilaian", icon: "check", ui: "UI-ADM-12" },
-      { href: "/admin/ranking", label: "Ranking", icon: "medal", ui: "UI-ADM-13" },
-      { href: "/admin/medali", label: "Distribusi Medal", icon: "medal", ui: "UI-ADM-13B" },
-      { href: "/admin/sertifikat", label: "Sertifikat", icon: "card", ui: "UI-ADM-14" },
+      { href: "/admin/ranking", label: "Ranking", icon: "medal", ui: "UI-ADM-13", staffOnly: true },
+      { href: "/admin/medali", label: "Distribusi Medal", icon: "medal", ui: "UI-ADM-13B", staffOnly: true },
+      { href: "/admin/sertifikat", label: "Sertifikat", icon: "card", ui: "UI-ADM-14", staffOnly: true },
     ],
   },
   {
     title: "Engagement",
     items: [
-      { href: "/admin/merchandise", label: "Merchandise", icon: "bag", ui: "UI-ADM-15" },
-      { href: "/admin/loyalti", label: "Poin Loyalti", icon: "star", ui: "UI-ADM-16" },
-      { href: "/admin/pengumuman", label: "Pengumuman", icon: "info", ui: "UI-ADM-17" },
-      { href: "/admin/notifikasi", label: "Notifikasi", icon: "bell", ui: "UI-ADM-18" },
+      { href: "/admin/merchandise", label: "Merchandise", icon: "bag", ui: "UI-ADM-15", staffOnly: true },
+      { href: "/admin/loyalti", label: "Poin Loyalti", icon: "star", ui: "UI-ADM-16", staffOnly: true },
+      { href: "/admin/pengumuman", label: "Pengumuman", icon: "info", ui: "UI-ADM-17", staffOnly: true },
+      { href: "/admin/notifikasi", label: "Notifikasi", icon: "bell", ui: "UI-ADM-18", staffOnly: true },
     ],
   },
   {
     title: "Sistem",
     items: [
-      { href: "/admin/laporan", label: "Laporan & Ekspor", icon: "download", ui: "UI-ADM-19" },
+      { href: "/admin/laporan", label: "Laporan & Ekspor", icon: "download", ui: "UI-ADM-19", staffOnly: true },
       { href: "/admin/pengguna", label: "Pengguna Staf", icon: "shield", ui: "UI-ADM-03", superOnly: true },
       { href: "/admin/audit", label: "Audit Log", icon: "warning", ui: "UI-ADM-20", superOnly: true },
       { href: "/admin/pengaturan", label: "Pengaturan Sistem", icon: "settings", ui: "UI-ADM-21", superOnly: true },

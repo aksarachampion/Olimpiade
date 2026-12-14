@@ -9,15 +9,25 @@ import {
   Card,
   CardHeader,
   IconTile,
+  ProgressBar,
 } from "@/components/ui/primitives";
-import { announcements, currentEvent, journey, stats } from "@/lib/sample-data";
-import { requireParticipant } from "@/server/auth/session";
+import { formatRupiah } from "@/lib/sample/event";
+import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import CountUp from "@/components/reactbits/CountUp";
-import { JourneyPanel } from "@/components/peserta/journey-panel";
-import { LivePaymentLabel, LiveSubjectCount, LiveSubjectHint, LiveSubjectProgress } from "@/components/peserta/vip-live";
+import { JourneyPanel, type JourneyData } from "@/components/peserta/journey-panel";
 import { LiquidAsciiTrophy } from "@/components/motion/liquid-ascii-trophy";
-import { getCurrentActor } from "@/server/auth/session";
-import { listMyExams } from "@/server/modules/exams/service";
+import { getSetting } from "@/server/lib/settings";
+import { getProfile } from "@/server/modules/profile/service";
+import { getBalance } from "@/server/modules/loyalty/service";
+import { listMyCertificates } from "@/server/modules/certificates/service";
+import { listAnnouncementsForUser } from "@/server/modules/announcements/service";
+import { summarize } from "../pengumuman/format";
+import {
+  getCurrentRegistration,
+  registrationStatusLabel,
+  registrationTypeLabel,
+  type CurrentRegistration,
+} from "@/server/modules/registrations/current-registration";
 
 export const metadata: Metadata = { title: "Beranda" };
 
@@ -25,32 +35,61 @@ export default async function BerandaPage() {
   const user = await requireParticipant();
   const firstName = user.name.split(" ")[0];
   const actor = await getCurrentActor();
-  // Ujian nyata dari database; link memakai ID pendaftaran mapel (bukan kode sampel).
-  const myExams = actor ? await listMyExams(actor.id) : [];
-  const journeyView = {
-    ...journey,
-    exams: myExams.map((e) => ({
-      code: e.registrationSubjectId,
-      name: e.competitionSubject.subject.name,
-      startsAt: e.competitionSubject.windowStartAt.toISOString(),
-      durationMinutes: e.competitionSubject.durationMinutes,
-    })),
-  };
+  if (!actor) throw new Error("Sesi tidak ditemukan.");
+
+  const [profile, registration, loyaltyPoints, certificates, announcements, opensBeforeMinutes] = await Promise.all([
+    getProfile(actor.id),
+    getCurrentRegistration(actor.id),
+    getBalance(actor.id),
+    listMyCertificates(actor.id),
+    listAnnouncementsForUser(actor.id),
+    getSetting("exam.open_before_minutes"),
+  ]);
+  const issuedCertificates = certificates.filter((c) => c.status === "ISSUED").length;
+  const levelName = registration?.educationLevel.name ?? profile?.educationLevel?.name ?? null;
+
+  // Jadwal mapel dari pendaftaran yang sedang berjalan (kode = ID pendaftaran mapel, dipakai di /ujian/[kode]).
+  const exams = (registration?.subjects ?? []).map((s) => ({
+    code: s.id,
+    shortCode: s.competitionSubject.subject.code,
+    name: s.competitionSubject.subject.name,
+    startsAt: s.competitionSubject.windowStartAt.toISOString(),
+    durationMinutes: s.competitionSubject.durationMinutes,
+    questionCount: s.competitionSubject.questionCount,
+  }));
+  const journeyView: JourneyData | null = registration
+    ? {
+        profileCompletedAt: null,
+        eventChosenAt: registration.createdAt.toISOString(),
+        registeredAt: registration.activatedAt?.toISOString() ?? null,
+        registrationType: registration.registrationType,
+        registrationState:
+          registration.status === "ACTIVE" ? "verified" : registration.status === "REJECTED" ? "rejected" : "pending",
+        resultsAt: registration.competition.resultAnnounceAt?.toISOString() ?? null,
+        opensBeforeMinutes,
+        exams,
+      }
+    : null;
 
   return (
     <>
       <PageHeader
         title={`Halo, ${firstName}`}
-        subtitle={`${currentEvent.name} · ${currentEvent.level}`}
+        subtitle={
+          registration
+            ? [registration.competition.name, levelName].filter(Boolean).join(" · ")
+            : levelName
+              ? `Belum terdaftar di event · ${levelName}`
+              : "Belum terdaftar di event"
+        }
         showBack={false}
       >
         <WibClock />
       </PageHeader>
 
       {/* Status bar Terdaftar → Ujian → Selesai + hero hitung mundur (berjalan tiap detik). */}
-      <JourneyPanel data={journeyView} aside={<RegistrationStatus />} />
+      <JourneyPanel data={journeyView} aside={<RegistrationStatus registration={registration} levelName={levelName} />} />
 
-      {/* Ringkasan angka */}
       {/* FC-03: tiga cabang utama dashboard (UI-PAR-01). */}
       <section
         aria-label="Menu utama"
@@ -75,7 +114,7 @@ export default async function BerandaPage() {
           icon="star"
           tone="navy"
           title="Leaderboard Poin Loyalti"
-          text={`Kamu di peringkat #${stats.loyaltyRank} dengan ${stats.loyaltyPoints.toLocaleString("id-ID")} poin.`}
+          text={`Kamu punya ${loyaltyPoints.toLocaleString("id-ID")} poin loyalti.`}
         />
       </section>
 
@@ -86,21 +125,21 @@ export default async function BerandaPage() {
         <StatCard
           icon="clipboard"
           label="Mapel terdaftar"
-          value={<LiveSubjectCount />}
-          hint={<LiveSubjectHint />}
+          value={registration ? registration.subjects.length : 0}
+          hint={registration ? `dari maksimal ${registration.maxSubjects} mapel` : "Belum terdaftar di event"}
         />
         <StatCard
           icon="star"
           tone="lime"
           label="Poin loyalti"
-          value={stats.loyaltyPoints}
-          hint={`Peringkat #${stats.loyaltyRank} di leaderboard`}
+          value={loyaltyPoints}
+          hint="Lihat riwayat di menu Poin Loyalti"
         />
         <StatCard
           icon="medal"
           label="Sertifikat"
-          value={stats.certificates}
-          hint="dari event sebelumnya"
+          value={issuedCertificates}
+          hint={issuedCertificates > 0 ? "siap diunduh" : "Belum ada sertifikat terbit"}
         />
       </section>
 
@@ -119,51 +158,88 @@ export default async function BerandaPage() {
                 </Link>
               }
             />
-            <ul>
-              {journeyView.exams.map((s) => (
-                <li
-                  key={s.code}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-soft py-3"
-                >
-                  <span className="flex size-11 flex-none items-center justify-center rounded-xl bg-brand-blue-soft text-[13px] font-semibold text-brand-blue-deep">
-                    {s.code.toUpperCase()}
-                  </span>
-                  <span className="flex min-w-0 flex-[1_1_140px] flex-col gap-0.5">
-                    <span className="text-[15px] font-bold">{s.name}</span>
-                    <span className="text-xs text-ink-muted">
-                      30 soal · {s.durationMinutes} menit
+            {exams.length === 0 ? (
+              <div className="flex flex-col items-start gap-3 border-t border-line-soft py-4">
+                <p className="text-sm text-ink-muted">
+                  {registration
+                    ? "Belum ada mapel di pendaftaranmu."
+                    : "Belum ada jadwal. Daftar event dan pilih mapel untuk melihat jadwal ujianmu di sini."}
+                </p>
+                <ButtonLink href="/event" variant="outline">
+                  Pilih event
+                </ButtonLink>
+              </div>
+            ) : (
+              <ul>
+                {exams.map((s) => (
+                  <li
+                    key={s.code}
+                    className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-soft py-3"
+                  >
+                    <span className="flex size-11 flex-none items-center justify-center rounded-xl bg-brand-blue-soft text-[13px] font-semibold text-brand-blue-deep">
+                      {(s.shortCode || s.name).slice(0, 3).toUpperCase()}
                     </span>
-                  </span>
-                  <span className="flex-[1_1_150px] text-[13px] font-semibold">
-                    {scheduleLabel(s.startsAt)}
-                  </span>
-                  <Badge tone="blue">Terjadwal</Badge>
-                </li>
-              ))}
-            </ul>
+                    <span className="flex min-w-0 flex-[1_1_140px] flex-col gap-0.5">
+                      <span className="text-[15px] font-bold">{s.name}</span>
+                      <span className="text-xs text-ink-muted">
+                        {s.questionCount} soal · {s.durationMinutes} menit
+                      </span>
+                    </span>
+                    <span className="flex-[1_1_150px] text-[13px] font-semibold">
+                      {scheduleLabel(s.startsAt)}
+                    </span>
+                    {registration?.status === "ACTIVE" ? (
+                      <Badge tone="blue">Terjadwal</Badge>
+                    ) : (
+                      <Badge tone="amber">Menunggu aktivasi</Badge>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
 
           <Card className="flex flex-col gap-4">
-            <CardHeader title="Pengumuman" />
-            {announcements.map((a) => (
-              <div key={a.title} className="flex items-start gap-3.5">
-                <IconTile className="size-10">
-                  <Icon name={a.icon} />
-                </IconTile>
-                <span className="flex flex-col gap-0.5">
-                  <span className="text-sm font-bold">{a.title}</span>
-                  <span className="text-[13px] leading-normal text-ink-muted">
-                    {a.body}
+            <CardHeader
+              title="Pengumuman"
+              action={
+                announcements.length > 0 ? (
+                  <Link
+                    href="/pengumuman"
+                    className="text-sm font-bold text-brand-blue-deep hover:text-ink"
+                  >
+                    Semua
+                  </Link>
+                ) : undefined
+              }
+            />
+            {announcements.length === 0 ? (
+              <p className="text-sm text-ink-muted">Belum ada pengumuman untukmu.</p>
+            ) : (
+              announcements.slice(0, 3).map((a) => (
+                <Link
+                  key={a.id}
+                  href={`/pengumuman/${a.slug}`}
+                  className="-m-2 flex items-start gap-3.5 rounded-2xl p-2 transition hover:bg-canvas"
+                >
+                  <IconTile className="size-10">
+                    <Icon name="info" />
+                  </IconTile>
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-sm font-bold">{a.title}</span>
+                    <span className="line-clamp-2 text-[13px] leading-normal text-ink-muted">
+                      {summarize(a.body, 160)}
+                    </span>
                   </span>
-                </span>
-              </div>
-            ))}
+                </Link>
+              ))
+            )}
           </Card>
         </div>
 
         <div className="grid min-w-0 gap-5 sm:grid-cols-2 xl:grid-cols-1">
-          {/* Kartu VIP dihapus dari Beranda. Peserta jalur gratis tetap melihat ajakan upgrade. */}
-          {currentEvent.tier !== "VIP" && (
+          {/* Ajakan upgrade hanya untuk peserta jalur gratis. */}
+          {registration?.registrationType === "FREE" && (
             <Card className="flex flex-col gap-3 sm:col-span-2 xl:col-span-1">
               <Badge tone="lime" className="self-start">
                 VIP
@@ -185,7 +261,7 @@ export default async function BerandaPage() {
           )}
           <Card className="flex flex-col gap-4">
             <CardHeader
-              title="Sertifikat tersedia"
+              title="Sertifikat"
               action={
                 <Link
                   href="/sertifikat"
@@ -201,21 +277,27 @@ export default async function BerandaPage() {
               </IconTile>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-sm font-semibold">
-                  {stats.certificates} sertifikat dari event sebelumnya
+                  {issuedCertificates > 0
+                    ? `${issuedCertificates} sertifikat siap diunduh`
+                    : "Belum ada sertifikat"}
                 </span>
                 <span className="text-xs text-ink-muted">
-                  Siap diunduh dalam PDF
+                  {issuedCertificates > 0
+                    ? "Unduh dalam format PDF"
+                    : "Sertifikat terbit setelah hasil ujian diumumkan."}
                 </span>
               </span>
             </div>
-            <ButtonLink href="/sertifikat" variant="outline" className="w-full">
-              <Icon name="download" size={18} /> Unduh sertifikat
-            </ButtonLink>
+            {issuedCertificates > 0 && (
+              <ButtonLink href="/sertifikat" variant="outline" className="w-full">
+                <Icon name="download" size={18} /> Unduh sertifikat
+              </ButtonLink>
+            )}
           </Card>
         </div>
       </section>
 
-      <MotivationBanner />
+      <MotivationBanner eventName={registration?.competition.name ?? null} />
     </>
   );
 }
@@ -266,7 +348,7 @@ function BranchCard({
 }
 
 /** Seksi motivasi sebelum footer: ilustrasi ASCII piala, medali, sertifikat. */
-function MotivationBanner() {
+function MotivationBanner({ eventName }: { eventName: string | null }) {
   return (
     <section className="relative grid items-center overflow-hidden rounded-3xl bg-brand-navy text-white lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
       <div className="relative z-10 flex flex-col gap-4 p-6 sm:p-8">
@@ -278,12 +360,18 @@ function MotivationBanner() {
         </h2>
         <p className="text-sm leading-relaxed text-brand-mist">
           Siapkan dirimu untuk setiap mapel, kerjakan dengan tenang, dan raih
-          podium di {currentEvent.name}.
+          podium{eventName ? ` di ${eventName}` : " di Aksara Champion"}.
         </p>
         <div className="flex flex-wrap gap-2.5">
-          <ButtonLink href="/kompetisi" variant="lime">
-            Lihat jadwal ujian <Icon name="arrowRight" size={18} />
-          </ButtonLink>
+          {eventName ? (
+            <ButtonLink href="/kompetisi" variant="lime">
+              Lihat jadwal ujian <Icon name="arrowRight" size={18} />
+            </ButtonLink>
+          ) : (
+            <ButtonLink href="/event" variant="lime">
+              Pilih event <Icon name="arrowRight" size={18} />
+            </ButtonLink>
+          )}
           <ButtonLink href="/hasil" variant="outlineLight">
             Hasil & sertifikat
           </ButtonLink>
@@ -311,40 +399,118 @@ function scheduleLabel(iso: string) {
   return `${parts.weekday}, ${parts.day} ${parts.month} · ${parts.hour}.${parts.minute} WIB`;
 }
 
-function RegistrationStatus() {
+function RegistrationStatus({
+  registration,
+  levelName,
+}: {
+  registration: CurrentRegistration | null;
+  levelName: string | null;
+}) {
+  if (!registration) {
+    return (
+      <Card className="flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-col gap-1">
+            <span className="text-[13px] font-semibold text-ink-muted">
+              Status pendaftaran
+            </span>
+            <span className="text-[17px] font-bold">Belum terdaftar</span>
+          </div>
+          <Badge tone="gray">Belum terdaftar</Badge>
+        </div>
+        <p className="text-[13px] leading-relaxed text-ink-muted">
+          Kamu belum mendaftar di event mana pun. Pilih event yang sedang dibuka untuk mulai.
+        </p>
+        {levelName && (
+          <dl className="flex flex-col gap-2.5 text-[13px]">
+            <div className="flex justify-between">
+              <dt className="text-ink-muted">Jenjang</dt>
+              <dd className="font-bold">{levelName}</dd>
+            </div>
+          </dl>
+        )}
+        <Link
+          href="/event"
+          className="mt-auto inline-flex items-center gap-1.5 text-sm font-bold text-brand-blue-deep hover:text-ink"
+        >
+          Pilih event <Icon name="arrowRight" size={18} />
+        </Link>
+      </Card>
+    );
+  }
+
+  const active = registration.status === "ACTIVE";
+  const count = registration.subjects.length;
   return (
     <Card className="flex flex-col gap-4">
       <div className="flex items-start justify-between gap-2">
-        <div className="flex flex-col gap-1">
+        <div className="flex min-w-0 flex-col gap-1">
           <span className="text-[13px] font-semibold text-ink-muted">
             Status pendaftaran
           </span>
-          <span className="text-[17px] font-bold">{currentEvent.name}</span>
+          <span className="text-[17px] font-bold">{registration.competition.name}</span>
         </div>
-        <Badge tone="green">
-          {currentEvent.status} · {currentEvent.tier}
+        <Badge tone={active ? "green" : registration.status === "REJECTED" ? "red" : "amber"}>
+          {registrationStatusLabel[registration.status]} · {registrationTypeLabel[registration.registrationType]}
         </Badge>
       </div>
-      <LiveSubjectProgress />
+      <div className="flex flex-col gap-2">
+        <div className="flex justify-between text-[13px]">
+          <span className="text-ink-muted">Mapel dipilih</span>
+          <span className="font-bold">
+            {count} dari {registration.maxSubjects}
+          </span>
+        </div>
+        <ProgressBar label="Mapel dipilih" value={count} max={Math.max(1, registration.maxSubjects)} />
+      </div>
       <dl className="flex flex-col gap-2.5 text-[13px]">
-        <div className="flex justify-between">
+        <div className="flex justify-between gap-3">
           <dt className="text-ink-muted">Pembayaran</dt>
           <dd>
-            <LivePaymentLabel />
+            <PaymentLabel registration={registration} />
           </dd>
         </div>
-        <div className="flex justify-between">
-          <dt className="text-ink-muted">Jenjang</dt>
-          <dd className="font-bold">{currentEvent.level}</dd>
-        </div>
+        {levelName && (
+          <div className="flex justify-between">
+            <dt className="text-ink-muted">Jenjang</dt>
+            <dd className="font-bold">{levelName}</dd>
+          </div>
+        )}
       </dl>
       <Link
-        href="/kompetisi"
+        href={active ? "/kompetisi" : "/event/daftar"}
         className="mt-auto inline-flex items-center gap-1.5 text-sm font-bold text-brand-blue-deep hover:text-ink"
       >
         Lihat detail pendaftaran <Icon name="arrowRight" size={18} />
       </Link>
     </Card>
+  );
+}
+
+/** Ringkasan pembayaran dari tabel payments (bukan data contoh). */
+function PaymentLabel({ registration }: { registration: CurrentRegistration }) {
+  const { paidAmount, pendingCount, pendingAmount } = registration;
+  return (
+    <span className="flex flex-col items-end gap-0.5 text-right">
+      {paidAmount > 0 ? (
+        <Link href="/pembayaran" className="font-bold text-success hover:underline">
+          Lunas · {formatRupiah(paidAmount)}
+        </Link>
+      ) : registration.registrationType === "FREE" && Number(registration.priceAmount) === 0 ? (
+        <span className="font-bold">Gratis</span>
+      ) : registration.status === "ACTIVE" ? (
+        <span className="font-bold">Tidak ada tagihan</span>
+      ) : pendingCount === 0 ? (
+        <Link href="/pembayaran" className="font-bold text-warning hover:underline">
+          Belum dibayar
+        </Link>
+      ) : null}
+      {pendingCount > 0 && (
+        <Link href="/pembayaran" className="text-xs font-bold text-warning hover:underline">
+          {formatRupiah(pendingAmount)} menunggu dibayar
+        </Link>
+      )}
+    </span>
   );
 }
 

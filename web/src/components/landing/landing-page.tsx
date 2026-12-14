@@ -7,7 +7,7 @@ import { Icon } from "@/components/ui/icon";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ThemeLogo } from "@/components/brand/theme-logo";
 import { getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
-import { CursorFollower } from "./cursor-follower";
+import { GlowCursorLayer } from "./glow-cursor-layer";
 import { dictionaries, type LandingDict } from "./i18n";
 import { Countdown, FLOAT, HeroFloats, PhoneMockup } from "./hero-visual";
 import { SmoothScroll } from "./smooth-scroll";
@@ -23,14 +23,6 @@ const BTN_PRIMARY = "inline-flex h-11 items-center justify-center gap-2 rounded-
 const BTN_GHOST = "inline-flex h-11 items-center justify-center gap-2 rounded-full border border-[#c9cfdd] px-6 text-[14px] font-semibold text-[#14183a] transition duration-300 hover:-translate-y-0.5 hover:bg-white dark:border-white/25 dark:text-white dark:hover:bg-white/10";
 
 /* ---------- ikon kecil ---------- */
-function Spark({ className = "" }: { className?: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 40 40" className={`lp-spark pointer-events-none absolute size-8 fill-none stroke-[#3a4efb] dark:stroke-[#62e4d4] ${className}`} strokeWidth="2.4" strokeLinecap="round">
-      <path d="M6 36 L16 18" /><path d="M16 38 L28 24" /><path d="M4 22 L10 8" />
-    </svg>
-  );
-}
-
 function Logo() {
   return (
     <Link href="/" aria-label="Aksara Champion" className="flex items-center gap-2.5">
@@ -288,9 +280,6 @@ function Hero({ t }: { t: LandingDict }) {
           </span>
 
           <h1 className={`relative mt-6 text-[clamp(2.3rem,4.6vw,3.9rem)] leading-[1.08] font-bold tracking-[-0.045em] ${INK}`}>
-            <svg aria-hidden="true" viewBox="0 0 96 60" className="lp-spark lp-hero-spark absolute -top-9 right-[-8%] h-[52px] w-[84px] fill-none stroke-[#3a4efb] dark:stroke-[#62e4d4]" strokeWidth="2.2" strokeLinecap="round">
-              <path d="M6 28 L24 14" /><path d="M22 36 C40 6 60 4 74 18 C84 28 80 40 92 40" /><path d="M44 8 L50 22" /><path d="M58 4 L60 18" />
-            </svg>
             <span className="lp-line"><span>{t.hero.line1}</span></span>
             <span className="lp-line"><span>{t.hero.line2}</span></span>
             <span className="lp-line">
@@ -357,7 +346,6 @@ function SectionHead({ kicker, title, sub, center = false }: { kicker: string; t
       <span className={KICKER}>{kicker}</span>
       <h2 className={`relative inline-block ${H2}`}>
         {title}
-        <Spark className="-top-5 -left-7" />
       </h2>
       {sub && <p className={`max-w-[520px] text-[15px] leading-relaxed ${MUTED}`}>{sub}</p>}
     </div>
@@ -455,22 +443,24 @@ function CertificateMini({ t, className = "" }: { t: LandingDict; className?: st
   );
 }
 
-function VipMini({ t }: { t: LandingDict }) {
+/** Ringkasan dua jalur pendaftaran (menggantikan kartu VIP yang tidak dipakai). */
+function TrackMini() {
+  const rows = [
+    { name: "Gratis", price: "Rp0", note: "5 mapel · selesaikan 5 syarat", tone: "bg-[#eef0ff] text-[#3a4efb] dark:bg-white/10 dark:text-[#62e4d4]" },
+    { name: "VIP", price: "Rp30.000", note: "5 mapel · tanpa syarat", tone: "bg-[#e3ff3b] text-[#252943]" },
+  ];
   return (
-    <div className="relative ml-auto aspect-[1.6/1] w-full max-w-[260px] overflow-hidden rounded-2xl bg-gradient-to-br from-[#252943] via-[#2f3fd9] to-[#33a4fa] p-4 text-white shadow-[0_24px_40px_-20px_rgba(47,63,217,0.7)] transition-transform duration-500 group-hover:-rotate-2 group-hover:scale-[1.03]">
-      <span aria-hidden="true" className="absolute -top-10 -right-10 size-32 rounded-full bg-white/10" />
-      <span aria-hidden="true" className="absolute -bottom-12 left-10 size-28 rounded-full bg-[#e3ff3b]/20" />
-      <div className="relative flex h-full flex-col justify-between">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold tracking-[0.2em]">AKSARA</span>
-          <span className="rounded-full bg-[#e3ff3b] px-2 py-0.5 text-[10px] font-bold text-[#252943]">VIP</span>
+    <div aria-hidden="true" className="flex flex-col gap-2.5">
+      {rows.map((row) => (
+        <div key={row.name} className="flex items-center justify-between gap-3 rounded-2xl border border-[#e6e8f2] bg-white p-3.5 dark:border-white/10 dark:bg-white/[0.04]">
+          <span className="flex items-center gap-3">
+            <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${row.tone}`}>{row.name}</span>
+            <span className={`text-[12.5px] ${MUTED}`}>{row.note}</span>
+          </span>
+          <b className={`text-[14px] font-semibold ${INK}`}>{row.price}</b>
         </div>
-        <div className="flex flex-col">
-          <span className="font-mono text-[13px] tracking-[0.2em] opacity-80">•••• 2026</span>
-          <span className="text-[14px] font-semibold">{t.visual.vip}</span>
-          <span className="text-[10.5px] opacity-70">{t.visual.vipSub}</span>
-        </div>
-      </div>
+      ))}
+      <span className={`px-1 text-[11.5px] ${MUTED}`}>Mapel tambahan +Rp10.000/mapel</span>
     </div>
   );
 }
@@ -545,7 +535,7 @@ function Features({ t }: { t: LandingDict }) {
           <article className={`${cell} lg:col-span-2`} style={d(0)}>
             <div className="grid gap-5 sm:grid-cols-[1fr_1fr] sm:items-center">
               <div className="flex flex-col gap-3"><Head item={vip} /></div>
-              <VipMini t={t} />
+              <TrackMini />
             </div>
           </article>
           <article className={cell} style={d(0.1)}>
@@ -784,7 +774,7 @@ export function LandingPage() {
 
   return (
     <SmoothScroll>
-      <CursorFollower />
+      <GlowCursorLayer />
       <main ref={rootRef} className="lp relative min-h-screen overflow-x-clip bg-[#f6f8fc] text-[#14183a] selection:bg-[#3a4efb]/20 dark:bg-[#080f36] dark:text-white">
         <Navbar t={t} lang={lang} setLang={setLang} />
         <Hero t={t} />

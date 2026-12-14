@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 
 /**
  * DEMO: mapel tambahan yang sudah "dibayar", disimpan di localStorage supaya
- * langsung muncul di halaman lain (Pilih Event, My Competition) tanpa backend.
+ * langsung muncul di halaman lain (Pilih Event, Kompetisi Saya) tanpa backend.
  * Versi asli: registration_subjects (added_by_payment_id) dari database.
  */
 const KEY = "ac-demo-added-subjects";

@@ -2,7 +2,8 @@ import { z } from "zod";
 import { getCurrentActor, STAFF_ROLES } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { errorResponse, notFound } from "@/server/lib/errors";
-import { saveCompetition } from "@/server/modules/competitions/service";
+import { jsonSafe } from "@/server/lib/json-safe";
+import { deleteCompetition, saveCompetition } from "@/server/modules/competitions/service";
 
 const schema = z.object({
   name: z.string().trim().min(3).max(150),
@@ -38,6 +39,16 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       ...(current.termsText ? { termsText: current.termsText } : {}),
       ...(current.guidebookFileKey ? { guidebookFileKey: current.guidebookFileKey } : {}),
     }, id);
-    return Response.json({ competition });
+    return Response.json(jsonSafe({ competition }));
+  } catch (error) { return errorResponse(error); }
+}
+
+export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const actor = await getCurrentActor();
+  if (!actor) return Response.json({ error: { code: "UNAUTHENTICATED", message: "Silakan masuk terlebih dahulu." } }, { status: 401 });
+  if (!STAFF_ROLES.includes(actor.role)) return Response.json({ error: { code: "FORBIDDEN", message: "Akses khusus admin." } }, { status: 403 });
+  try {
+    const { id } = await context.params;
+    return Response.json(await deleteCompetition(actor, id));
   } catch (error) { return errorResponse(error); }
 }

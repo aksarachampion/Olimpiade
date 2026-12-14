@@ -21,6 +21,7 @@ import {
   VIP_INITIAL_LOYALTY_POINTS,
   isCurrentFreeEvidenceConfiguration,
 } from "./policies";
+import { findEventConsentAt } from "./policy-consent";
 
 const MAX_EVIDENCE_SIZE = 4 * 1024 * 1024;
 const ALLOWED_EVIDENCE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -89,8 +90,9 @@ export const registerSchema = z.object({
 
 export async function register(actor: Actor, raw: unknown, policyReadSessionId?: string, consentCompetitionId?: string) {
   const input = registerSchema.parse(raw);
-  if (!policyReadSessionId) throw new AppError("VALIDATION", "Buka buku panduan dan setujui kebijakan sebelum mendaftar event.");
-  if (!consentMatchesEvent(consentCompetitionId, input.competitionId)) throw new AppError("VALIDATION", "Persetujuan buku panduan tidak cocok dengan event yang dipilih. Buka kembali PDF dari halaman event tersebut.");
+  // Tanda terima di cookie hanya dipakai bila terikat ke event ini; bila tidak, persetujuan permanen
+  // sebelumnya (user + event + versi dokumen) tetap diterima di dalam transaksi.
+  const receiptId = policyReadSessionId && consentMatchesEvent(consentCompetitionId, input.competitionId) ? policyReadSessionId : null;
   const subjectIds = [...new Set(input.competitionSubjectIds)];
   const requestedVip = input.registrationType === "VIP";
 
@@ -116,11 +118,15 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
     const now = new Date();
     const policySetting = await tx.setting.findUnique({ where: { key: "privacy.policy_version" }, select: { value: true } });
     const policyVersion = typeof policySetting?.value === "string" ? policySetting.value : SETTING_DEFAULTS["privacy.policy_version"];
-    const policyReceipt = await tx.policyReadSession.updateMany({
-      where: { id: policyReadSessionId, userId: actor.id, documentVersion: policyVersion, consentedAt: { not: null }, consumedAt: null, expiresAt: { gt: now } },
-      data: { consumedAt: now },
-    });
-    if (!policyReceipt.count) throw new AppError("VALIDATION", "Persetujuan buku panduan tidak ditemukan, kedaluwarsa, atau sudah digunakan. Buka kembali dari halaman Event.");
+    const policyReceipt = receiptId
+      ? await tx.policyReadSession.updateMany({
+          where: { id: receiptId, userId: actor.id, documentVersion: policyVersion, consentedAt: { not: null }, consumedAt: null, expiresAt: { gt: now } },
+          data: { consumedAt: now },
+        })
+      : { count: 0 };
+    if (!policyReceipt.count && !(await findEventConsentAt(actor.id, input.competitionId, policyVersion, tx))) {
+      throw new AppError("VALIDATION", "Persetujuan buku panduan untuk event ini belum tercatat. Buka buku panduan dari halaman Event lalu setujui kebijakan.");
+    }
 
     const c = await tx.competition.findUnique({
       where: { id: input.competitionId },
@@ -682,7 +688,7 @@ export async function cancelRegistration(actor: Actor, registrationId: string) {
   });
 }
 
-/** My Competition: pendaftaran peserta beserta mapel & sesi ujian. */
+/** Kompetisi Saya: pendaftaran peserta beserta mapel & sesi ujian. */
 export function listMyRegistrations(userId: string) {
   return db.registration.findMany({
     where: { userId, status: { not: "CANCELLED" } },

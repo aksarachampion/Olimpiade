@@ -2,40 +2,65 @@ import type { Metadata } from "next";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Badge, ButtonLink, Card, Note } from "@/components/ui/primitives";
-import { currentEvent } from "@/lib/sample-data";
-import { examRules, questionComposition } from "@/lib/sample/kompetisi";
+import { examRules } from "@/lib/sample/kompetisi";
 import { getCurrentActor } from "@/server/auth/session";
+import { db } from "@/server/db";
 import { listMyExams } from "@/server/modules/exams/service";
-import { AddedSubjectList } from "./added-subject-list";
+import {
+  getCurrentRegistration,
+  registrationStatusLabel,
+  registrationTypeLabel,
+} from "@/server/modules/registrations/current-registration";
 import { DeviceCheck } from "./device-check";
 
-export const metadata: Metadata = { title: "My Competition" };
+export const metadata: Metadata = { title: "Kompetisi Saya" };
+
+const difficultyLabel = { EASY: "Easy", MEDIUM: "Medium", HARD: "Hard", VERY_HARD: "Very Hard" } as const;
 
 const fmtWib = (d: Date) => new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(d);
 
 export default async function KompetisiPage() {
   // Mapel nyata dari pendaftaran aktif; link ujian memakai ID pendaftaran mapel.
   const actor = await getCurrentActor();
-  const exams = actor ? await listMyExams(actor.id) : [];
+  const [allExams, registration] = actor
+    ? await Promise.all([listMyExams(actor.id), getCurrentRegistration(actor.id)])
+    : [[], null];
+  // Hanya mapel dari event yang sedang ditampilkan (pendaftaran lain tetap ada di riwayat).
+  const exams = registration ? allExams.filter((e) => e.competitionSubject.competitionId === registration.competitionId) : allExams;
+  const scoringRules = registration
+    ? await db.scoringRule.findMany({ where: { competitionId: registration.competitionId }, orderBy: { numberFrom: "asc" } })
+    : [];
+  const statusBadge = registration
+    ? `${registrationTypeLabel[registration.registrationType]} · ${registrationStatusLabel[registration.status]}`
+    : null;
+  const badgeTone = registration?.status === "ACTIVE" ? "green" : registration?.status === "REJECTED" ? "red" : "amber";
   const ready = exams.find((e) => e.phase === "OPEN" || e.phase === "IN_PROGRESS" || e.phase === "LOBBY");
   const upcoming = exams.filter((e) => e.phase === "UPCOMING");
   return (
     <>
       <PageHeader
-        title="My Competition"
-        subtitle={`${currentEvent.name} · ${currentEvent.level}`}
+        title="Kompetisi Saya"
+        subtitle={
+          registration
+            ? [registration.competition.name, registration.educationLevel.name].join(" · ")
+            : "Kamu belum terdaftar di event mana pun."
+        }
         showSearch={false}
       >
-        <Badge tone="green" className="hidden px-3 py-2 sm:inline-flex">
-          {currentEvent.tier} · {currentEvent.status}
-        </Badge>
+        {statusBadge && (
+          <Badge tone={badgeTone} className="hidden px-3 py-2 sm:inline-flex">
+            {statusBadge}
+          </Badge>
+        )}
       </PageHeader>
 
-      <div className="flex flex-wrap items-center gap-2.5 sm:hidden">
-        <Badge tone="green" className="px-3 py-2">
-          {currentEvent.tier} · {currentEvent.status}
-        </Badge>
-      </div>
+      {statusBadge && (
+        <div className="flex flex-wrap items-center gap-2.5 sm:hidden">
+          <Badge tone={badgeTone} className="px-3 py-2">
+            {statusBadge}
+          </Badge>
+        </div>
+      )}
 
       <div className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
         <section aria-label="Mapel saya" className="flex min-w-0 flex-col gap-3.5">
@@ -63,8 +88,34 @@ export default async function KompetisiPage() {
                 Mulai ujian <Icon name="arrowRight" size={18} />
               </ButtonLink>
             </article>
+          ) : !registration ? (
+            <Card className="flex flex-col items-start gap-3 rounded-[20px]">
+              <h2 className="text-base font-bold">Belum terdaftar</h2>
+              <p className="text-sm text-ink-muted">
+                Daftar event dan pilih mapel untuk melihat jadwal ujianmu di sini.
+              </p>
+              <ButtonLink href="/event" variant="navy">
+                Pilih event <Icon name="arrowRight" size={18} />
+              </ButtonLink>
+            </Card>
+          ) : registration.status !== "ACTIVE" ? (
+            <Card className="flex flex-col items-start gap-3 rounded-[20px]">
+              <h2 className="text-base font-bold">Pendaftaran belum aktif</h2>
+              <p className="text-sm text-ink-muted">
+                {registration.status === "AWAITING_PAYMENT"
+                  ? "Selesaikan pembayaran agar jadwal ujianmu aktif."
+                  : registration.status === "REJECTED"
+                    ? "Ada syarat yang perlu diperbaiki sebelum pendaftaranmu aktif."
+                    : "Pendaftaranmu sedang ditinjau panitia. Jadwal ujian muncul setelah pendaftaran aktif."}
+              </p>
+              <ButtonLink href="/event/daftar" variant="outline">
+                Lihat status pendaftaran
+              </ButtonLink>
+            </Card>
           ) : (
-            <Card className="rounded-[20px] text-sm text-ink-muted">Belum ada ujian yang dibuka untuk akunmu.</Card>
+            <Card className="rounded-[20px] text-sm text-ink-muted">
+              {upcoming.length > 0 ? "Belum ada ujian yang dibuka saat ini. Ruang ujian dibuka sesuai jadwal di bawah." : "Tidak ada ujian terjadwal yang tersisa untuk pendaftaranmu."}
+            </Card>
           )}
 
           {/* Mapel yang belum dibuka */}
@@ -96,27 +147,31 @@ export default async function KompetisiPage() {
             </article>
           ))}
 
-          {/* Mapel tambahan yang sudah lunas */}
-          <AddedSubjectList />
-
-          {/* Komposisi soal */}
-          <Card className="flex flex-col gap-3.5 rounded-[20px] sm:p-5">
-            <h2 className="text-base font-bold">Komposisi soal tiap mapel</h2>
-            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-              {questionComposition.map((c) => (
-                <div key={c.range} className="flex flex-col gap-1 rounded-[14px] bg-canvas p-3.5">
-                  <span className="text-xs font-semibold text-ink-muted">
-                    {c.range} · {c.level}
-                  </span>
-                  <span className="text-lg font-semibold">{c.points} poin</span>
-                </div>
-              ))}
-            </div>
-            <p className="text-[13px] leading-relaxed text-ink-muted">
-              Jawaban salah atau kosong bernilai 0. Jika nilai sama, peringkat
-              ditentukan oleh waktu pengerjaan tercepat.
-            </p>
-          </Card>
+          {/* Komposisi soal (dari aturan penilaian event; disembunyikan bila belum diatur panitia) */}
+          {scoringRules.length > 0 && (
+            <Card className="flex flex-col gap-3.5 rounded-[20px] sm:p-5">
+              <h2 className="text-base font-bold">Komposisi soal tiap mapel</h2>
+              <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+                {scoringRules.map((r) => (
+                  <div key={r.id} className="flex flex-col gap-1 rounded-[14px] bg-canvas p-3.5">
+                    <span className="text-xs font-semibold text-ink-muted">
+                      No. {r.numberFrom}–{r.numberTo} · {difficultyLabel[r.difficulty]}
+                    </span>
+                    <span className="text-lg font-semibold">{r.points} poin</span>
+                    {r.wrongPoints !== 0 && (
+                      <span className="text-xs text-ink-muted">Salah: {r.wrongPoints} poin</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <p className="text-[13px] leading-relaxed text-ink-muted">
+                {scoringRules.some((r) => r.wrongPoints !== 0)
+                  ? "Jawaban kosong bernilai 0."
+                  : "Jawaban salah atau kosong bernilai 0."}{" "}
+                Jika nilai sama, peringkat ditentukan oleh waktu pengerjaan tercepat.
+              </p>
+            </Card>
+          )}
         </section>
 
         <aside className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-1">

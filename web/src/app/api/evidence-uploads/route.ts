@@ -66,12 +66,19 @@ export async function POST(request: NextRequest) {
   }
 
   const pathname = `registration-evidence/${actor.id}/${competitionId}/${freeRequirementId}/${randomUUID()}.${imageType.extension}`;
-  const blob = await put(pathname, bytes, {
-    access: "private",
-    addRandomSuffix: true,
-    allowOverwrite: false,
-    contentType: file.type,
-    cacheControlMaxAge: 60,
-  });
+  let blob;
+  try {
+    blob = await put(pathname, bytes, {
+      access: "private",
+      addRandomSuffix: true,
+      allowOverwrite: false,
+      contentType: file.type,
+      cacheControlMaxAge: 60,
+    });
+  } catch (error) {
+    // Tanpa ini Next membalas 500 kosong dan peserta melihat "JSON.parse: unexpected end of data".
+    console.error("[evidence-upload] storage put failed", error instanceof Error ? error.message : error);
+    return Response.json({ error: { code: "UPLOAD_FAILED", message: "Bukti gagal diunggah ke penyimpanan. Coba lagi beberapa saat." } }, { status: 503 });
+  }
   return Response.json({ fileKey: blob.pathname, fileName: file.name, contentType: file.type, size: bytes.byteLength }, { status: 201 });
 }

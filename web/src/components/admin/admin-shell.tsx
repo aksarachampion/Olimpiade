@@ -3,14 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ThemeLogo } from "@/components/brand/theme-logo";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { adminNavGroups, type AdminNavGroup } from "@/lib/navigation";
-import { adminNotifications } from "@/lib/sample/admin";
 import { Icon } from "@/components/ui/icon";
 import { cx } from "@/components/ui/primitives";
 import { logout } from "@/server/auth/actions";
-import { AccountMenu, NotificationBell } from "@/components/layout/page-header";
+import { AccountMenu } from "@/components/layout/page-header";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { roleLabel, useSessionUser } from "@/components/layout/session-user";
 import { ToastProvider } from "./kit";
@@ -20,9 +19,13 @@ import { ToastProvider } from "./kit";
  * sidebar navy berkelompok (bisa diciutkan), top bar gelap, laci di HP.
  */
 
-// "/admin" hanya aktif persis di dashboard; halaman lain pakai awalan.
-const isActive = (pathname: string, href: string) =>
+// "/admin" hanya aktif persis di dashboard; halaman lain pakai awalan,
+// kecuali ada menu lain yang lebih spesifik (mis. /admin/pendaftaran/bukti).
+const matches = (pathname: string, href: string) =>
   href === "/admin" ? pathname === "/admin" : pathname === href || pathname.startsWith(href + "/");
+const allHrefs = adminNavGroups.flatMap((g) => g.items.map((i) => i.href));
+const isActive = (pathname: string, href: string) =>
+  matches(pathname, href) && !allHrefs.some((other) => other.length > href.length && other.startsWith(href + "/") && matches(pathname, other));
 
 function useGroups(): AdminNavGroup[] {
   const user = useSessionUser();
@@ -143,7 +146,47 @@ function UserFoot({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function AdminShell({ children }: { children: ReactNode }) {
+/** Ringkasan event untuk bar atas (dibaca dari database di layout). */
+export type ShellEvent = { name: string; state: "open" | "upcoming" | "none"; extra: number };
+/** Tugas admin yang menunggu, dihitung dari database di layout admin. */
+export type ShellTask = { label: string; count: number; href: string };
+
+function AdminTaskBell({ tasks }: { tasks: ShellTask[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const pending = tasks.filter((t) => t.count > 0);
+  const total = pending.reduce((s, t) => s + t.count, 0);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-label={total ? `${total} tugas menunggu` : "Tidak ada tugas menunggu"} aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        className="relative flex size-11 items-center justify-center rounded-full bg-white text-brand-navy active:scale-95">
+        <Icon name="bell" size={20} />
+        {total > 0 && <span className="absolute -top-0.5 -right-0.5 flex min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[11px] font-bold text-white">{total > 99 ? "99+" : total}</span>}
+      </button>
+      {open && (
+        <div className="absolute right-0 mt-2 w-80 rounded-3xl bg-surface p-2 text-ink shadow-[0_18px_48px_rgba(22,25,48,0.22)]" role="dialog" aria-label="Tugas menunggu">
+          <p className="px-3 pt-2 pb-1 text-sm font-semibold">Perlu tindakan</p>
+          {pending.length === 0 ? (
+            <p className="flex items-center gap-2 px-3 py-4 text-sm text-ink-muted"><Icon name="check" size={16} className="text-success" />Semua beres, tidak ada antrean.</p>
+          ) : pending.map((t) => (
+            <Link key={t.href + t.label} href={t.href} onClick={() => setOpen(false)} className="flex items-center justify-between gap-3 rounded-2xl px-3 py-3 text-sm hover:bg-canvas">
+              <span>{t.label}</span><span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">{t.count}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AdminShell({ children, activeEvent, tasks = [] }: { children: ReactNode; activeEvent?: ShellEvent; tasks?: ShellTask[] }) {
   const user = useSessionUser();
   const reduce = useReducedMotion();
   const [collapsed, setCollapsed] = useState(false);
@@ -211,22 +254,21 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 >
                   <Icon name="menu" size={20} />
                 </button>
-                <span className="hidden size-2 rounded-full bg-success sm:block" aria-hidden />
-                <span className="truncate text-sm">
-                  <span className="font-semibold">Aksara Champion Desember 2026</span>
-                  <span className="hidden text-white/60 md:inline"> · Pendaftaran dibuka · {roleLabel[user.role]}</span>
-                </span>
+                <span className={cx("hidden size-2 rounded-full sm:block", activeEvent?.state === "open" ? "bg-success" : activeEvent?.state === "upcoming" ? "bg-warning" : "bg-white/40")} aria-hidden />
+                <Link href="/admin/event" className="truncate text-sm hover:underline">
+                  <span className="font-semibold">{activeEvent && activeEvent.state !== "none" ? activeEvent.name : "Belum ada event aktif"}</span>
+                  <span className="hidden text-white/60 md:inline">
+                    {activeEvent?.state === "open" ? " · Pendaftaran dibuka" : activeEvent?.state === "upcoming" ? " · Segera dibuka" : " · Buat atau terbitkan event"}
+                    {activeEvent && activeEvent.extra > 0 ? ` · +${activeEvent.extra} event lain` : ""}
+                    {" · "}{roleLabel[user.role]}
+                  </span>
+                </Link>
               </div>
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="hidden rounded-full bg-white/10 px-3 py-1.5 text-xs text-white/75 xl:inline">
-                  Mode demo · data contoh
-                </span>
                 <div className="text-ink">
                   <ThemeToggle />
                 </div>
-                <div className="text-ink">
-                  <NotificationBell initial={adminNotifications} />
-                </div>
+                <AdminTaskBell tasks={tasks} />
                 <div className="rounded-full bg-white text-ink">
                   <AccountMenu variant="admin" />
                 </div>

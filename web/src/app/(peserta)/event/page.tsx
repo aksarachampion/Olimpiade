@@ -8,6 +8,7 @@ import { formatRupiah, type LevelKey } from "@/lib/sample/event";
 import { db } from "@/server/db";
 import { getCurrentActor } from "@/server/auth/session";
 import { getSetting } from "@/server/lib/settings";
+import { getEventConsentState } from "@/server/modules/registrations/policy-consent";
 import { WibClock } from "@/components/layout/wib-clock";
 import { GuideCard, SubjectsByLevel } from "./event-interactive";
 import { MySubjectsCard } from "./my-subjects-card";
@@ -16,19 +17,28 @@ import { ParticipantAgenda } from "./participant-agenda";
 
 export const metadata: Metadata = { title: "Pilih Event" };
 
-/** Persetujuan buku panduan untuk event ini masih berlaku (sama dengan syarat di halaman /event/daftar). */
-async function hasActiveEventConsent(eventId: string) {
+/**
+ * Status persetujuan buku panduan untuk event ini (sama dengan syarat di halaman /event/daftar):
+ * tanda terima aktif di cookie, atau persetujuan sebelumnya untuk event + versi dokumen yang sama.
+ */
+async function eventConsentStatus(eventId: string) {
   const actor = await getCurrentActor();
-  if (!actor || actor.role !== "PARTICIPANT") return false;
+  if (!actor || actor.role !== "PARTICIPANT") return { active: false, consentedAt: null };
   const cookieStore = await cookies();
-  const sessionId = cookieStore.get("ac_policy_read")?.value;
-  if (!sessionId || cookieStore.get("ac_policy_event")?.value !== eventId) return false;
   const documentVersion = await getSetting("privacy.policy_version");
-  const consent = await db.policyReadSession.findFirst({
-    where: { id: sessionId, userId: actor.id, documentVersion, consentedAt: { not: null }, consumedAt: null, expiresAt: { gt: new Date() } },
-    select: { id: true },
+  const state = await getEventConsentState({
+    userId: actor.id,
+    competitionId: eventId,
+    documentVersion,
+    sessionId: cookieStore.get("ac_policy_read")?.value,
+    cookieEventId: cookieStore.get("ac_policy_event")?.value,
   });
-  return consent !== null;
+  return { active: state.activeReceipt, consentedAt: state.consentedAt?.toISOString() ?? null };
+}
+
+/** Kartu paket: netral secara default; tampil terpilih hanya setelah peserta memilih paket (?jenis=...). */
+function packageCardClass(selected: boolean) {
+  return `group flex flex-col gap-1.5 rounded-2xl p-4 transition hover:border-brand-blue hover:shadow-sm focus-visible:border-brand-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue/40 ${selected ? "border-2 border-brand-blue bg-brand-blue-tint p-[15px]" : "border border-line bg-surface"}`;
 }
 
 export default async function EventPage({ searchParams }: PageProps<"/event">) {
@@ -38,17 +48,27 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
   const invalidEventId = eventIdParam !== undefined && (!requestedEventId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEventId));
   const requestedPackage = params.jenis === "gratis" ? "FREE" : params.jenis === "vip" ? "VIP" : null;
   const now = new Date();
+  // Semua event terbit yang pendaftarannya belum lewat: yang sedang dibuka bisa dipilih, yang belum dibuka tampil "Segera dibuka".
+  const listed = await db.competition.findMany({
+    where: { ...excludeDemoCompetitions, status: "PUBLISHED", registrationCloseAt: { gt: now } },
+    orderBy: [{ registrationOpenAt: "asc" }, { createdAt: "asc" }],
+    select: { id: true, name: true, description: true, registrationOpenAt: true, registrationCloseAt: true, eventStartAt: true, eventEndAt: true, _count: { select: { subjects: true } } },
+  });
+  const openEvents = listed.filter((e) => e.registrationOpenAt && e.registrationOpenAt <= now);
+  const upcomingEvents = listed.filter((e) => !e.registrationOpenAt || e.registrationOpenAt > now);
   const competition = invalidEventId ? null : await db.competition.findFirst({
-    where: { ...(requestedEventId ? { id: requestedEventId } : excludeDemoCompetitions), status: "PUBLISHED", registrationOpenAt: { lte: now }, registrationCloseAt: { gt: now } },
-    orderBy: { registrationOpenAt: "desc" },
+    where: { ...(requestedEventId ? { id: requestedEventId } : { id: { in: openEvents.map((e) => e.id) } }), status: "PUBLISHED", registrationOpenAt: { lte: now }, registrationCloseAt: { gt: now } },
+    orderBy: { registrationOpenAt: "asc" },
     include: { subjects: { where: { status: "SCHEDULED", subject: { isActive: true } }, select: { id: true, durationMinutes: true, questionCount: true, windowStartAt: true, startCloseAt: true, windowEndAt: true, subject: { select: { name: true, educationLevel: { select: { code: true } } } } } } },
   });
-  const granted = competition ? await db.registration.count({ where: { competitionId: competition.id, kisiGrantedAt: { not: null } } }) : 0;
-  const alreadyConsented = competition && requestedPackage ? await hasActiveEventConsent(competition.id) : false;
+  const consent = competition ? await eventConsentStatus(competition.id) : { active: false, consentedAt: null };
   type ScheduleItem = { id: string; name: string; durationMinutes: number; questionCount: number; windowStartAt: string; startCloseAt: string; windowEndAt: string };
   const subjectsByLevel: Record<LevelKey, ScheduleItem[]> = { SD: [], SMP: [], SMA: [], PT: [] };
   // ID pendaftaran mapel milik peserta yang login (dipakai untuk tombol Mulai Ujian).
   const actor = await getCurrentActor();
+  const myProfile = actor ? await db.participantProfile.findUnique({ where: { userId: actor.id }, select: { educationLevel: { select: { code: true, name: true } } } }) : null;
+  const myLevelCode = myProfile?.educationLevel?.code ?? null;
+  const myLevelKey: LevelKey | null = myLevelCode === "SD" || myLevelCode === "SMP" || myLevelCode === "SMA" ? myLevelCode : myLevelCode === "UNIVERSITAS" ? "PT" : null;
   const myRegs = actor && competition ? await db.registrationSubject.findMany({ where: { registration: { userId: actor.id, competitionId: competition.id, status: "ACTIVE" } }, select: { id: true, competitionSubjectId: true } }) : [];
   const myExamIds: Record<string, string> = Object.fromEntries(myRegs.map((r) => [r.competitionSubjectId, r.id]));
   for (const item of competition?.subjects ?? []) {
@@ -57,11 +77,10 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
     if (key) subjectsByLevel[key].push({ id: item.id, name: item.subject.name, durationMinutes: item.durationMinutes, questionCount: item.questionCount, windowStartAt: item.windowStartAt.toISOString(), startCloseAt: item.startCloseAt.toISOString(), windowEndAt: item.windowEndAt.toISOString() });
   }
   const formatDate = (date: Date | null) => date ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Jakarta" }).format(date) : "Belum ditentukan";
-  const quota = competition?.kisiQuota ?? 0;
   const facts = [
     { label: "Jadwal ujian", value: `${formatDate(competition?.eventStartAt ?? null)} – ${formatDate(competition?.eventEndAt ?? null)}` },
     { label: "Pendaftaran ditutup", value: formatDate(competition?.registrationCloseAt ?? null) },
-    { label: "Jalur Gratis", value: competition?.freeRegistrationEnabled ? `Maks. ${competition.maxSubjectsFree} mapel` : "Tidak tersedia" },
+    { label: "Jalur Gratis", value: competition?.freeRegistrationEnabled ? `${Math.min(5, competition.maxSubjectsFree)} mapel gratis · maks. ${competition.maxSubjectsFree}` : "Tidak tersedia" },
     { label: "Jalur VIP", value: competition?.vipRegistrationEnabled ? `${formatRupiah(Number(competition.vipPrice))} · maks. ${competition.maxSubjectsVip}` : "Tidak tersedia" },
   ];
   return (
@@ -87,7 +106,43 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
         ]}
       />
 
-      <ParticipantAgenda />
+      <ParticipantAgenda userId={actor?.id ?? null} levelCode={myLevelCode} levelName={myProfile?.educationLevel?.name ?? null} />
+
+      {openEvents.length > 1 && (
+        <section aria-labelledby="pilih-event-title" className="flex flex-col gap-3">
+          <div className="flex items-end justify-between gap-3">
+            <h2 id="pilih-event-title" className="text-lg font-bold">Event yang sedang dibuka</h2>
+            <span className="text-xs text-ink-muted">{openEvents.length} event · pilih salah satu</span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {openEvents.map((e) => {
+              const on = e.id === competition?.id;
+              return (
+                <Link
+                  key={e.id}
+                  href={`/event?eventId=${encodeURIComponent(e.id)}`}
+                  aria-current={on ? "true" : undefined}
+                  scroll={false}
+                  className={`group flex flex-col gap-2 rounded-2xl p-4 transition hover:border-brand-blue hover:shadow-sm ${on ? "border-2 border-brand-blue bg-brand-blue-tint p-[15px]" : "border border-line bg-surface"}`}
+                >
+                  <span className="flex items-start justify-between gap-2">
+                    <span className="text-[15px] font-bold">{e.name}</span>
+                    {on ? <Badge tone="blue">Dipilih</Badge> : <Badge tone="lime">Dibuka</Badge>}
+                  </span>
+                  <span className="text-[13px] text-ink-muted">
+                    Ujian {formatDate(e.eventStartAt)} · tutup {formatDate(e.registrationCloseAt)} · {e._count.subjects} mapel
+                  </span>
+                  {!on && (
+                    <span className="mt-auto inline-flex items-center gap-1 text-[13px] font-bold text-brand-blue-deep group-hover:underline">
+                      Lihat event <Icon name="arrowRight" size={15} />
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="grid items-stretch gap-5 xl:grid-cols-[2fr_1fr]">
         <article className="flex flex-col overflow-hidden rounded-3xl border border-line bg-surface">
@@ -113,16 +168,18 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
             <div className="grid gap-3 sm:grid-cols-2">
               {competition?.freeRegistrationEnabled ? <Link
                 href={`/event?eventId=${encodeURIComponent(competition.id)}&jenis=gratis#buku-panduan`}
-                className="group flex flex-col gap-1.5 rounded-2xl border border-line p-4 transition hover:border-brand-blue hover:shadow-sm"
+                aria-current={requestedPackage === "FREE" ? "true" : undefined}
+                className={packageCardClass(requestedPackage === "FREE")}
               >
                 <span className="flex items-center justify-between">
                   <span className="text-[15px] font-bold">Gratis</span>
                   <span className="tabular text-lg font-semibold">Rp0</span>
                 </span>
                 <span className="text-[13px] leading-normal text-ink-muted">
-                  Maksimal {competition.maxSubjectsFree} mapel. Syarat: follow Instagram, unggah twibbon, tag minimal 5 teman di
-                  komentar, share poster ke Story, dan bagikan ke 3 grup. Ditinjau panitia. Tambah mapel +
-                  {formatRupiah(Number(competition.vipExtraSubjectPrice))}/mapel setelah batas.
+                  {Math.min(5, competition.maxSubjectsFree)} mapel pertama gratis
+                  {competition.maxSubjectsFree > 5 ? <>, mapel ke-6 sampai ke-{competition.maxSubjectsFree} +{formatRupiah(Number(competition.vipExtraSubjectPrice))}/mapel</> : null}.
+                  Syarat: follow Instagram, unggah twibbon, tag minimal 5 teman di komentar, share poster ke Story, dan
+                  bagikan ke 3 grup. Ditinjau panitia.
                 </span>
                 <span className="mt-auto inline-flex items-center gap-1 pt-1 text-[13px] font-bold text-brand-blue-deep group-hover:underline">
                   Daftar Gratis <Icon name="arrowRight" size={15} />
@@ -130,7 +187,8 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
               </Link> : <span aria-disabled="true" className="flex flex-col gap-1.5 rounded-2xl border border-line p-4 opacity-60"><b>Jalur Gratis tidak tersedia</b><span className="text-[13px] text-ink-muted">Belum dibuka oleh panitia.</span></span>}
               {competition?.vipRegistrationEnabled ? <Link
                 href={`/event?eventId=${encodeURIComponent(competition.id)}&jenis=vip#buku-panduan`}
-                className="group flex flex-col gap-1.5 rounded-2xl border-2 border-brand-blue bg-brand-blue-tint p-[15px] transition hover:shadow-sm"
+                aria-current={requestedPackage === "VIP" ? "true" : undefined}
+                className={packageCardClass(requestedPackage === "VIP")}
               >
                 <span className="flex items-center justify-between">
                   <span className="text-[15px] font-bold">VIP</span>
@@ -148,23 +206,6 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
               </Link> : <span aria-disabled="true" className="flex flex-col gap-1.5 rounded-2xl border border-line p-4 opacity-60"><b>Jalur VIP tidak tersedia</b><span className="text-[13px] text-ink-muted">Belum dibuka oleh panitia.</span></span>}
             </div>
 
-            {competition && <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-brand-lime-soft p-4 text-brand-navy">
-              <span className="flex size-10 flex-none items-center justify-center rounded-xl bg-brand-lime">
-                <Icon name="book" size={20} />
-              </span>
-              <span className="flex min-w-0 flex-[1_1_220px] flex-col gap-0.5">
-                <span className="text-sm font-bold">
-                  Bonus kisi-kisi gratis untuk {quota} pendaftar pertama!
-                </span>
-                <span className="text-[13px]">
-                  VIP dapat {competition?.kisiVipCount ?? 0} mapel, Gratis {competition?.kisiFreeCount ?? 0} mapel — pilih sendiri mapelnya.
-                </span>
-              </span>
-              <span className="tabular rounded-full bg-brand-navy px-3 py-1.5 text-xs font-bold text-white">
-                Sisa {Math.max(0, quota - granted)} kuota
-              </span>
-            </div>}
-
             <p className="text-xs text-ink-muted">
               Mapel Penalaran (Perguruan Tinggi) berdurasi 90 menit. Pembayaran tidak dapat
               dikembalikan.
@@ -172,24 +213,43 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
           </div>
         </article>
 
-        <GuideCard key={`${competition?.id ?? "none"}:${requestedPackage ?? ""}`} eventId={competition?.id ?? null} initialPackage={requestedPackage} alreadyConsented={alreadyConsented} />
+        <GuideCard key={`${competition?.id ?? "none"}:${requestedPackage ?? ""}`} eventId={competition?.id ?? null} initialPackage={requestedPackage} alreadyConsented={consent.active} consentedAt={consent.consentedAt} />
       </section>
 
-      <MySubjectsCard />
+      <MySubjectsCard eventId={competition?.id ?? null} />
 
-      <SubjectsByLevel subjectsByLevel={subjectsByLevel} myExamIds={myExamIds} serverNow={new Date().toISOString()} />
+      <SubjectsByLevel subjectsByLevel={subjectsByLevel} myExamIds={myExamIds} serverNow={new Date().toISOString()} defaultLevel={myLevelKey} />
 
-      <section className="flex flex-wrap items-center gap-4 rounded-3xl border border-dashed border-line-strong bg-surface p-6 sm:p-7">
-        <IconTile tone="gray" className="size-12 rounded-[14px]">
-          <Icon name="calendar" />
-        </IconTile>
-        <span className="flex flex-[1_1_240px] flex-col gap-0.5">
-          <span className="text-[15px] font-bold">Belum ada event lain yang dibuka</span>
-          <span className="text-[13px] text-ink-muted">
-            Event berikutnya akan diumumkan di Beranda dan media sosial Aksara Champion.
+      {upcomingEvents.length > 0 ? (
+        <section aria-labelledby="segera-title" className="flex flex-col gap-3">
+          <h2 id="segera-title" className="text-lg font-bold">Segera dibuka</h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {upcomingEvents.map((e) => (
+              <article key={e.id} className="flex flex-col gap-2 rounded-2xl border border-dashed border-line-strong bg-surface p-4">
+                <span className="flex items-start justify-between gap-2">
+                  <span className="text-[15px] font-bold">{e.name}</span>
+                  <Badge tone="gray">Segera</Badge>
+                </span>
+                {e.description && <span className="text-[13px] text-ink-muted">{e.description}</span>}
+                <span className="text-[13px] font-semibold">Pendaftaran dibuka {formatDate(e.registrationOpenAt)}</span>
+                <span className="text-xs text-ink-muted">Ujian {formatDate(e.eventStartAt)} – {formatDate(e.eventEndAt)}</span>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : openEvents.length <= 1 && (
+        <section className="flex flex-wrap items-center gap-4 rounded-3xl border border-dashed border-line-strong bg-surface p-6 sm:p-7">
+          <IconTile tone="gray" className="size-12 rounded-[14px]">
+            <Icon name="calendar" />
+          </IconTile>
+          <span className="flex flex-[1_1_240px] flex-col gap-0.5">
+            <span className="text-[15px] font-bold">Belum ada event lain yang dibuka</span>
+            <span className="text-[13px] text-ink-muted">
+              Event berikutnya akan diumumkan di Beranda dan media sosial Aksara Champion.
+            </span>
           </span>
-        </span>
-      </section>
+        </section>
+      )}
     </>
   );
 }

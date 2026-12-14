@@ -17,7 +17,7 @@ export default async function MedalDistributionPage() {
 
   return (
     <>
-      <PageHeader title="Distribusi Medal" subtitle="Jumlah medal per mata pelajaran dari hasil ranking yang sudah dipublikasikan" />
+      <PageHeader title="Distribusi Medal" subtitle="Jumlah medal per mata pelajaran dari hasil ranking yang sudah dipublikasikan" showBack={false} />
 
       <Card className="overflow-x-auto p-0">
         <table className="w-full min-w-[820px] text-left text-sm">

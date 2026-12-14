@@ -120,10 +120,11 @@ export async function saveCompetition(actor: Actor, raw: unknown, id?: string, a
 const TRANSITIONS: Record<CompetitionStatus, CompetitionStatus[]> = {
   DRAFT: ["PUBLISHED", "ARCHIVED"],
   PUBLISHED: ["REGISTRATION_CLOSED", "DRAFT"],
-  REGISTRATION_CLOSED: ["ONGOING", "PUBLISHED"],
+  REGISTRATION_CLOSED: ["ONGOING", "PUBLISHED", "ARCHIVED"],
   ONGOING: ["COMPLETED"],
   COMPLETED: ["ARCHIVED"],
-  ARCHIVED: [],
+  // Arsip bisa dipulihkan sebagai draf (mis. salah klik), lalu diterbitkan ulang lewat checklist.
+  ARCHIVED: ["DRAFT"],
 };
 
 export async function changeCompetitionStatus(actor: Actor, id: string, next: CompetitionStatus, reason?: string) {
@@ -142,6 +143,39 @@ export async function changeCompetitionStatus(actor: Actor, id: string, next: Co
     const row = await tx.competition.update({ where: { id }, data: { status: next, updatedById: actor.id } });
     await writeAudit(tx, { actor, action: "COMPETITION.STATUS", entityType: "competitions", entityId: id, before: { status: c.status }, after: { status: next }, reason });
     return row;
+  });
+}
+
+/**
+ * Hapus permanen sebuah event. Hanya untuk event Draf/Arsip yang belum pernah dipakai peserta:
+ * begitu ada pendaftaran, sertifikat, atau pengumuman, datanya adalah catatan resmi
+ * (pembayaran, hasil, sertifikat) sehingga event cukup diarsipkan.
+ */
+export async function deleteCompetition(actor: Actor, id: string) {
+  return db.$transaction(async (tx) => {
+    const c = await tx.competition.findUnique({
+      where: { id },
+      include: { _count: { select: { registrations: true, certificates: true, announcements: true } } },
+    });
+    if (!c) throw notFound("Event");
+    if (c.status !== "DRAFT" && c.status !== "ARCHIVED") throw invalidState("Hanya event Draf atau Arsip yang bisa dihapus. Tutup pendaftaran lalu arsipkan dulu.");
+    if (c._count.registrations > 0) throw invalidState(`Event ini punya ${c._count.registrations} pendaftaran, jadi tidak bisa dihapus permanen. Arsipkan saja agar riwayat pembayaran & sertifikat tetap aman.`);
+    if (c._count.certificates > 0) throw invalidState("Event ini sudah punya sertifikat terbit. Arsipkan saja.");
+    if (c._count.announcements > 0) throw invalidState("Masih ada pengumuman yang terhubung ke event ini. Hapus atau pindahkan pengumumannya dulu.");
+    const subjectIds = (await tx.competitionSubject.findMany({ where: { competitionId: id }, select: { id: true } })).map((s) => s.id);
+    if (subjectIds.length) {
+      const sessions = await tx.examSession.count({ where: { competitionSubjectId: { in: subjectIds } } });
+      if (sessions > 0) throw invalidState("Event ini sudah punya sesi ujian. Arsipkan saja.");
+      await tx.rankingRun.deleteMany({ where: { competitionSubjectId: { in: subjectIds } } });
+      await tx.competitionSubjectQuestion.deleteMany({ where: { competitionSubjectId: { in: subjectIds } } });
+    }
+    await tx.competitionSubject.deleteMany({ where: { competitionId: id } });
+    await tx.freeRequirement.deleteMany({ where: { competitionId: id } });
+    await tx.scoringRule.deleteMany({ where: { competitionId: id } });
+    await tx.certificateTemplate.deleteMany({ where: { competitionId: id } });
+    await tx.competition.delete({ where: { id } });
+    await writeAudit(tx, { actor, action: "COMPETITION.DELETE", entityType: "competitions", entityId: id, before: { name: c.name, slug: c.slug, status: c.status } });
+    return { id };
   });
 }
 

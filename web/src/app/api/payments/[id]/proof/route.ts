@@ -161,16 +161,27 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return Response.json({ error: { code: "VALIDATION", message: "File bukti tidak valid. Unggah ulang bukti pembayaran." } }, { status: 422 });
   }
 
-  const blob = await get(payment.manualProofFileKey, { access: "private" });
-  if (!blob || !allowedTypes.has(blob.blob.contentType ?? "") || blob.blob.size === null || blob.blob.size < 1 || blob.blob.size > MAX_SIZE) {
+  // File sudah divalidasi (tipe, ukuran, signature) saat UPLOAD. Pengecekan ulang di sini
+  // hanya lapisan tambahan: bila penyimpanan sedang gangguan, jangan gagalkan submit peserta.
+  let blob: Awaited<ReturnType<typeof get>> = null;
+  let storageDown = false;
+  try {
+    blob = await get(payment.manualProofFileKey, { access: "private" });
+  } catch (error) {
+    storageDown = true;
+    console.error("[payment-proof] stored blob check skipped", error instanceof Error ? error.message : error);
+  }
+  if (!storageDown && (!blob || !allowedTypes.has(blob.blob.contentType ?? "") || blob.blob.size === null || blob.blob.size < 1 || blob.blob.size > MAX_SIZE)) {
     logProofRejection({ route: "SUBMIT", checkpoint: "stored-blob", reason: blob ? "STORED_FILE_INVALID" : "STORED_FILE_MISSING", httpStatus: 422, paymentId: id, paymentStatus: payment.status });
     return Response.json({ error: { code: "VALIDATION", message: "File bukti tidak tersedia atau tidak valid. Unggah ulang bukti pembayaran." } }, { status: 422 });
   }
-  const bytes = Buffer.from(await new Response(blob.stream).arrayBuffer());
-  const proofFile = { type: blob.blob.contentType!, size: bytes.byteLength, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer };
-  if (!(await isValidPaymentProofFile(proofFile))) {
-    logProofRejection({ route: "SUBMIT", checkpoint: "stored-signature", reason: "STORED_SIGNATURE_INVALID", httpStatus: 422, paymentId: id, paymentStatus: payment.status });
-    return Response.json({ error: { code: "VALIDATION", message: "Isi file bukti tidak valid. Unggah ulang bukti pembayaran." } }, { status: 422 });
+  if (blob) {
+    const bytes = Buffer.from(await new Response(blob.stream).arrayBuffer());
+    const proofFile = { type: blob.blob.contentType!, size: bytes.byteLength, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer };
+    if (!(await isValidPaymentProofFile(proofFile))) {
+      logProofRejection({ route: "SUBMIT", checkpoint: "stored-signature", reason: "STORED_SIGNATURE_INVALID", httpStatus: 422, paymentId: id, paymentStatus: payment.status });
+      return Response.json({ error: { code: "VALIDATION", message: "Isi file bukti tidak valid. Unggah ulang bukti pembayaran." } }, { status: 422 });
+    }
   }
 
   try {

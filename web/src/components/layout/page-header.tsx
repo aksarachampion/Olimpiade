@@ -7,7 +7,6 @@ import {
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -16,10 +15,10 @@ import { usePopIn } from "@/components/motion/use-pop-in";
 import { logout } from "@/server/auth/actions";
 import { searchItems } from "@/lib/search-index";
 import {
-  notifications as initialNotifications,
-  type AppNotification,
-} from "@/lib/sample-data";
-import { GiftModal } from "@/components/gift/gift-modal";
+  markAllNotificationsRead,
+  markNotificationRead,
+  useMyNotifications,
+} from "./use-my-notifications";
 import { roleLabel, useSessionUser } from "./session-user";
 
 /**
@@ -116,7 +115,8 @@ export function SearchBox() {
 
   return (
     <div ref={wrapRef} className="relative hidden md:block">
-      <label className="flex h-11 items-center gap-2 rounded-full bg-canvas px-4 text-ink-muted focus-within:border-brand-blue">
+      {/* Pil melebar halus saat fokus; cincin fokus ada di pil, bukan di input di dalamnya. */}
+      <label className="flex h-11 w-[230px] items-center gap-2 rounded-full border border-transparent bg-canvas px-4 text-ink-muted transition-[width,background-color,border-color,box-shadow] duration-300 ease-out focus-within:border-brand-blue/40 focus-within:bg-surface focus-within:text-ink focus-within:shadow-[0_0_0_4px_rgba(58,78,251,0.14)] md:focus-within:w-[300px] lg:focus-within:w-[420px] motion-reduce:transition-none">
         <Icon name="search" size={18} />
         <span className="sr-only">Cari</span>
         <input
@@ -145,7 +145,7 @@ export function SearchBox() {
               go(results[active].href);
             }
           }}
-          className="w-44 bg-transparent text-sm text-ink outline-none placeholder:text-ink-muted"
+          className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none! placeholder:text-ink-muted [&::-webkit-search-cancel-button]:hidden"
         />
       </label>
       {showPanel && (
@@ -189,65 +189,33 @@ export function SearchBox() {
 
 /* ---------- Notifikasi ---------- */
 
-// Status "sudah dibaca" disimpan di localStorage agar tidak hilang saat refresh
-// (sementara, sampai notifikasi tersambung ke database).
-const READ_EVENT = "aksara:notif-read";
-const readKey = (scope: string) => `aksara.notif.read.${scope}`;
+const fmtNotifTime = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "Asia/Jakarta",
+});
 
-function subscribeRead(cb: () => void) {
-  window.addEventListener("storage", cb);
-  window.addEventListener(READ_EVENT, cb);
-  return () => {
-    window.removeEventListener("storage", cb);
-    window.removeEventListener(READ_EVENT, cb);
-  };
-}
-
-export function useReadNotifications(
-  scope: string,
-): [Set<string>, (titles: string[]) => void] {
-  const raw = useSyncExternalStore(
-    subscribeRead,
-    () => localStorage.getItem(readKey(scope)) ?? "[]",
-    () => "[]",
-  );
-  let list: string[] = [];
-  try {
-    list = JSON.parse(raw);
-  } catch {
-    list = [];
-  }
-  const mark = (titles: string[]) => {
-    const next = Array.from(new Set([...list, ...titles]));
-    localStorage.setItem(readKey(scope), JSON.stringify(next));
-    window.dispatchEvent(new Event(READ_EVENT));
-  };
-  return [new Set(list), mark];
-}
-
+/** Lonceng notifikasi in-app (data nyata dari /api/notifications). */
 export function NotificationBell({
-  initial = initialNotifications,
+  viewAllHref: viewAllProp,
 }: {
-  /** Peserta memakai notifikasi bawaan; panel admin mengirim daftarnya sendiri. */
-  initial?: AppNotification[];
+  /** @deprecated Diabaikan: notifikasi selalu dibaca dari database. */
+  initial?: unknown;
+  /** Tautan "Lihat semua"; default /notifikasi untuk peserta, tidak ada untuk staf. */
+  viewAllHref?: string | null;
 } = {}) {
+  const { role } = useSessionUser();
+  const viewAllHref = viewAllProp !== undefined ? viewAllProp : role === "PARTICIPANT" ? "/notifikasi" : null;
   const [open, setOpen] = useState(false);
-  const [readTitles, markTitles] = useReadNotifications(
-    initial === initialNotifications ? "peserta" : "admin",
-  );
-  const items = initial.map((n) =>
-    readTitles.has(n.title) ? { ...n, unread: false } : n,
-  );
-  const [giftOpen, setGiftOpen] = useState(false);
+  const { items, unread, status } = useMyNotifications();
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const unread = items.filter((n) => n.unread).length;
+  const shown = items.slice(0, 8);
 
   usePopIn(panelRef, open);
   useDismiss(ref, open, () => setOpen(false));
-
-  const markRead = (title?: string) =>
-    markTitles(title ? [title] : initial.map((n) => n.title));
 
   return (
     <div ref={ref} className="relative">
@@ -275,105 +243,67 @@ export function NotificationBell({
             {unread > 0 ? (
               <button
                 type="button"
-                onClick={() => markRead()}
+                onClick={markAllNotificationsRead}
                 className="min-h-9 rounded-lg px-2 text-xs font-bold text-brand-blue-deep hover:bg-canvas"
               >
                 Tandai semua dibaca
               </button>
-            ) : (
+            ) : items.length > 0 ? (
               <span className="text-xs text-ink-muted">Semua sudah dibaca</span>
-            )}
+            ) : null}
           </div>
-          {items.map((n) => {
-            const itemClass =
-              "flex w-full gap-3 rounded-xl p-3 text-left transition hover:bg-canvas " +
-              (n.unread ? "bg-canvas/60" : "");
-            const pick = () => {
-              markRead(n.title);
-              setOpen(false);
-            };
-            return n.kind === "gift" ? (
-              // Notifikasi hadiah: membuka modal kado 3D, bukan berpindah halaman.
-              <button
-                key={n.title}
-                type="button"
-                onClick={() => {
-                  pick();
-                  setGiftOpen(true);
-                }}
-                className={itemClass}
-              >
-                <NotificationContent n={n} />
-              </button>
-            ) : (
-              <Link
-                key={n.title}
-                href={n.href ?? "/beranda"}
-                onClick={pick}
-                className={itemClass}
-              >
-                <NotificationContent n={n} />
-              </Link>
-            );
-          })}
+          {shown.length === 0 ? (
+            <p className="px-3 pt-1 pb-4 text-sm text-ink-muted">
+              {status === "error"
+                ? "Notifikasi belum bisa dimuat. Coba lagi nanti."
+                : status === "ready"
+                  ? "Belum ada notifikasi."
+                  : "Memuat notifikasi…"}
+            </p>
+          ) : (
+            <div className="flex max-h-[60vh] flex-col overflow-y-auto">
+              {shown.map((n) => (
+                <Link
+                  key={n.id}
+                  href={n.linkUrl || viewAllHref || "#"}
+                  onClick={() => {
+                    markNotificationRead(n.id);
+                    setOpen(false);
+                  }}
+                  className={
+                    "flex w-full gap-3 rounded-xl p-3 text-left transition hover:bg-canvas " +
+                    (!n.readAt ? "bg-canvas/60" : "")
+                  }
+                >
+                  <span
+                    className={
+                      "mt-1.5 size-2 flex-none rounded-full " +
+                      (!n.readAt ? "bg-brand-blue" : "bg-brand-mist")
+                    }
+                  />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-[13px] font-bold">{n.title}</span>
+                    <span className="text-xs text-ink-muted">{n.body}</span>
+                    <span className="text-[11px] text-ink-muted">
+                      {fmtNotifTime.format(new Date(n.createdAt)).replace(":", ".")} WIB
+                    </span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )}
+          {viewAllHref && (
+            <Link
+              href={viewAllHref}
+              onClick={() => setOpen(false)}
+              className="mt-1 flex min-h-10 items-center justify-center rounded-xl border-t border-line-soft text-xs font-bold text-brand-blue-deep hover:bg-canvas"
+            >
+              Lihat semua notifikasi
+            </Link>
+          )}
         </div>
       )}
-      <GiftModal open={giftOpen} onClose={() => setGiftOpen(false)} />
     </div>
-  );
-}
-
-function NotificationContent({ n }: { n: AppNotification }) {
-  return (
-    <>
-      {n.kind === "gift" ? (
-        <span
-          aria-hidden="true"
-          className="flex size-7 flex-none items-center justify-center rounded-lg bg-brand-lime text-brand-navy"
-        >
-          <GiftGlyph />
-        </span>
-      ) : (
-        <span
-          className={
-            "mt-1.5 size-2 flex-none rounded-full " +
-            (n.unread ? "bg-brand-blue" : "bg-brand-mist")
-          }
-        />
-      )}
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="flex items-center gap-1.5 text-[13px] font-bold">
-          {n.title}
-          {n.kind === "gift" && n.unread && (
-            <span className="rounded-full bg-brand-lime px-1.5 py-0.5 text-[10px] leading-none font-semibold text-brand-navy">
-              BARU
-            </span>
-          )}
-        </span>
-        <span className="text-xs text-ink-muted">{n.body}</span>
-      </span>
-    </>
-  );
-}
-
-/** Ikon kado kecil (SVG lokal). */
-function GiftGlyph() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="8" width="18" height="4" rx="1" />
-      <path d="M5 12v8h14v-8M12 8v12" />
-      <path d="M12 8S10.5 4 8 4a2 2 0 0 0 0 4h4ZM12 8s1.5-4 4-4a2 2 0 0 1 0 4h-4Z" />
-    </svg>
   );
 }
 
@@ -436,10 +366,10 @@ export function AccountMenu({
                   icon="clipboard"
                   onPick={() => setOpen(false)}
                 >
-                  My Competition
+                  Kompetisi Saya
                 </MenuLink>
                 <MenuLink
-                  href="/hasil"
+                  href="/sertifikat"
                   icon="medal"
                   onPick={() => setOpen(false)}
                 >
@@ -451,7 +381,6 @@ export function AccountMenu({
                 <MenuLink href="/pengaturan" icon="lock" onPick={() => setOpen(false)}>
                   Pengaturan akun
                 </MenuLink>
-                
               </>
             )}
             <form action={logout}>

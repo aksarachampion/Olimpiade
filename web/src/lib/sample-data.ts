@@ -72,7 +72,7 @@ export const notifications: AppNotification[] = [
   },
   {
     title: "Jadwal ujian sudah terbit",
-    body: "Cek 5 mapelmu di My Competition.",
+    body: "Cek 5 mapelmu di Kompetisi Saya.",
     unread: true,
     href: "/kompetisi",
     time: "2026-12-09T09:05:00+07:00",

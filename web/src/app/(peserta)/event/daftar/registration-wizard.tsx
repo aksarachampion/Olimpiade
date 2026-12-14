@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Badge, Button, ButtonLink, Card, cx } from "@/components/ui/primitives";
 import {
@@ -13,6 +13,8 @@ import { VipCard } from "@/components/vip-card";
 import { freeTotal, vipPriceBreakdown } from "@/lib/pricing";
 import { canContinueWithRegistrationPackage, hasValidSubjectCount, retainSelectedSubjects } from "@/lib/registration-flow";
 import { PaymentLogo, StaticQrisImage } from "@/components/payments/static-qris";
+import { FilePicker, compressImage } from "@/components/ui/file-picker";
+import { readJson } from "@/lib/read-json";
 
 type WizardStep = 1 | 2 | 3 | 4;
 type RegType = "FREE" | "VIP";
@@ -43,6 +45,15 @@ type VipPayment = { id: string; qrPayload: string; amount: string; status: strin
 /** Format dan ukuran bukti pembayaran; harus sama dengan validasi backend. */
 const PROOF_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const PROOF_MAX_BYTES = 4 * 1024 * 1024;
+/** Batas berkas mentah sebelum dikompres di browser; hasil kompres tetap wajib ≤ 4 MB. */
+const RAW_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** Mapel yang termasuk gratis pada jalur Gratis (sama dengan server: freeTotal(n, 5, …)). */
+const FREE_INCLUDED_SUBJECTS = 5;
+/** Pesan error dari body API (bentuk { error: { message } } atau { error: "…" }). */
+const apiError = (body: { error?: unknown }, fallback: string) => {
+  const error = body.error as { message?: string } | string | undefined;
+  return (typeof error === "string" ? error : error?.message) || fallback;
+};
 
 
 /**
@@ -78,9 +89,6 @@ export function RegistrationWizard({
   const [vipProof, setVipProof] = useState<File | null>(null);
   const [, setVipProofUploaded] = useState(false);
   const [vipNotice, setVipNotice] = useState("");
-  // Pratinjau berkas lokal; URL dilepas saat berkas diganti atau komponen ditutup.
-  const vipProofUrl = useMemo(() => (vipProof ? URL.createObjectURL(vipProof) : null), [vipProof]);
-  useEffect(() => () => { if (vipProofUrl) URL.revokeObjectURL(vipProofUrl); }, [vipProofUrl]);
   const [vipBusy, setVipBusy] = useState(false);
   const [vipError, setVipError] = useState("");
   const MAX_FREE = freeConfig?.maxSubjectsFree ?? 0;
@@ -110,9 +118,10 @@ export function RegistrationWizard({
   const addProofs = (id: string, files: FileList | null, max: number) => {
     if (!files?.length) return;
     const selected = Array.from(files);
-    const invalid = selected.find((file) => !["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size < 1 || file.size > 4 * 1024 * 1024);
+    // Gambar besar diperkecil otomatis sebelum diunggah, jadi batas di sini hanya untuk berkas mentah.
+    const invalid = selected.find((file) => !PROOF_TYPES.includes(file.type) || file.size < 1 || file.size > RAW_IMAGE_MAX_BYTES);
     if (invalid) {
-      setFreeSubmissionError("Pilih gambar JPG, PNG, atau WebP dengan ukuran maksimal 4 MB.");
+      setFreeSubmissionError("Pilih gambar JPG, PNG, atau WebP (maks. 20 MB; gambar besar diperkecil otomatis).");
       return;
     }
     setFreeSubmissionError("");
@@ -131,9 +140,9 @@ export function RegistrationWizard({
     let active = true;
     fetch(`/api/registrations/free-config?eventId=${encodeURIComponent(competitionId)}`, { cache: "no-store" })
       .then(async (response) => {
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error ?? "Konfigurasi event pendaftaran gagal dimuat.");
-        return body as { config: FreeConfig | null; error?: string };
+        const body = await readJson<{ config?: FreeConfig | null; error?: unknown }>(response);
+        if (!response.ok) throw new Error(apiError(body, "Konfigurasi event pendaftaran gagal dimuat."));
+        return { config: body.config ?? null, error: typeof body.error === "string" ? body.error : undefined };
       })
       .then((body) => {
         if (!active) return;
@@ -173,13 +182,14 @@ export function RegistrationWizard({
     const poll = async () => {
       try {
         const response = await fetch("/api/payments", { cache: "no-store" });
-        const body = await response.json();
+        const body = await readJson<{ payments?: Array<{ id: string; status?: string }> }>(response);
         if (!response.ok) return;
-        const current = body.payments?.find((item: { id: string }) => item.id === paymentId);
-        if (current?.status) {
-          setVipPayment((p) => p ? { ...p, status: current.status } : p);
-          if (current.status === "PAID" && type === "VIP") setStep(4);
-          if (current.status === "REJECTED") setVipProofUploaded(false);
+        const current = body.payments?.find((item) => item.id === paymentId);
+        const status = current?.status;
+        if (status) {
+          setVipPayment((p) => p ? { ...p, status } : p);
+          if (status === "PAID" && type === "VIP") setStep(4);
+          if (status === "REJECTED") setVipProofUploaded(false);
         }
       } catch { /* polling berikutnya akan mencoba kembali */ }
     };
@@ -203,11 +213,14 @@ export function RegistrationWizard({
           const form = new FormData();
           form.set("competitionId", freeConfig.competition.id);
           form.set("freeRequirementId", requirement.id);
-          form.set("file", proof.file);
+          // Foto kamera HP sering > 1,5 MB: perkecil dulu (maks. 1800 px, JPEG) agar tidak ditolak server.
+          const file = await compressImage(proof.file);
+          if (file.size > PROOF_MAX_BYTES) throw new Error(`${proof.file.name} masih lebih dari 4 MB setelah diperkecil. Pilih gambar lain.`);
+          form.set("file", file);
           const uploaded = await fetch("/api/evidence-uploads", { method: "POST", body: form });
-          const uploadBody = await uploaded.json();
-          if (!uploaded.ok) throw new Error(uploadBody.error?.message ?? "Salah satu bukti gagal diunggah.");
-          fileKeys.push(uploadBody.fileKey as string);
+          const uploadBody = await readJson<{ fileKey?: string }>(uploaded);
+          if (!uploaded.ok || !uploadBody.fileKey) throw new Error(apiError(uploadBody, "Salah satu bukti gagal diunggah."));
+          fileKeys.push(uploadBody.fileKey);
         }
         requirementsPayload.push({
           freeRequirementId: requirement.id,
@@ -232,9 +245,10 @@ export function RegistrationWizard({
           requirements: requirementsPayload,
         }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error?.message ?? "Pendaftaran Gratis gagal dikirim.");
-      setFreeRegistrationId(body.registration.id);
+      const body = await readJson<{ registration?: { id: string; priceAmount?: string | number } }>(response);
+      if (!response.ok || !body.registration) throw new Error(apiError(body, "Pendaftaran Gratis gagal dikirim."));
+      const registrationId = body.registration.id;
+      setFreeRegistrationId(registrationId);
       Object.values(proofs).flat().forEach((proof) => URL.revokeObjectURL(proof.previewUrl));
       setProofs({});
       const amount = Number(body.registration.priceAmount ?? freeAmount);
@@ -242,7 +256,9 @@ export function RegistrationWizard({
       setFreeSubmitted(true);
       if (amount > 0) {
         setStep(3);
-        await createPaymentForRegistration(body.registration.id as string);
+        // Mapel ke-6 dst. berbayar: buat tagihan QRIS sekarang; bila bukti bayar sudah dipilih, langsung kirim.
+        const payment = await createPaymentForRegistration(registrationId).catch(() => null);
+        if (payment && vipProof) await uploadAndSubmitProof(payment);
       } else setStep(4);
     } catch (error) {
       setFreeSubmissionError(error instanceof Error ? error.message : "Bukti gagal dikirim. Coba lagi.");
@@ -260,11 +276,12 @@ export function RegistrationWizard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ registrationId, idempotencyKey: crypto.randomUUID() }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error?.message ?? "Tagihan QRIS gagal dibuat.");
-      setVipPayment({ ...body.payment, registrationId });
-      setVipProofUploaded(body.payment.status !== "REJECTED" && Boolean(body.payment.hasUploadedProof));
-      return body.payment as VipPayment;
+      const body = await readJson<{ payment?: VipPayment }>(response);
+      if (!response.ok || !body.payment) throw new Error(apiError(body, "Tagihan QRIS gagal dibuat."));
+      const payment = body.payment;
+      setVipPayment({ ...payment, registrationId } as VipPayment);
+      setVipProofUploaded(payment.status !== "REJECTED" && Boolean(payment.hasUploadedProof));
+      return payment;
     } catch (cause) {
       setVipError(cause instanceof Error ? cause.message : "Tagihan VIP gagal dibuat.");
       throw cause;
@@ -293,9 +310,9 @@ export function RegistrationWizard({
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ competitionId: freeConfig.competition.id, registrationType: "VIP", competitionSubjectIds: subjectIds, agreeTerms: true, requirements: [] }),
         });
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error?.message ?? "Pendaftaran VIP gagal dibuat.");
-        registrationId = body.registration.id as string;
+        const body = await readJson<{ registration?: { id: string } }>(response);
+        if (!response.ok || !body.registration) throw new Error(apiError(body, "Pendaftaran VIP gagal dibuat."));
+        registrationId = body.registration.id;
         setVipRegistrationId(registrationId);
       }
       return await createPaymentForRegistration(registrationId);
@@ -306,7 +323,7 @@ export function RegistrationWizard({
   };
 
   /** Validasi berkas di sisi klien (tipe dan ukuran); validasi final tetap di backend. */
-  const pickVipProof = (file: File | null) => {
+  const pickVipProof = (file: File | null | undefined) => {
     setVipNotice("");
     setVipProofUploaded(false);
     if (!file) {
@@ -316,7 +333,7 @@ export function RegistrationWizard({
     }
     if (!PROOF_TYPES.includes(file.type) || file.size < 1 || file.size > PROOF_MAX_BYTES) {
       setVipProof(null);
-      setVipError("Pilih gambar JPG, PNG, atau WebP dengan ukuran maksimal 4 MB.");
+      setVipError("Pilih gambar JPG, PNG, atau WebP dengan ukuran maksimal 4 MB (gambar besar diperkecil otomatis).");
       return;
     }
     setVipError("");
@@ -328,6 +345,11 @@ export function RegistrationWizard({
     if (!vipProof || vipBusy) return;
     const payment = await ensureVipPayment();
     if (!payment) return;
+    await uploadAndSubmitProof(payment);
+  };
+
+  async function uploadAndSubmitProof(payment: VipPayment) {
+    if (!vipProof) return;
     setVipBusy(true);
     setVipError("");
     setVipNotice("");
@@ -337,16 +359,16 @@ export function RegistrationWizard({
       upload.set("idempotencyKey", crypto.randomUUID());
       upload.set("file", vipProof);
       const uploaded = await fetch(`/api/payments/${payment.id}/proof`, { method: "POST", body: upload });
-      const uploadBody = await uploaded.json();
-      if (!uploaded.ok) throw new Error(uploadBody.error?.message ?? "Bukti pembayaran gagal diunggah.");
+      const uploadBody = await readJson(uploaded);
+      if (!uploaded.ok) throw new Error(apiError(uploadBody, "Bukti pembayaran gagal diunggah."));
       setVipProofUploaded(true);
 
       const submit = new FormData();
       submit.set("intent", "SUBMIT");
       const submitted = await fetch(`/api/payments/${payment.id}/proof`, { method: "POST", body: submit });
-      const submitBody = await submitted.json();
-      if (!submitted.ok) throw new Error(submitBody.error?.message ?? "Submit bukti pembayaran gagal.");
-      setVipPayment({ ...payment, status: submitBody.status, hasUploadedProof: true });
+      const submitBody = await readJson<{ status?: string }>(submitted);
+      if (!submitted.ok) throw new Error(apiError(submitBody, "Submit bukti pembayaran gagal."));
+      setVipPayment({ ...payment, status: submitBody.status ?? "PENDING_VERIFICATION", hasUploadedProof: true });
       setVipProof(null);
       setVipNotice("Bukti pembayaran berhasil dikirim dan sedang menunggu konfirmasi admin. Ini belum berarti pembayaran lunas.");
     } catch (cause) {
@@ -354,7 +376,21 @@ export function RegistrationWizard({
     } finally {
       setVipBusy(false);
     }
-  };
+  }
+
+  /** Pemilih bukti bayar bergaya; gambar besar diperkecil otomatis sebelum diunggah. */
+  const proofPicker = (
+    <FilePicker
+      label="Bukti pembayaran"
+      hint="JPG, PNG, atau WebP · maks. 4 MB (gambar besar diperkecil otomatis)"
+      file={vipProof ?? undefined}
+      onChange={pickVipProof}
+      compress
+      disabled={vipBusy}
+      buttonLabel="Pilih file bukti bayar"
+      status={vipProof ? "valid" : undefined}
+    />
+  );
 
   /** Bagian unggah bukti yang dipakai di jalur VIP dan biaya tambahan Gratis. */
   const vipProofSection = (
@@ -362,18 +398,7 @@ export function RegistrationWizard({
       {vipNotice && <p role="status" className="rounded-xl border border-success/40 bg-surface p-3 text-sm font-semibold text-success">{vipNotice}</p>}
       {vipPayment?.status !== "PAID" && vipPayment?.status !== "PENDING_VERIFICATION" && (
         <div className="flex flex-col gap-3 rounded-xl border border-line p-3">
-          <label className="text-sm font-semibold">Bukti pembayaran (JPG, PNG, WebP · maks. 4 MB)</label>
-          {vipProofUrl && (
-            <div className="flex items-center gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element -- pratinjau berkas lokal (blob URL). */}
-              <img src={vipProofUrl} alt="Pratinjau bukti pembayaran" className="size-24 rounded-lg border border-line object-cover" />
-              <div className="flex min-w-0 flex-col gap-0.5 text-sm">
-                <span className="truncate font-semibold">{vipProof?.name}</span>
-                <span className="text-xs text-ink-muted">Pilih berkas lain di bawah untuk menggantinya.</span>
-              </div>
-            </div>
-          )}
-          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => pickVipProof(event.target.files?.[0] ?? null)} className="text-sm" />
+          {proofPicker}
           <Button variant="blue" disabled={!vipProof || vipBusy} className="min-h-12 self-start px-[22px] text-[15px]" onClick={() => void sendVipProof()}>
             {vipBusy ? "Mengirim bukti…" : "Kirim Bukti Pembayaran"}
           </Button>
@@ -408,7 +433,7 @@ export function RegistrationWizard({
   const steps: Step[] = [
     { label: "Jenis pendaftaran", state: stepState(1) },
     { label: "Pilih mapel", state: stepState(2) },
-    { label: type === "VIP" ? "Pembayaran" : "Syarat gratis", state: stepState(3) },
+    { label: type === "VIP" ? "Pembayaran" : picked.length > FREE_INCLUDED_SUBJECTS ? "Syarat & pembayaran" : "Syarat gratis", state: stepState(3) },
   ];
 
   // Total VIP mengikuti jumlah mapel; nominal final tetap dihitung ulang di server.
@@ -418,7 +443,12 @@ export function RegistrationWizard({
   const effType: RegType = type;
   const freeTooMany = effType === "FREE" && !freeAllowed;
   const availableSubjects = freeConfig?.subjects.map((subject) => subject.name) ?? [];
-  const freeAmount = freeTotal(picked.length, 5, PRICING.vipExtraSubjectPrice);
+  // Jumlah mapel gratis HARUS sama dengan server (registrations/service.ts → freeTotal(n, 5, …)).
+  // Bukan maxSubjectsFree: itu batas jumlah mapel, mapel ke-6 dst. tetap berbayar.
+  const freeAmount = freeTotal(picked.length, Math.min(FREE_INCLUDED_SUBJECTS, MAX_FREE), PRICING.vipExtraSubjectPrice);
+  // Biaya yang ditagihkan: angka server bila pendaftaran sudah dibuat, selain itu perkiraan klien.
+  const freeExtraFee = freeRegistrationAmount ?? freeAmount;
+  const freeExtraCount = Math.max(0, picked.length - FREE_INCLUDED_SUBJECTS);
   // The VIP base price applies only after at least one subject is selected.
   // Keep the summary from implying a payable amount for an empty selection.
   const total = picked.length === 0
@@ -500,7 +530,7 @@ export function RegistrationWizard({
                   >
                     <span className="flex flex-col">
                       <span className="text-xs font-semibold text-ink-muted">Jalur Gratis · {picked.length} mapel</span>
-                      <span className="text-[13px] text-ink-muted">Lima mapel pertama gratis; mapel tambahan dikenai biaya per mapel.</span>
+                      <span className="text-[13px] text-ink-muted">{freeExtraCount > 0 ? `${FREE_INCLUDED_SUBJECTS} mapel gratis + ${freeExtraCount} × ${formatRupiah(PRICING.vipExtraSubjectPrice)}. Bayar lewat QRIS di langkah berikutnya.` : `${FREE_INCLUDED_SUBJECTS} mapel pertama gratis; mapel ke-${FREE_INCLUDED_SUBJECTS + 1} dst. +${formatRupiah(PRICING.vipExtraSubjectPrice)}/mapel.`}</span>
                     </span>
                     <span className="tabular text-2xl font-semibold text-success">{!freeConfig ? "—" : picked.length === 0 ? "Pilih mapel" : formatRupiah(freeAmount)}</span>
                   </div>
@@ -605,14 +635,6 @@ export function RegistrationWizard({
                     {freeConfigError || "Memuat event dan persyaratan Gratis…"}
                   </p>
                 )}
-                <p className="flex items-start gap-2.5 rounded-2xl bg-brand-lime-soft px-4 py-3 text-[13px] text-brand-navy">
-                  <Icon name="book" size={18} className="mt-0.5 flex-none" />
-                  <span>
-                    {freeConfig
-                      ? <>Bonus {freeConfig.kisi.quota} pendaftar pertama: kisi-kisi gratis — VIP {freeConfig.kisi.vipCount} mapel, Gratis {freeConfig.kisi.freeCount} mapel. Sisa {Math.max(0, freeConfig.kisi.quota - freeConfig.kisi.granted)} kuota.</>
-                      : "Informasi kisi-kisi tersedia setelah event aktif dimuat."}
-                  </span>
-                </p>
                 <NavRow
                   onBack={() => setStep(1)}
                   next={
@@ -634,14 +656,16 @@ export function RegistrationWizard({
             {step === 3 && effType === "FREE" && (
               <div className="flex flex-col gap-[18px]">
                 <div className="flex flex-col gap-1">
-                  <h2 className="text-xl font-bold">Lengkapi syarat pendaftaran gratis</h2>
-                  <span className="text-sm text-ink-muted">{freeConfig?.competition.name ?? "Tidak ada event aktif"} · Lengkapi seluruh bukti yang diminta. Panitia akan memeriksanya.</span>
+                  <h2 className="text-xl font-bold">{freeSubmitted ? "Bayar biaya mapel tambahan" : freeExtraFee > 0 ? "Lengkapi syarat & bayar mapel tambahan" : "Lengkapi syarat pendaftaran gratis"}</h2>
+                  <span className="text-sm text-ink-muted">{freeConfig?.competition.name ?? "Tidak ada event aktif"} · {freeSubmitted ? "Bukti promosi sudah terkirim dan menunggu pemeriksaan panitia." : "Lengkapi seluruh bukti yang diminta. Panitia akan memeriksanya."}</span>
                 </div>
                 <div className="rounded-2xl border border-line bg-canvas p-4 text-sm">
                   <h3 className="font-bold">Ringkasan pendaftaran Gratis</h3>
                   <p className="mt-1 text-ink-muted">{freeConfig?.competition.name ?? "Tidak ada event aktif"} · {picked.length} mapel: {picked.join(", ")}</p>
-                  <p className="mt-1 font-semibold">Total biaya: {formatRupiah(freeRegistrationAmount ?? freeAmount)}</p>
+                  {freeExtraCount > 0 && <p className="mt-1 text-ink-muted">{FREE_INCLUDED_SUBJECTS} mapel gratis + {freeExtraCount} mapel tambahan × {formatRupiah(PRICING.vipExtraSubjectPrice)}</p>}
+                  <p className="mt-1 font-semibold">Total biaya: {formatRupiah(freeExtraFee)}</p>
                 </div>
+                {!freeSubmitted && (<>
                 <a
                   href={twibbonHref}
                   target="_blank"
@@ -759,6 +783,7 @@ export function RegistrationWizard({
                                 key={`${file.file.name}-${i}`}
                                 className="flex max-w-full items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-xs font-semibold ring-1 ring-line"
                               >
+                                {/* eslint-disable-next-line @next/next/no-img-element -- pratinjau berkas lokal (blob URL). */}
                                 <img src={file.previewUrl} alt={`Pratinjau ${file.file.name}`} className="size-9 rounded-md object-cover" />
                                 <Icon name="image" size={13} />
                                 <span className="max-w-[160px] truncate">{file.file.name}</span>
@@ -797,23 +822,36 @@ export function RegistrationWizard({
                       disabled={!allReqDone || !agreeFreeTerms || submittingFree || !freeConfig}
                       onClick={() => void submitFreeRegistration()}
                     >
-                      {submittingFree ? "Mengirim bukti…" : "Kirim untuk ditinjau"}
+                      {submittingFree ? "Mengirim…" : freeExtraFee > 0 && vipProof ? "Kirim pendaftaran & bukti bayar" : "Kirim untuk ditinjau"}
                     </Button>
                   }
                 />
-                {freeSubmitted && freeRegistrationAmount !== null && freeRegistrationAmount > 0 && (
-                  <div className="flex flex-col gap-4 rounded-2xl border border-brand-blue/30 bg-brand-blue-tint p-4">
-                    <div><h3 className="font-bold">Biaya mapel tambahan · {formatRupiah(freeRegistrationAmount)}</h3><p className="text-sm text-ink-muted">Bukti promosi menunggu pemeriksaan. Pendaftaran baru aktif setelah biaya tambahan dan seluruh bukti disetujui.</p></div>
-                    <div className="flex flex-col items-center gap-3 self-start">
+                </>)}
+                {freeExtraFee > 0 && (
+                  <section aria-labelledby="free-extra-fee-title" className="flex flex-col gap-4 rounded-2xl border border-brand-blue/30 bg-brand-blue-tint p-4 sm:flex-row sm:items-start">
+                    <div className="flex flex-none flex-col items-center gap-3 self-center sm:self-start">
                       <PaymentLogo />
-                      <StaticQrisImage />
+                      <StaticQrisImage className="w-full max-w-[260px]" />
                       {vipPayment && <span className="text-xs font-bold text-ink-muted">Status: {paymentStatusLabel(vipPayment.status)}</span>}
                     </div>
-                    {vipPayment?.status === "PAID" && <p role="status" className="text-sm font-semibold text-success">Biaya dibayar; menunggu persetujuan bukti promosi.</p>}
-                    {vipProofSection}
-                    {vipPayment?.status === "PENDING_VERIFICATION" && <p role="status" className="text-sm font-semibold text-warning">Bukti pembayaran menunggu verifikasi admin.</p>}
-                    {vipError && <p role="alert" className="text-sm text-danger">{vipError}</p>}
-                  </div>
+                    <div className="flex min-w-0 flex-1 flex-col gap-3">
+                      <div className="flex flex-col gap-1">
+                        <h3 id="free-extra-fee-title" className="font-bold">Biaya mapel tambahan</h3>
+                        <span className="tabular text-[28px] leading-tight font-semibold">{formatRupiah(freeExtraFee)}</span>
+                        <span className="text-[13px] text-ink-muted">{freeExtraCount} mapel di atas {FREE_INCLUDED_SUBJECTS} mapel gratis × {formatRupiah(PRICING.vipExtraSubjectPrice)}</span>
+                      </div>
+                      <ol className="list-decimal pl-[18px] text-[13px] leading-[1.7] text-ink-muted">
+                        <li>Pindai QRIS panitia dan bayar tepat {formatRupiah(freeExtraFee)}.</li>
+                        <li>Pilih tangkapan layar bukti pembayaran.</li>
+                        <li>{freeSubmitted ? "Tekan Kirim Bukti Pembayaran." : "Bukti dikirim otomatis bersama pendaftaran (bisa juga diunggah nanti di halaman ini atau menu Pembayaran)."}</li>
+                      </ol>
+                      {freeSubmitted ? vipProofSection : vipPayment?.status !== "PAID" && vipPayment?.status !== "PENDING_VERIFICATION" && proofPicker}
+                      {vipPayment?.status === "PAID" && <p role="status" className="text-sm font-semibold text-success">Biaya dibayar; menunggu persetujuan bukti promosi.</p>}
+                      {vipPayment?.status === "PENDING_VERIFICATION" && <p role="status" className="text-sm font-semibold text-warning">Bukti pembayaran menunggu verifikasi admin.</p>}
+                      {vipError && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger">{vipError}</p>}
+                      <p className="text-xs text-ink-muted">Pendaftaran aktif setelah bukti promosi dan pembayaran disetujui panitia.</p>
+                    </div>
+                  </section>
                 )}
               </div>
             )}
@@ -861,8 +899,8 @@ export function RegistrationWizard({
                 </h2>
                 <p className="max-w-[420px] text-sm leading-relaxed text-ink-muted">
                   {effType === "VIP"
-                    ? "Pembayaran telah dikonfirmasi dan pendaftaran aktif. Jadwal ujian dapat dilihat di My Competition."
-                    : `Bukti pendaftaran ${freeRegistrationId} menunggu verifikasi panitia. Status dapat dipantau di My Competition.`}
+                    ? "Pembayaran telah dikonfirmasi dan pendaftaran aktif. Jadwal ujian dapat dilihat di Kompetisi Saya."
+                    : `Bukti pendaftaran ${freeRegistrationId} menunggu verifikasi panitia. Status dapat dipantau di Kompetisi Saya.`}
                 </p>
                 {effType === "VIP" && (
                   <div className="flex flex-col items-center gap-2 py-2">
@@ -871,7 +909,7 @@ export function RegistrationWizard({
                   </div>
                 )}
                 <ButtonLink href="/kompetisi" variant="blue" className="min-h-12 px-6 text-[15px]">
-                  Masuk My Competition
+                  Masuk Kompetisi Saya
                 </ButtonLink>
               </div>
             )}

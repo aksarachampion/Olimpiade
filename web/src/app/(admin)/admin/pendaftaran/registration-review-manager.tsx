@@ -98,7 +98,7 @@ export function RegistrationReviewManager() {
     <PageHeader title="Verifikasi Pendaftaran" subtitle="Antrean nyata dari database. Gratis dan VIP ditinjau pada tab terpisah." showBack={false} />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex gap-2" role="tablist" aria-label="Jenis verifikasi">
-        {(["FREE", "VIP"] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={kind === item} onClick={() => setKind(item)} className={`${button} ${kind === item ? "bg-brand-navy text-white" : "border border-line bg-surface text-ink"}`}>{item === "FREE" ? "Verifikasi Gratis" : "Verifikasi VIP"}</button>)}
+        {(["FREE", "VIP"] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={kind === item} onClick={() => setKind(item)} className={`${button} ${kind === item ? "bg-brand-navy text-white dark:bg-brand-blue" : "border border-line bg-surface text-ink-muted"}`}>{item === "FREE" ? "Verifikasi Gratis" : "Verifikasi VIP"}</button>)}
       </div>
       <button type="button" onClick={() => void confirmAll()} disabled={!pendingCount || loading || busy !== ""} className={`${button} bg-brand-blue text-white`}>Konfirmasi semua ({pendingCount})</button>
     </div>

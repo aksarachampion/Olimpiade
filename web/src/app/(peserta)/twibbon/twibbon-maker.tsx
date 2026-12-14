@@ -7,7 +7,7 @@ import { Button, Card, cx } from "@/components/ui/primitives";
 import { SIZE, TWIBBON_TEXT, WINDOW, drawFrame, drawName } from "@/lib/twibbon";
 
 const CAPTION = `Aku ikut ${TWIBBON_TEXT.brand.replace(/\b\w+/g, (w) => w[0] + w.slice(1).toLowerCase())} 2026! 🏆
-Olimpiade online nasional untuk SD, SMP, dan SMA — ${TWIBBON_TEXT.date.toLowerCase()}.
+Olimpiade online nasional untuk SD, SMP, SMA, dan Perguruan Tinggi — ${TWIBBON_TEXT.date.toLowerCase()}.
 Yuk daftar juga di aksarachampions.com
 
 ${TWIBBON_TEXT.hashtag} #OlimpiadeOnline #SiapJadiJuara`;

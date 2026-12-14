@@ -52,10 +52,10 @@ export const announcementsList: Announcement[] = [
     category: "Jadwal",
     pinned: true,
     summary:
-      "Ujian berlangsung 27–29 Desember 2026. Cek jam tiap mapel pilihanmu di My Competition dan pastikan perangkat siap sejak H-1.",
+      "Ujian berlangsung 27–29 Desember 2026. Cek jam tiap mapel pilihanmu di Kompetisi Saya dan pastikan perangkat siap sejak H-1.",
     body: [
       "Halo, Champion! Jadwal resmi ujian Aksara Champion Desember 2026 untuk jenjang SD, SMP, dan SMA/SMK sudah terbit. Ujian dilaksanakan secara online selama tiga hari, 27–29 Desember 2026.",
-      "Setiap mapel berlangsung 120 menit. Ruang ujian dibuka 30 menit sebelum jadwal mulai agar kamu bisa memeriksa koneksi dan perangkat. Jadwal per mapel yang kamu pilih tampil di halaman My Competition.",
+      "Setiap mapel berlangsung 120 menit. Ruang ujian dibuka 30 menit sebelum jadwal mulai agar kamu bisa memeriksa koneksi dan perangkat. Jadwal per mapel yang kamu pilih tampil di halaman Kompetisi Saya.",
       "Peserta yang terlambat masuk tetap bisa mengerjakan, tetapi waktu tidak diperpanjang. Simpan jadwal ini dan aktifkan pengingat agar tidak terlewat.",
     ],
     points: [
@@ -85,7 +85,7 @@ export const announcementsList: Announcement[] = [
       "Aturan penilaian dan penentuan peringkat",
       "Kontak bantuan panitia",
     ],
-    cta: { label: "Buka My Competition", href: "/kompetisi" },
+    cta: { label: "Buka Kompetisi Saya", href: "/kompetisi" },
   },
   {
     slug: "pembayaran-vip-via-qris",

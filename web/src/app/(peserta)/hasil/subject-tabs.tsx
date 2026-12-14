@@ -1,36 +1,31 @@
 "use client";
 
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Icon } from "@/components/ui/icon";
 import { cx } from "@/components/ui/primitives";
-import {
-  publishedSubjects,
-  resultSubjects,
-  type ResultSubject,
-} from "@/lib/sample/hasil";
+
+export type SubjectTab = { id: string; label: string; content: ReactNode };
 
 /**
- * Tab mata pelajaran. Konten hasil (server component) dikirim lewat props;
- * mapel yang belum diumumkan menampilkan keadaan kosong.
+ * Tab mata pelajaran. Konten tiap tab (hasil terpublikasi atau keadaan
+ * "belum diumumkan") dirender di server dan dikirim lewat props.
  */
-export function SubjectTabs({
-  results,
-}: {
-  results: Partial<Record<ResultSubject, ReactNode>>;
-}) {
-  const [active, setActive] = useState<ResultSubject>(resultSubjects[0]);
+export function SubjectTabs({ tabs }: { tabs: SubjectTab[] }) {
+  const [activeId, setActiveId] = useState(tabs[0]?.id);
   const baseId = useId();
-  const isPublished = publishedSubjects.includes(active);
+  const activeIndex = Math.max(0, tabs.findIndex((t) => t.id === activeId));
+  const active = tabs[activeIndex];
 
   // Navigasi panah kiri/kanan antar tab (pola ARIA tabs).
   function onKeyDown(e: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault();
     const dir = e.key === "ArrowRight" ? 1 : -1;
-    const next = (index + dir + resultSubjects.length) % resultSubjects.length;
-    setActive(resultSubjects[next]);
+    const next = (index + dir + tabs.length) % tabs.length;
+    setActiveId(tabs[next]!.id);
     document.getElementById(`${baseId}-tab-${next}`)?.focus();
   }
+
+  if (!active) return null;
 
   return (
     <>
@@ -40,27 +35,27 @@ export function SubjectTabs({
           aria-label="Mata pelajaran"
           className="inline-flex gap-1.5 rounded-[14px] border border-line bg-surface p-1"
         >
-          {resultSubjects.map((s, i) => {
-            const selected = s === active;
+          {tabs.map((t, i) => {
+            const selected = i === activeIndex;
             return (
               <button
-                key={s}
+                key={t.id}
                 id={`${baseId}-tab-${i}`}
                 type="button"
                 role="tab"
                 aria-selected={selected}
                 aria-controls={`${baseId}-panel`}
                 tabIndex={selected ? 0 : -1}
-                onClick={() => setActive(s)}
+                onClick={() => setActiveId(t.id)}
                 onKeyDown={(e) => onKeyDown(e, i)}
                 className={cx(
                   "min-h-11 rounded-[10px] px-3.5 text-[13px] font-bold whitespace-nowrap transition-colors",
                   selected
-                    ? "bg-brand-navy text-white"
+                    ? "bg-brand-navy text-white dark:bg-brand-blue"
                     : "text-ink-muted hover:bg-canvas hover:text-ink",
                 )}
               >
-                {s}
+                {t.label}
               </button>
             );
           })}
@@ -70,23 +65,10 @@ export function SubjectTabs({
       <div
         id={`${baseId}-panel`}
         role="tabpanel"
-        aria-labelledby={`${baseId}-tab-${resultSubjects.indexOf(active)}`}
+        aria-labelledby={`${baseId}-tab-${activeIndex}`}
         className="flex flex-col gap-5"
       >
-        {isPublished && results[active] ? (
-          results[active]
-        ) : (
-          <section className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-line-strong bg-surface px-6 py-12 text-center sm:px-7">
-            <span className="flex size-14 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue">
-              <Icon name="clock" size={26} />
-            </span>
-            <h2 className="text-lg font-bold">Hasil {active} belum diumumkan</h2>
-            <p className="max-w-[420px] text-sm leading-relaxed text-ink-muted">
-              Hasil akan tampil di sini 1 hari setelah ujian. Kamu juga akan
-              menerima notifikasi.
-            </p>
-          </section>
-        )}
+        {active.content}
       </div>
     </>
   );

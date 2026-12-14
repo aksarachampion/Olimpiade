@@ -4,18 +4,16 @@ import Link from "next/link";
 import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Icon } from "@/components/ui/icon";
-import { Badge, Button, Card, cx } from "@/components/ui/primitives";
-import {
-  announcementCategoryTone,
-  type AnnouncementCategory,
-} from "@/lib/sample/pengumuman";
+import { Badge, Button, Card, cx, type BadgeTone } from "@/components/ui/primitives";
 
 export type AnnouncementListItem = {
   slug: string;
   title: string;
   summary: string;
   event: string;
-  category: AnnouncementCategory;
+  audience: string;
+  audienceTone: BadgeTone;
+  pinned: boolean;
   dateLabel: string;
 };
 
@@ -80,14 +78,17 @@ function ChipGroup({
 export function AnnouncementBrowser({ items }: { items: AnnouncementListItem[] }) {
   const reduce = useReducedMotion();
   const [event, setEvent] = useState(ALL);
-  const [category, setCategory] = useState(ALL);
+  const [audience, setAudience] = useState(ALL);
 
   const events = [ALL, ...Array.from(new Set(items.map((i) => i.event)))];
-  const categories = [ALL, ...Array.from(new Set(items.map((i) => i.category)))];
+  const audiences = [ALL, ...Array.from(new Set(items.map((i) => i.audience)))];
+  // Filter hanya ditampilkan bila ada lebih dari satu pilihan nyata.
+  const showEvents = events.length > 2;
+  const showAudiences = audiences.length > 2;
   const shown = items.filter(
-    (i) => (event === ALL || i.event === event) && (category === ALL || i.category === category),
+    (i) => (event === ALL || i.event === event) && (audience === ALL || i.audience === audience),
   );
-  const filtered = event !== ALL || category !== ALL;
+  const filtered = event !== ALL || audience !== ALL;
 
   return (
     <section aria-labelledby="semua-pengumuman" className="flex flex-col gap-5">
@@ -106,7 +107,7 @@ export function AnnouncementBrowser({ items }: { items: AnnouncementListItem[] }
                 size="sm"
                 onClick={() => {
                   setEvent(ALL);
-                  setCategory(ALL);
+                  setAudience(ALL);
                 }}
               >
                 <Icon name="close" size={14} />
@@ -115,22 +116,28 @@ export function AnnouncementBrowser({ items }: { items: AnnouncementListItem[] }
             )}
           </div>
         </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <ChipGroup
-            label="Event"
-            options={events}
-            value={event}
-            onChange={setEvent}
-            pillId="pengumuman-event-pill"
-          />
-          <ChipGroup
-            label="Kategori"
-            options={categories}
-            value={category}
-            onChange={setCategory}
-            pillId="pengumuman-kategori-pill"
-          />
-        </div>
+        {(showEvents || showAudiences) && (
+          <div className="grid gap-4 lg:grid-cols-2">
+            {showEvents && (
+              <ChipGroup
+                label="Event"
+                options={events}
+                value={event}
+                onChange={setEvent}
+                pillId="pengumuman-event-pill"
+              />
+            )}
+            {showAudiences && (
+              <ChipGroup
+                label="Untuk"
+                options={audiences}
+                value={audience}
+                onChange={setAudience}
+                pillId="pengumuman-audiens-pill"
+              />
+            )}
+          </div>
+        )}
       </Card>
 
       {shown.length === 0 ? (
@@ -140,13 +147,13 @@ export function AnnouncementBrowser({ items }: { items: AnnouncementListItem[] }
           </span>
           <p className="text-base font-semibold">Belum ada pengumuman</p>
           <p className="max-w-sm text-sm text-ink-muted">
-            Tidak ada pengumuman untuk filter ini. Coba pilih event atau kategori lain.
+            Tidak ada pengumuman untuk filter ini. Coba pilih filter lain.
           </p>
           <Button
             variant="outline"
             onClick={() => {
               setEvent(ALL);
-              setCategory(ALL);
+              setAudience(ALL);
             }}
           >
             Reset filter
@@ -169,7 +176,13 @@ export function AnnouncementBrowser({ items }: { items: AnnouncementListItem[] }
                   className="group flex h-full flex-col gap-3 rounded-[28px] bg-surface p-5 shadow-[0_1px_2px_rgba(37,41,67,0.04),0_8px_24px_rgba(37,41,67,0.04)] transition hover:shadow-[0_2px_4px_rgba(37,41,67,0.06),0_16px_36px_rgba(37,41,67,0.08)] focus-visible:outline-2 focus-visible:outline-brand-blue sm:p-6"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={announcementCategoryTone[a.category]}>{a.category}</Badge>
+                    {a.pinned && (
+                      <Badge tone="navy">
+                        <Icon name="flag" size={12} />
+                        Disematkan
+                      </Badge>
+                    )}
+                    <Badge tone={a.audienceTone}>{a.audience}</Badge>
                     <span className="text-xs text-ink-muted">{a.dateLabel}</span>
                   </div>
                   <h3 className="text-base leading-snug font-semibold tracking-tight sm:text-[17px]">

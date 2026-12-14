@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useId, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { GiftModal } from "@/components/gift/gift-modal";
-import { useReadNotifications } from "@/components/layout/page-header";
+import {
+  markAllNotificationsRead,
+  markNotificationRead,
+  useMyNotifications,
+} from "@/components/layout/use-my-notifications";
 import { Icon, type IconName } from "@/components/ui/icon";
-import { Badge, Button, Card, IconTile, cx } from "@/components/ui/primitives";
-import { notifications, type AppNotification } from "@/lib/sample-data";
+import { Button, Card, IconTile, cx } from "@/components/ui/primitives";
 
 /* ---------- Waktu ---------- */
 
@@ -51,7 +53,7 @@ function relativeLabel(ms: number, now: number) {
 
 /* ---------- Tampilan ---------- */
 
-type Item = AppNotification & { ms: number };
+type Item = { id: string; title: string; body: string; href: string | null; unread: boolean; ms: number };
 type Tab = "semua" | "belum";
 
 const tabs: { key: Tab; label: string }[] = [
@@ -59,8 +61,10 @@ const tabs: { key: Tab; label: string }[] = [
   { key: "belum", label: "Belum dibaca" },
 ];
 
-function iconFor(href?: string): IconName {
+function iconFor(href: string | null): IconName {
   if (!href) return "bell";
+  if (href.startsWith("/pembayaran")) return "qr";
+  if (href.startsWith("/sertifikat")) return "medal";
   if (href.startsWith("/kompetisi")) return "calendar";
   if (href.startsWith("/event")) return "card";
   if (href.startsWith("/loyalti")) return "star";
@@ -74,18 +78,17 @@ export function NotificationCenter() {
   const reduce = useReducedMotion();
   const baseId = useId();
   const [tab, setTab] = useState<Tab>("semua");
-  const [giftOpen, setGiftOpen] = useState(false);
-  const [readTitles, markTitles] = useReadNotifications("peserta");
+  const { items: rows, unread: unreadCount, status } = useMyNotifications();
   const now = useSyncExternalStore(subscribeNow, getNow, getServerNow);
 
-  const items: Item[] = notifications
-    .map((n) => ({
-      ...n,
-      unread: n.unread && !readTitles.has(n.title),
-      ms: n.time ? Date.parse(n.time) : 0,
-    }))
-    .sort((a, b) => b.ms - a.ms);
-  const unreadCount = items.filter((n) => n.unread).length;
+  const items: Item[] = rows.map((n) => ({
+    id: n.id,
+    title: n.title,
+    body: n.body,
+    href: n.linkUrl,
+    unread: !n.readAt,
+    ms: Date.parse(n.createdAt),
+  }));
   const shown = tab === "belum" ? items.filter((n) => n.unread) : items;
 
   // Pengelompokan butuh "sekarang"; sebelum hidrasi tampil satu daftar.
@@ -117,7 +120,13 @@ export function NotificationCenter() {
           </IconTile>
           <div className="flex flex-col">
             <span className="text-base font-semibold tracking-tight" aria-live="polite">
-              {unreadCount > 0 ? `${unreadCount} belum dibaca` : "Semua sudah dibaca"}
+              {status === "idle" || status === "loading"
+                ? "Memuat notifikasi…"
+                : unreadCount > 0
+                  ? `${unreadCount} belum dibaca`
+                  : items.length > 0
+                    ? "Semua sudah dibaca"
+                    : "Belum ada notifikasi"}
             </span>
             <span className="text-xs text-ink-muted">{items.length} notifikasi in-app</span>
           </div>
@@ -172,7 +181,7 @@ export function NotificationCenter() {
           {unreadCount > 0 && (
             <Button
               variant="outline"
-              onClick={() => markTitles(items.map((n) => n.title))}
+              onClick={markAllNotificationsRead}
             >
               <Icon name="check" size={18} />
               Tandai semua dibaca
@@ -187,14 +196,20 @@ export function NotificationCenter() {
         aria-labelledby={`${baseId}-tab-${tabs.findIndex((t) => t.key === tab)}`}
         className="flex flex-col gap-6"
       >
-        {shown.length === 0 ? (
+        {shown.length === 0 && (status === "idle" || status === "loading") ? (
+          <Card className="text-sm text-ink-muted">Memuat notifikasi…</Card>
+        ) : shown.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
             <span className="flex size-14 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue">
               <Icon name="bell" size={26} />
             </span>
-            <p className="text-base font-semibold">Tidak ada notifikasi</p>
+            <p className="text-base font-semibold">
+              {status === "error" ? "Notifikasi belum bisa dimuat" : "Tidak ada notifikasi"}
+            </p>
             <p className="max-w-sm text-sm text-ink-muted">
-              {tab === "belum"
+              {status === "error"
+                ? "Periksa koneksi internet lalu muat ulang halaman."
+                : tab === "belum"
                 ? "Semua notifikasi sudah kamu baca. Kabar baru akan muncul di sini."
                 : "Kabar pendaftaran, jadwal, dan hasil ujian akan muncul di sini."}
             </p>
@@ -221,7 +236,7 @@ export function NotificationCenter() {
                   <AnimatePresence initial={false}>
                     {g.items.map((n) => (
                       <motion.li
-                        key={n.title}
+                        key={n.id}
                         layout={!reduce}
                         initial={reduce ? false : { opacity: 0, height: 0 }}
                         animate={{ opacity: 1, height: "auto" }}
@@ -233,22 +248,11 @@ export function NotificationCenter() {
                         transition={{ duration: 0.22 }}
                         className="overflow-hidden"
                       >
-                        {n.kind === "gift" ? (
-                          <GiftRow
-                            n={n}
-                            time={timeText(n)}
-                            onOpen={() => {
-                              markTitles([n.title]);
-                              setGiftOpen(true);
-                            }}
-                          />
-                        ) : (
-                          <NotificationRow
-                            n={n}
-                            time={timeText(n)}
-                            onMark={() => markTitles([n.title])}
-                          />
-                        )}
+                        <NotificationRow
+                          n={n}
+                          time={timeText(n)}
+                          onMark={() => markNotificationRead(n.id)}
+                        />
                       </motion.li>
                     ))}
                   </AnimatePresence>
@@ -259,7 +263,6 @@ export function NotificationCenter() {
         )}
       </div>
 
-      <GiftModal open={giftOpen} onClose={() => setGiftOpen(false)} />
     </>
   );
 }
@@ -281,7 +284,7 @@ function NotificationRow({
       )}
     >
       <Link
-        href={n.href ?? "/beranda"}
+        href={n.href ?? "/notifikasi"}
         onClick={onMark}
         className="group flex min-h-11 min-w-0 flex-1 items-start gap-3 rounded-2xl p-3 transition hover:bg-canvas"
       >
@@ -327,65 +330,5 @@ function NotificationRow({
         <span className="hidden flex-none pr-3 text-xs text-ink-muted sm:block">Dibaca</span>
       )}
     </div>
-  );
-}
-
-function GiftRow({ n, time, onOpen }: { n: Item; time: string; onOpen: () => void }) {
-  return (
-    <div className="relative m-1 flex flex-col gap-4 overflow-hidden rounded-[22px] bg-brand-navy p-4 text-white sm:flex-row sm:items-center sm:p-5">
-      <span
-        aria-hidden="true"
-        className="absolute -top-10 -right-10 size-36 rounded-full bg-brand-lime opacity-20"
-      />
-      <div className="relative flex min-w-0 flex-1 items-start gap-3">
-        <span
-          aria-hidden="true"
-          className="flex size-11 flex-none items-center justify-center rounded-xl bg-brand-lime text-brand-navy"
-        >
-          <GiftGlyph />
-        </span>
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold">{n.title}</span>
-            {n.unread ? (
-              <Badge tone="lime" className="py-1 text-[10px]">
-                BARU
-              </Badge>
-            ) : (
-              <span className="text-xs text-brand-mist">Sudah dibuka</span>
-            )}
-          </span>
-          <span className="text-[13px] leading-relaxed text-brand-mist">{n.body}</span>
-          <span className="flex items-center gap-1 pt-0.5 text-xs text-brand-mist">
-            <Icon name="clock" size={12} />
-            {time}
-          </span>
-        </span>
-      </div>
-      <Button variant="lime" onClick={onOpen} className="relative self-start sm:self-center">
-        Buka hadiah
-      </Button>
-    </div>
-  );
-}
-
-/** Ikon kado kecil (SVG lokal). */
-function GiftGlyph() {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="8" width="18" height="4" rx="1" />
-      <path d="M5 12v8h14v-8M12 8v12" />
-      <path d="M12 8S10.5 4 8 4a2 2 0 0 0 0 4h4ZM12 8s1.5-4 4-4a2 2 0 0 1 0 4h-4Z" />
-    </svg>
   );
 }

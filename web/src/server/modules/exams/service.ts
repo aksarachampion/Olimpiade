@@ -19,7 +19,7 @@ import { scoreSession } from "@/server/modules/scoring/service";
 
 const VIOLATIONS: ExamEventType[] = ["VISIBILITY_HIDDEN", "WINDOW_BLUR", "FULLSCREEN_EXIT", "MULTI_TAB_DETECTED", "COPY_ATTEMPT", "PASTE_ATTEMPT"];
 
-/** Daftar ujian peserta + status jendela waktu (My Competition / Beranda). */
+/** Daftar ujian peserta + status jendela waktu (Kompetisi Saya / Beranda). */
 export async function listMyExams(userId: string, now = new Date()) {
   const openBefore = await getSetting("exam.open_before_minutes");
   const rows = await db.registrationSubject.findMany({

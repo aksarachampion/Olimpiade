@@ -221,7 +221,7 @@ export function AdminStat({
 
 type BtnVariant = "primary" | "secondary" | "ghost" | "danger" | "lime";
 const btnCls: Record<BtnVariant, string> = {
-  primary: "bg-brand-navy text-white hover:bg-[#1b1e33]",
+  primary: "bg-brand-navy text-white hover:bg-[#1b1e33] dark:bg-brand-blue dark:hover:bg-brand-blue-deep",
   secondary: "border border-line bg-surface text-ink hover:bg-canvas",
   ghost: "text-ink-muted hover:bg-canvas hover:text-ink",
   danger: "bg-danger text-white hover:brightness-95",

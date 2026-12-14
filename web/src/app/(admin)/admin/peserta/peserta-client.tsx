@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AdminButton,
   AdminStat,
@@ -16,357 +16,394 @@ import {
   useToast,
   type Column,
 } from "@/components/admin/kit";
+import { adminFetch, errorMessage } from "@/components/admin/admin-api";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Note } from "@/components/ui/primitives";
-import {
-  EVENT,
-  NOW_ISO,
-  addMinutes,
-  examSessionsFor,
-  levelLabel,
-  levelOptions,
-  participants as initialParticipants,
-  payments,
-  pointsFor,
-  registrations,
-  type Participant,
-} from "@/lib/sample/admin-data/peserta";
-import {
-  ADMIN_ACTOR,
-  Avatar,
-  EmptyBlock,
-  KV,
-  Section,
-  Timeline,
-  TypeBadge,
-  copyText,
-  downloadCsv,
-  nowIso,
-} from "./parts";
+import { Avatar, EmptyBlock, KV, Section, Timeline, TypeBadge, copyText } from "./parts";
+
+/* ---------- Tipe data dari /api/admin/participants ---------- */
+
+type UserStatus = "PENDING_VERIFICATION" | "ACTIVE" | "SUSPENDED" | "DEACTIVATED";
+type RegLite = { id: string; status: string; registrationType: "FREE" | "VIP"; competition: { name: string } };
+type Row = {
+  id: string;
+  name: string;
+  email: string;
+  status: UserStatus;
+  emailVerifiedAt: string | null;
+  lastLoginAt: string | null;
+  createdAt: string;
+  profile: { fullName: string; whatsappNumber: string; schoolName: string; grade: string | null; educationLevel: { name: string } | null } | null;
+  registrations: RegLite[];
+};
+type ListResponse = {
+  total: number;
+  page: number;
+  pageSize: number;
+  rows: Row[];
+  counts: Partial<Record<UserStatus, number>>;
+  withoutRegistration: number;
+  newThisWeek: number;
+};
+type Detail = {
+  user: Omit<Row, "profile" | "registrations"> & {
+    profile: {
+      fullName: string;
+      address: string;
+      whatsappNumber: string;
+      schoolName: string;
+      placeOfBirth: string | null;
+      birthDate: string | null;
+      grade: string | null;
+      guardianName: string | null;
+      educationLevel: { name: string } | null;
+    } | null;
+    registrations: (RegLite & {
+      submittedAt: string | null;
+      activatedAt: string | null;
+      reviewNote: string | null;
+      createdAt: string;
+      educationLevel: { name: string };
+      subjects: { id: string; competitionSubject: { subject: { name: string } } }[];
+      payments: { id: string; reference: string; invoiceNumber: string; purpose: string; amount: string; status: string; createdAt: string; paidAt: string | null }[];
+    })[];
+    examSessions: { id: string; status: string; startedAt: string; submittedAt: string | null; competitionSubject: { subject: { name: string } } }[];
+    certificates: { id: string; certificateNumber: string; type: string; status: string; issuedAt: string | null }[];
+  };
+  points: number;
+  loyalty: { id: string; delta: number; reason: string; sourceType: string; createdAt: string }[];
+  statusLog: { id: string; action: string; afterData: { status?: string } | null; reason: string | null; createdAt: string; actor: { name: string } | null }[];
+};
 
 type Tab = "profil" | "pendaftaran" | "pembayaran" | "ujian" | "sertifikat" | "poin";
-type View = "ALL" | "ACTIVE" | "INACTIVE";
+type View = "ALL" | UserStatus;
+type StatusChange = { id: string; name: string; to: "ACTIVE" | "SUSPENDED" };
 
-const regOf = (p: Participant) => registrations.find((r) => r.participantId === p.id);
-const payOf = (p: Participant) => payments.filter((x) => x.participantId === p.id);
-
-const provinces = [...new Set(initialParticipants.map((p) => p.province))].sort((a, b) => a.localeCompare(b, "id"));
-const weekAgo = addMinutes(NOW_ISO, -7 * 24 * 60);
-
-const regStatusLabel = (p: Participant) => {
-  const r = regOf(p);
-  return r ? r.status : "NONE";
+const PAGE_SIZE = 25;
+const USER_STATUS: Record<UserStatus, { pill: string; label: string }> = {
+  ACTIVE: { pill: "ACTIVE", label: "Aktif" },
+  PENDING_VERIFICATION: { pill: "PENDING", label: "Belum verifikasi" },
+  SUSPENDED: { pill: "SUSPENDED", label: "Ditangguhkan" },
+  DEACTIVATED: { pill: "INACTIVE", label: "Nonaktif" },
 };
+const UserStatusPill = ({ status }: { status: UserStatus }) => <StatusPill status={USER_STATUS[status].pill} label={USER_STATUS[status].label} />;
+const displayName = (r: { name: string; profile: { fullName: string } | null }) => r.profile?.fullName || r.name;
+const PAYMENT_STATUS_LABEL: Record<string, string> = { PENDING_VERIFICATION: "Menunggu verifikasi" };
 
 export function PesertaClient() {
   const toast = useToast();
-  const [list, setList] = useState<Participant[]>(initialParticipants);
   const [view, setView] = useState<View>("ALL");
+  const [query, setQuery] = useState("");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<ListResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detailError, setDetailError] = useState("");
   const [tab, setTab] = useState<Tab>("profil");
-  const [confirm, setConfirm] = useState<{ ids: string[]; to: "ACTIVE" | "INACTIVE"; clear?: () => void } | null>(null);
-  const [resentVerify, setResentVerify] = useState(false);
+  const [confirm, setConfirm] = useState<StatusChange | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const open = list.find((p) => p.id === openId) ?? null;
-  const shown = view === "ALL" ? list : list.filter((p) => p.status === view);
+  // Pencarian dikirim ke server setelah pengguna berhenti mengetik.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(query.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [query]);
 
-  const activeRegs = registrations.filter((r) => r.status === "ACTIVE");
-  const unverified = list.filter((p) => !p.emailVerified);
-  const newThisWeek = list.filter((p) => p.registeredAt >= weekAgo).length;
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    const qs = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
+    if (q) qs.set("q", q);
+    if (view !== "ALL") qs.set("status", view);
+    try {
+      setData(await adminFetch<ListResponse>(`/api/admin/participants?${qs}`));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [page, q, view]);
 
-  const openDetail = (p: Participant, t: Tab = "profil") => {
-    setOpenId(p.id);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- memuat data dari server saat filter berubah
+    void load();
+  }, [load]);
+
+  const loadDetail = useCallback(async (id: string) => {
+    setDetail(null);
+    setDetailError("");
+    try {
+      setDetail(await adminFetch<Detail>(`/api/admin/participants/${id}`));
+    } catch (e) {
+      setDetailError(errorMessage(e));
+    }
+  }, []);
+
+  const openDetail = (r: Row, t: Tab = "profil") => {
+    setOpenId(r.id);
     setTab(t);
+    void loadDetail(r.id);
   };
 
-  const applyStatus = (ids: string[], to: "ACTIVE" | "INACTIVE", reason: string) => {
-    const at = nowIso();
-    setList((l) =>
-      l.map((p) =>
-        ids.includes(p.id) && p.status !== to
-          ? { ...p, status: to, statusLog: [...p.statusLog, { at, status: to, by: ADMIN_ACTOR, note: reason }] }
-          : p,
-      ),
-    );
-    const names = ids.length === 1 ? list.find((p) => p.id === ids[0])?.name : `${ids.length} peserta`;
-    toast(
-      to === "INACTIVE" ? `${names} dinonaktifkan. Sesi login diakhiri & tercatat di audit log.` : `${names} diaktifkan kembali.`,
-      to === "INACTIVE" ? "warning" : "success",
-    );
+  const applyStatus = async (change: StatusChange, reason: string) => {
+    setBusy(true);
+    try {
+      const res = await adminFetch<{ status: UserStatus; revokedSessions: number }>(`/api/admin/participants/${change.id}`, "PATCH", {
+        status: change.to,
+        reason,
+      });
+      toast(
+        change.to === "SUSPENDED"
+          ? `${change.name} ditangguhkan. ${res.revokedSessions} sesi login diakhiri; tercatat di audit log.`
+          : `${change.name} diaktifkan kembali.`,
+        change.to === "SUSPENDED" ? "warning" : "success",
+      );
+      await load();
+      if (openId === change.id) await loadDetail(change.id);
+    } catch (e) {
+      toast(errorMessage(e), "danger");
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const exportRows = (rows: Participant[], name: string) => {
-    downloadCsv(
-      name,
-      ["ID", "Nama", "Email", "WhatsApp", "Sekolah", "Kota", "Provinsi", "Jenjang", "Status akun", "Jenis", "Status pendaftaran", "Tanggal daftar"],
-      rows.map((p) => {
-        const r = regOf(p);
-        return [p.id, p.name, p.email, p.whatsapp, p.school, p.city, p.province, levelLabel[p.level], p.status, r?.type ?? "-", r?.status ?? "-", p.registeredAt];
-      }),
-    );
-    toast(`${rows.length} data peserta diekspor ke ${name}.csv`);
-  };
+  const rows = data?.rows ?? [];
+  const counts = data?.counts ?? {};
+  const totalAll = Object.values(counts).reduce((s, n) => s + (n ?? 0), 0);
+  const pages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
-  // Urutan sort: jenjang mengikuti hierarki pendidikan; status pendaftaran mengikuti alur pendaftaran.
-  const levelRank = (level: string) => Object.keys(levelLabel).indexOf(level);
-  const regOrder = ["DRAFT", "PENDING_REVIEW", "AWAITING_PAYMENT", "ACTIVE", "REJECTED", "CANCELLED"];
-  const columns: Column<Participant>[] = [
+  const columns: Column<Row>[] = [
     {
       key: "name",
       header: "Peserta",
       sortable: true,
-      render: (p) => (
+      value: (r) => `${displayName(r)} ${r.email}`,
+      render: (r) => (
         <span className="flex min-w-0 items-center gap-3">
-          <Avatar name={p.name} />
+          <Avatar name={displayName(r)} />
           <span className="flex min-w-0 flex-col">
-            <span className="truncate font-medium">{p.name}</span>
-            <span className="truncate text-xs text-ink-muted">{p.email}</span>
+            <span className="truncate font-medium">{displayName(r)}</span>
+            <span className="truncate text-xs text-ink-muted">{r.email}</span>
           </span>
         </span>
       ),
     },
-    {
-      key: "whatsapp",
-      header: "WhatsApp",
-      sortable: true,
-      secondary: true,
-      className: "tabular whitespace-nowrap",
-      sortValue: (p) => Number(p.whatsapp.replace(/\D/g, "")) || 0,
-    },
+    { key: "whatsapp", header: "WhatsApp", secondary: true, className: "tabular whitespace-nowrap", value: (r) => r.profile?.whatsappNumber ?? "—" },
     {
       key: "school",
       header: "Sekolah",
       sortable: true,
-      render: (p) => (
-        <span className="flex min-w-0 flex-col">
-          <span>{p.school}</span>
-          <span className="text-xs text-ink-muted">
-            {p.city}, {p.province}
+      value: (r) => r.profile?.schoolName ?? "",
+      render: (r) =>
+        r.profile ? (
+          <span className="flex min-w-0 flex-col">
+            <span>{r.profile.schoolName}</span>
+            <span className="text-xs text-ink-muted">
+              {r.profile.educationLevel?.name ?? "Jenjang belum diisi"}
+              {r.profile.grade ? ` · Kelas ${r.profile.grade}` : ""}
+            </span>
           </span>
-        </span>
-      ),
-    },
-    {
-      key: "level",
-      header: "Jenjang",
-      sortable: true,
-      value: (p) => levelLabel[p.level],
-      sortValue: (p) => levelRank(p.level),
-      className: "whitespace-nowrap",
+        ) : (
+          <span className="text-xs text-ink-muted">Profil belum dilengkapi</span>
+        ),
     },
     {
       key: "reg",
       header: "Pendaftaran",
-      sortable: true,
-      sortValue: (p) => {
-        const r = regOf(p);
-        return r ? regOrder.indexOf(r.status) + 1 : 0;
-      },
-      value: (p) => {
-        const r = regOf(p);
-        return r ? `${r.type} ${r.status}` : "Belum mendaftar";
-      },
-      render: (p) => {
-        const r = regOf(p);
-        return r ? (
+      value: (r) => (r.registrations.length ? r.registrations.map((g) => `${g.registrationType} ${g.status}`).join("; ") : "Belum mendaftar"),
+      render: (r) => {
+        const g = r.registrations[0];
+        return g ? (
           <span className="flex flex-wrap items-center gap-1.5">
-            <TypeBadge type={r.type} />
-            <StatusPill status={r.status} />
+            <TypeBadge type={g.registrationType} />
+            <StatusPill status={g.status} />
+            {r.registrations.length > 1 && <span className="text-xs text-ink-muted">+{r.registrations.length - 1} event</span>}
           </span>
         ) : (
           <span className="text-xs text-ink-muted">Belum mendaftar</span>
         );
       },
     },
-    { key: "status", header: "Status akun", sortable: true, sortValue: (p) => (p.status === "ACTIVE" ? 1 : 2), render: (p) => <StatusPill status={p.status} /> },
+    { key: "status", header: "Status akun", value: (r) => USER_STATUS[r.status].label, render: (r) => <UserStatusPill status={r.status} /> },
     {
-      key: "registeredAt",
+      key: "createdAt",
       header: "Tanggal daftar",
       sortable: true,
-      sortValue: (p) => Date.parse(p.registeredAt) || 0,
+      sortValue: (r) => Date.parse(r.createdAt),
+      value: (r) => fmtDate(r.createdAt),
       secondary: true,
-      render: (p) => <span className="tabular whitespace-nowrap">{fmtDate(p.registeredAt)}</span>,
+      render: (r) => <span className="tabular whitespace-nowrap">{fmtDate(r.createdAt)}</span>,
     },
   ];
 
-  const reg = open ? regOf(open) : undefined;
-  const pays = open ? payOf(open) : [];
-  const sessions = examSessionsFor(reg);
-  const points = open ? pointsFor(open, reg) : [];
+  const open = detail?.user.id === openId ? detail : null;
+  const u = open?.user;
+  const pays = u?.registrations.flatMap((g) => g.payments.map((p) => ({ ...p, competition: g.competition.name }))) ?? [];
+  const listRow = rows.find((r) => r.id === openId);
+  const panelName = u ? displayName(u) : listRow ? displayName(listRow) : "";
 
   return (
     <>
-      <PageHeader
-        title="Peserta"
-        subtitle={`Data akun peserta ${EVENT.name}. Cari, tinjau detail, dan kelola status akun.`}
-        showBack={false}
-      >
-        <AdminButton
-          icon="mail"
-          disabled={resentVerify || unverified.length === 0}
-          onClick={() => {
-            setResentVerify(true);
-            toast(`Email verifikasi dikirim ulang ke ${unverified.length} peserta yang belum verifikasi.`, "info");
-          }}
-        >
-          {resentVerify ? "Verifikasi terkirim" : `Kirim ulang verifikasi (${unverified.length})`}
-        </AdminButton>
-        <AdminButton variant="primary" icon="download" onClick={() => exportRows(shown, "peserta-aksara-champion")}>
-          Ekspor peserta
+      <PageHeader title="Peserta" subtitle="Akun peserta terdaftar. Cari, tinjau detail, dan kelola status akun." showBack={false}>
+        <AdminButton icon="refresh" onClick={() => void load()} disabled={loading}>
+          {loading ? "Memuat…" : "Muat ulang"}
         </AdminButton>
       </PageHeader>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <AdminStat label="Total peserta" value={list.length} hint={`+${newThisWeek} dalam 7 hari terakhir`} icon="user" tone="blue" />
+        <AdminStat label="Total peserta" value={data ? totalAll.toLocaleString("id-ID") : "…"} hint={data ? `+${data.newThisWeek} dalam 7 hari terakhir` : undefined} icon="user" tone="blue" />
+        <AdminStat label="Akun aktif" value={data ? (counts.ACTIVE ?? 0).toLocaleString("id-ID") : "…"} icon="check" tone="green" />
         <AdminStat
-          label="Pendaftaran aktif"
-          value={activeRegs.length}
-          icon="check"
-          tone="green"
+          label="Belum mendaftar event"
+          value={data ? data.withoutRegistration.toLocaleString("id-ID") : "…"}
+          hint="Akun tanpa pendaftaran"
+          icon="clipboard"
+          tone="amber"
           href="/admin/pendaftaran"
         />
         <AdminStat
-          label="Belum mendaftar event"
-          value={list.filter((p) => !regOf(p)).length}
-          hint="Akun aktif tanpa pendaftaran"
-          icon="clipboard"
-          tone="amber"
+          label="Ditangguhkan / nonaktif"
+          value={data ? ((counts.SUSPENDED ?? 0) + (counts.DEACTIVATED ?? 0)).toLocaleString("id-ID") : "…"}
+          hint="Tidak dapat login"
+          icon="lock"
+          tone="red"
         />
-        <AdminStat label="Akun nonaktif" value={list.filter((p) => p.status === "INACTIVE").length} hint="Tidak dapat login" icon="lock" tone="red" />
       </div>
 
-      <Segmented<View>
-        id="peserta-view"
-        label="Status akun"
-        value={view}
-        onChange={setView}
-        options={[
-          { value: "ALL", label: "Semua", count: list.length },
-          { value: "ACTIVE", label: "Aktif", count: list.filter((p) => p.status === "ACTIVE").length },
-          { value: "INACTIVE", label: "Nonaktif", count: list.filter((p) => p.status === "INACTIVE").length },
-        ]}
-      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Segmented<View>
+          id="peserta-view"
+          label="Status akun"
+          value={view}
+          onChange={(v) => {
+            setView(v);
+            setPage(1);
+          }}
+          options={[
+            { value: "ALL", label: "Semua", count: totalAll },
+            { value: "ACTIVE", label: "Aktif", count: counts.ACTIVE ?? 0 },
+            { value: "PENDING_VERIFICATION", label: "Belum verifikasi", count: counts.PENDING_VERIFICATION ?? 0 },
+            { value: "SUSPENDED", label: "Ditangguhkan", count: counts.SUSPENDED ?? 0 },
+            { value: "DEACTIVATED", label: "Nonaktif", count: counts.DEACTIVATED ?? 0 },
+          ]}
+        />
+        <label className="flex h-11 min-w-0 flex-[1_1_260px] items-center gap-2 rounded-full bg-surface px-4 text-ink-muted shadow-sm focus-within:ring-4 focus-within:ring-brand-blue/10">
+          <Icon name="search" size={18} />
+          <span className="sr-only">Cari peserta</span>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Cari nama, email, WhatsApp, sekolah…"
+            className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink-muted"
+          />
+        </label>
+      </div>
 
-      <DataTable<Participant>
-        rows={shown}
-        columns={columns}
-        getKey={(p) => p.id}
-        searchText={(p) => `${p.name} ${p.email} ${p.whatsapp} ${p.school} ${p.city} ${p.id}`}
-        searchPlaceholder="Cari nama, email, WhatsApp, sekolah…"
-        filters={[
-          { key: "level", label: "Jenjang", options: levelOptions, get: (p) => p.level },
-          {
-            key: "reg",
-            label: "Pendaftaran",
-            options: [
-              { value: "ACTIVE", label: "Aktif" },
-              { value: "PENDING_REVIEW", label: "Menunggu tinjauan" },
-              { value: "AWAITING_PAYMENT", label: "Menunggu bayar" },
-              { value: "REJECTED", label: "Ditolak" },
-              { value: "DRAFT", label: "Draf" },
-              { value: "CANCELLED", label: "Dibatalkan" },
-              { value: "NONE", label: "Belum mendaftar" },
-            ],
-            get: regStatusLabel,
-          },
-          { key: "prov", label: "Provinsi", options: provinces.map((v) => ({ value: v, label: v })), get: (p) => p.province },
-        ]}
-        pageSize={12}
-        emptyText="Tidak ada peserta sesuai filter"
-        exportName="peserta-tabel"
-        onRowClick={(p) => openDetail(p)}
-        rowActions={(p) => (
-          <>
-            <RowAction icon="eye" label={`Lihat detail ${p.name}`} onClick={() => openDetail(p)} />
-            {p.status === "ACTIVE" ? (
-              <RowAction icon="lock" label={`Nonaktifkan ${p.name}`} tone="danger" onClick={() => setConfirm({ ids: [p.id], to: "INACTIVE" })} />
-            ) : (
-              <RowAction icon="refresh" label={`Aktifkan ${p.name}`} onClick={() => setConfirm({ ids: [p.id], to: "ACTIVE" })} />
-            )}
-          </>
-        )}
-        selectable
-        bulkActions={(sel, clear) => (
-          <>
-            <AdminButton
-              variant="secondary"
-              icon="download"
-              className="min-h-10 border-white/20 bg-white/10 text-white hover:bg-white/20"
-              onClick={() => {
-                exportRows(sel, "peserta-terpilih");
-                clear();
-              }}
-            >
-              Ekspor terpilih
-            </AdminButton>
-            <AdminButton
-              variant="danger"
-              icon="lock"
-              className="min-h-10"
-              onClick={() => setConfirm({ ids: sel.filter((p) => p.status === "ACTIVE").map((p) => p.id), to: "INACTIVE", clear })}
-            >
-              Nonaktifkan
-            </AdminButton>
-          </>
-        )}
-      />
+      {error ? (
+        <Note tone="warning">
+          Gagal memuat peserta: {error}{" "}
+          <button type="button" className="font-semibold underline" onClick={() => void load()}>
+            Coba lagi
+          </button>
+        </Note>
+      ) : (
+        <DataTable<Row>
+          rows={rows}
+          columns={columns}
+          getKey={(r) => r.id}
+          pageSize={PAGE_SIZE}
+          emptyText={loading ? "Memuat peserta…" : q || view !== "ALL" ? "Tidak ada peserta sesuai pencarian" : "Belum ada peserta terdaftar"}
+          exportName="peserta"
+          onRowClick={(r) => openDetail(r)}
+          rowActions={(r) => (
+            <>
+              <RowAction icon="eye" label={`Lihat detail ${displayName(r)}`} onClick={() => openDetail(r)} />
+              {r.status === "ACTIVE" ? (
+                <RowAction icon="lock" label={`Tangguhkan ${displayName(r)}`} tone="danger" onClick={() => setConfirm({ id: r.id, name: displayName(r), to: "SUSPENDED" })} />
+              ) : r.status !== "PENDING_VERIFICATION" ? (
+                <RowAction icon="refresh" label={`Aktifkan ${displayName(r)}`} onClick={() => setConfirm({ id: r.id, name: displayName(r), to: "ACTIVE" })} />
+              ) : null}
+            </>
+          )}
+        />
+      )}
 
-      <p className="text-xs text-ink-muted">Data contoh — perubahan hanya tersimpan di tampilan ini (belum tersambung ke API-ADM-02/03).</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
+        <span>
+          {data ? `${data.total.toLocaleString("id-ID")} peserta sesuai filter · halaman ${page} dari ${pages}.` : ""} Ekspor CSV berisi halaman yang sedang tampil.
+        </span>
+        {pages > 1 && (
+          <span className="flex gap-2">
+            <AdminButton icon="chevronLeft" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)}>
+              Sebelumnya
+            </AdminButton>
+            <AdminButton icon="chevronRight" disabled={page >= pages || loading} onClick={() => setPage((p) => p + 1)}>
+              Berikutnya
+            </AdminButton>
+          </span>
+        )}
+      </div>
 
       {/* Detail peserta */}
       <SidePanel
-        open={!!open}
+        open={!!openId}
         onClose={() => setOpenId(null)}
         wide
-        title={open?.name ?? ""}
-        subtitle={open ? `${open.id} · ${levelLabel[open.level]} · ${open.school}` : undefined}
+        title={panelName}
+        subtitle={u ? `${u.email}${u.profile ? ` · ${u.profile.schoolName}` : ""}` : undefined}
         footer={
-          open && (
+          u && (
             <>
-              <AdminButton
-                icon="chat"
-                onClick={() => {
-                  copyText(open.whatsapp);
-                  toast(`Nomor WhatsApp ${open.whatsapp} disalin.`, "info");
-                }}
-              >
-                Salin WhatsApp
-              </AdminButton>
-              <AdminButton
-                icon="mail"
-                onClick={() => toast(`Tautan reset kata sandi dikirim ke ${open.email}.`, "info")}
-              >
-                Kirim reset sandi
-              </AdminButton>
-              {open.status === "ACTIVE" ? (
-                <AdminButton variant="danger" icon="lock" onClick={() => setConfirm({ ids: [open.id], to: "INACTIVE" })}>
-                  Nonaktifkan
-                </AdminButton>
-              ) : (
-                <AdminButton variant="primary" icon="refresh" onClick={() => setConfirm({ ids: [open.id], to: "ACTIVE" })}>
-                  Aktifkan
+              {u.profile && (
+                <AdminButton
+                  icon="chat"
+                  onClick={() => {
+                    copyText(u.profile!.whatsappNumber);
+                    toast(`Nomor WhatsApp ${u.profile!.whatsappNumber} disalin.`, "info");
+                  }}
+                >
+                  Salin WhatsApp
                 </AdminButton>
               )}
+              {u.status === "ACTIVE" ? (
+                <AdminButton variant="danger" icon="lock" disabled={busy} onClick={() => setConfirm({ id: u.id, name: displayName(u), to: "SUSPENDED" })}>
+                  Tangguhkan
+                </AdminButton>
+              ) : u.status !== "PENDING_VERIFICATION" ? (
+                <AdminButton variant="primary" icon="refresh" disabled={busy} onClick={() => setConfirm({ id: u.id, name: displayName(u), to: "ACTIVE" })}>
+                  Aktifkan kembali
+                </AdminButton>
+              ) : null}
             </>
           )
         }
       >
-        {open && (
+        {!u ? (
+          detailError ? (
+            <Note tone="warning">Gagal memuat detail: {detailError}</Note>
+          ) : (
+            <p className="text-sm text-ink-muted">Memuat detail peserta…</p>
+          )
+        ) : (
           <div className="flex flex-col gap-6">
             <div className="flex flex-wrap items-center gap-4 rounded-[24px] bg-canvas p-4">
-              <Avatar name={open.name} size="lg" />
+              <Avatar name={displayName(u)} size="lg" />
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <span className="font-semibold tracking-tight">{open.name}</span>
+                <span className="font-semibold tracking-tight">{displayName(u)}</span>
                 <span className="flex flex-wrap gap-1.5">
-                  <StatusPill status={open.status} />
-                  {reg && <TypeBadge type={reg.type} />}
-                  {reg && <StatusPill status={reg.status} />}
-                  {!open.emailVerified && <StatusPill status="PENDING" label="Email belum verifikasi" />}
+                  <UserStatusPill status={u.status} />
+                  {!u.emailVerifiedAt && u.status !== "PENDING_VERIFICATION" && <StatusPill status="PENDING" label="Email belum verifikasi" />}
                 </span>
               </div>
               <div className="flex flex-col items-end text-right">
-                <span className="tabular text-xl font-semibold tracking-tight">{points.reduce((s, x) => s + x.points, 0)}</span>
+                <span className="tabular text-xl font-semibold tracking-tight">{open.points.toLocaleString("id-ID")}</span>
                 <span className="text-xs text-ink-muted">poin</span>
               </div>
             </div>
@@ -378,10 +415,10 @@ export function PesertaClient() {
               onChange={setTab}
               options={[
                 { value: "profil", label: "Profil" },
-                { value: "pendaftaran", label: "Pendaftaran" },
+                { value: "pendaftaran", label: "Pendaftaran", count: u.registrations.length },
                 { value: "pembayaran", label: "Pembayaran", count: pays.length },
-                { value: "ujian", label: "Sesi ujian", count: sessions.length },
-                { value: "sertifikat", label: "Sertifikat" },
+                { value: "ujian", label: "Sesi ujian", count: u.examSessions.length },
+                { value: "sertifikat", label: "Sertifikat", count: u.certificates.length },
                 { value: "poin", label: "Poin" },
               ]}
             />
@@ -389,32 +426,49 @@ export function PesertaClient() {
             {tab === "profil" && (
               <>
                 <Section title="Data profil">
-                  <KV
-                    rows={[
-                      ["Nama lengkap", open.name],
-                      ["Jenis kelamin", open.gender === "L" ? "Laki-laki" : "Perempuan"],
-                      ["Email", open.email],
-                      ["WhatsApp", <span key="wa" className="tabular">{open.whatsapp}</span>],
-                      ["Sekolah / kampus", open.school],
-                      ["Kota / provinsi", `${open.city}, ${open.province}`],
-                      ["Jenjang", levelLabel[open.level]],
-                      ["Email terverifikasi", open.emailVerified ? "Ya" : "Belum"],
-                      ["Tanggal daftar", fmtDate(open.registeredAt, true)],
-                      ["Login terakhir", fmtDate(open.lastLoginAt, true)],
-                    ]}
-                  />
+                  {u.profile ? (
+                    <KV
+                      rows={[
+                        ["Nama lengkap", u.profile.fullName],
+                        ["Email", u.email],
+                        ["WhatsApp", <span key="wa" className="tabular">{u.profile.whatsappNumber}</span>],
+                        ["Sekolah / kampus", u.profile.schoolName],
+                        ["Jenjang", `${u.profile.educationLevel?.name ?? "—"}${u.profile.grade ? ` · Kelas ${u.profile.grade}` : ""}`],
+                        ["Tempat, tanggal lahir", `${u.profile.placeOfBirth ?? "—"}, ${u.profile.birthDate ? fmtDate(u.profile.birthDate) : "—"}`],
+                        ["Alamat", u.profile.address],
+                        ["Wali", u.profile.guardianName ?? "—"],
+                        ["Email terverifikasi", u.emailVerifiedAt ? fmtDate(u.emailVerifiedAt, true) : "Belum"],
+                        ["Akun dibuat", fmtDate(u.createdAt, true)],
+                        ["Login terakhir", u.lastLoginAt ? fmtDate(u.lastLoginAt, true) : "Belum pernah"],
+                      ]}
+                    />
+                  ) : (
+                    <EmptyBlock icon="user" title="Profil belum dilengkapi" text={`Akun ${u.email} dibuat ${fmtDate(u.createdAt, true)}.`} />
+                  )}
                 </Section>
-                <Section title="Riwayat status akun">
-                  <Timeline items={open.statusLog} />
+                <Section title="Riwayat status akun (audit log)">
+                  {open.statusLog.length ? (
+                    <Timeline
+                      items={open.statusLog.map((l) => ({
+                        at: l.createdAt,
+                        status: l.afterData?.status ? USER_STATUS[l.afterData.status as UserStatus]?.pill ?? l.afterData.status : l.action,
+                        by: l.actor?.name ?? "Sistem",
+                        note: l.reason,
+                      }))}
+                    />
+                  ) : (
+                    <p className="text-sm text-ink-muted">Belum ada perubahan status oleh admin.</p>
+                  )}
                 </Section>
               </>
             )}
 
             {tab === "pendaftaran" &&
-              (reg ? (
-                <>
+              (u.registrations.length ? (
+                u.registrations.map((g) => (
                   <Section
-                    title={EVENT.name}
+                    key={g.id}
+                    title={g.competition.name}
                     action={
                       <Link href="/admin/pendaftaran" className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-brand-blue-deep">
                         Kelola <Icon name="arrowRight" size={16} />
@@ -423,42 +477,33 @@ export function PesertaClient() {
                   >
                     <KV
                       rows={[
-                        ["No. pendaftaran", reg.id],
-                        ["Jenis", <TypeBadge key="t" type={reg.type} />],
-                        ["Status", <StatusPill key="s" status={reg.status} />],
-                        ["Diajukan", reg.submittedAt ? fmtDate(reg.submittedAt, true) : "Belum diajukan"],
+                        ["Jenis", <TypeBadge key="t" type={g.registrationType} />],
+                        ["Status", <StatusPill key="s" status={g.status} />],
+                        ["Jenjang", g.educationLevel.name],
+                        ["Diajukan", g.submittedAt ? fmtDate(g.submittedAt, true) : "Belum diajukan"],
+                        ["Aktif sejak", g.activatedAt ? fmtDate(g.activatedAt, true) : "—"],
                       ]}
                     />
-                    <div className="flex flex-wrap gap-1.5">
-                      {reg.subjects.map((s) => (
-                        <span key={s} className="rounded-full bg-brand-blue-soft px-3 py-1 text-xs font-medium text-brand-blue-deep">
-                          {s}
-                        </span>
-                      ))}
-                    </div>
-                    {reg.rejectReason && <Note tone="warning">Alasan penolakan: {reg.rejectReason}</Note>}
+                    {g.subjects.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {g.subjects.map((s) => (
+                          <span key={s.id} className="rounded-full bg-brand-blue-soft px-3 py-1 text-xs font-medium text-brand-blue-deep">
+                            {s.competitionSubject.subject.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {g.reviewNote && <Note tone="warning">Catatan peninjauan: {g.reviewNote}</Note>}
                   </Section>
-                  <Section title="Riwayat pendaftaran">
-                    <Timeline items={reg.history} />
-                  </Section>
-                </>
+                ))
               ) : (
-                <EmptyBlock
-                  icon="clipboard"
-                  title="Belum mendaftar event"
-                  text={`Peserta belum memilih mapel di ${EVENT.name}. Pendaftaran ditutup 20 Des 2026.`}
-                  action={
-                    <AdminButton icon="send" onClick={() => toast(`Pengingat pendaftaran dikirim ke ${open.name}.`, "info")}>
-                      Kirim pengingat
-                    </AdminButton>
-                  }
-                />
+                <EmptyBlock icon="clipboard" title="Belum mendaftar event" text="Peserta belum membuat pendaftaran di event mana pun." />
               ))}
 
             {tab === "pembayaran" &&
               (pays.length ? (
                 <Section
-                  title="Tagihan VIP (QRIS)"
+                  title="Tagihan"
                   action={
                     <Link href="/admin/pembayaran" className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-brand-blue-deep">
                       Kelola <Icon name="arrowRight" size={16} />
@@ -472,40 +517,36 @@ export function PesertaClient() {
                           <Icon name="qr" size={18} />
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="font-medium">{x.reference}</span>
+                          <span className="font-medium">{x.invoiceNumber}</span>
                           <span className="text-xs text-ink-muted">
-                            {x.invoice} · dibuat {fmtDate(x.createdAt, true)}
+                            {x.competition} · {x.purpose === "SUBJECT_ADDON" ? "Tambah mapel" : "Pendaftaran"} · dibuat {fmtDate(x.createdAt, true)}
                             {x.paidAt ? ` · lunas ${fmtDate(x.paidAt, true)}` : ""}
                           </span>
                         </span>
-                        <span className="tabular font-semibold">{rupiah(x.amount)}</span>
-                        <StatusPill status={x.status} />
-                        {x.anomaly && !x.anomaly.resolved && <StatusPill status="ANOMALY" />}
+                        <span className="tabular font-semibold">{rupiah(Number(x.amount))}</span>
+                        <StatusPill status={x.status} label={PAYMENT_STATUS_LABEL[x.status]} />
                       </li>
                     ))}
                   </ul>
                 </Section>
               ) : (
-                <EmptyBlock
-                  icon="card"
-                  title="Tidak ada pembayaran"
-                  text={reg?.type === "FREE" ? "Peserta memakai pendaftaran Gratis — tidak ada tagihan." : "Belum ada tagihan VIP."}
-                />
+                <EmptyBlock icon="card" title="Tidak ada pembayaran" text="Belum ada tagihan untuk peserta ini." />
               ))}
 
             {tab === "ujian" &&
-              (sessions.length ? (
-                <Section title={`Jadwal ujian · ${EVENT.examDays}`}>
+              (u.examSessions.length ? (
+                <Section title="Sesi ujian">
                   <ul className="flex flex-col gap-2.5">
-                    {sessions.map((s) => (
-                      <li key={s.subject} className="flex flex-wrap items-center gap-3 rounded-2xl border border-line-soft p-4">
+                    {u.examSessions.map((s) => (
+                      <li key={s.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-line-soft p-4">
                         <span className="flex size-10 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue-deep">
                           <Icon name="clock" size={18} />
                         </span>
                         <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="font-medium">{s.subject}</span>
+                          <span className="font-medium">{s.competitionSubject.subject.name}</span>
                           <span className="text-xs text-ink-muted">
-                            {s.window} · {s.questions} soal · {s.durationMinutes} menit
+                            Mulai {fmtDate(s.startedAt, true)}
+                            {s.submittedAt ? ` · dikumpulkan ${fmtDate(s.submittedAt, true)}` : ""}
                           </span>
                         </span>
                         <StatusPill status={s.status} />
@@ -514,39 +555,60 @@ export function PesertaClient() {
                   </ul>
                 </Section>
               ) : (
-                <EmptyBlock
-                  icon="clock"
-                  title="Belum ada sesi ujian"
-                  text="Sesi ujian dibuat untuk tiap mapel setelah pendaftaran berstatus Aktif."
-                />
+                <EmptyBlock icon="clock" title="Belum ada sesi ujian" text="Sesi ujian tercatat saat peserta mulai mengerjakan mapel." />
               ))}
 
-            {tab === "sertifikat" && (
-              <EmptyBlock
-                icon="medal"
-                title="Belum ada sertifikat"
-                text={
-                  sessions.length
-                    ? `Sertifikat ${sessions.length} mapel terbit setelah ujian ${EVENT.examDays} selesai dan hasil diumumkan.`
-                    : "Sertifikat hanya untuk peserta dengan pendaftaran aktif yang menyelesaikan ujian."
-                }
-              />
-            )}
+            {tab === "sertifikat" &&
+              (u.certificates.length ? (
+                <Section title="Sertifikat">
+                  <ul className="flex flex-col gap-2.5">
+                    {u.certificates.map((c) => (
+                      <li key={c.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-line-soft p-4">
+                        <Icon name="medal" size={18} className="text-brand-blue" />
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="font-medium">{c.certificateNumber}</span>
+                          <span className="text-xs text-ink-muted">
+                            {c.type}
+                            {c.issuedAt ? ` · terbit ${fmtDate(c.issuedAt, true)}` : ""}
+                          </span>
+                        </span>
+                        <StatusPill status={c.status} />
+                      </li>
+                    ))}
+                  </ul>
+                </Section>
+              ) : (
+                <EmptyBlock icon="medal" title="Belum ada sertifikat" text="Sertifikat terbit setelah ujian selesai dan hasil diumumkan." />
+              ))}
 
             {tab === "poin" && (
-              <Section title="Riwayat poin loyalitas">
-                <ul className="flex flex-col divide-y divide-line-soft rounded-2xl border border-line-soft">
-                  {points.map((x) => (
-                    <li key={x.label} className="flex items-center gap-3 px-4 py-3 text-sm">
-                      <Icon name="star" size={16} className="text-brand-blue" />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span>{x.label}</span>
-                        <span className="tabular text-xs text-ink-muted">{fmtDate(x.at, true)}</span>
-                      </span>
-                      <span className="tabular font-semibold text-success">+{x.points}</span>
-                    </li>
-                  ))}
-                </ul>
+              <Section
+                title="Riwayat poin loyalitas"
+                action={
+                  <Link href="/admin/loyalti" className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-brand-blue-deep">
+                    Kelola <Icon name="arrowRight" size={16} />
+                  </Link>
+                }
+              >
+                {open.loyalty.length ? (
+                  <ul className="flex flex-col divide-y divide-line-soft rounded-2xl border border-line-soft">
+                    {open.loyalty.map((x) => (
+                      <li key={x.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+                        <Icon name="star" size={16} className="text-brand-blue" />
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span>{x.reason}</span>
+                          <span className="tabular text-xs text-ink-muted">{fmtDate(x.createdAt, true)}</span>
+                        </span>
+                        <span className={x.delta >= 0 ? "tabular font-semibold text-success" : "tabular font-semibold text-danger"}>
+                          {x.delta >= 0 ? "+" : ""}
+                          {x.delta}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <EmptyBlock icon="star" title="Belum ada transaksi poin" />
+                )}
               </Section>
             )}
           </div>
@@ -556,29 +618,17 @@ export function PesertaClient() {
       <ConfirmDialog
         open={!!confirm}
         onClose={() => setConfirm(null)}
-        danger={confirm?.to === "INACTIVE"}
+        danger={confirm?.to === "SUSPENDED"}
         requireReason
-        title={
-          confirm?.to === "INACTIVE"
-            ? confirm.ids.length > 1
-              ? `Nonaktifkan ${confirm.ids.length} peserta?`
-              : "Nonaktifkan peserta?"
-            : "Aktifkan kembali peserta?"
-        }
+        title={confirm?.to === "SUSPENDED" ? `Tangguhkan ${confirm.name}?` : `Aktifkan kembali ${confirm?.name ?? "peserta"}?`}
         text={
-          confirm?.to === "INACTIVE"
-            ? "Peserta tidak dapat login dan sesi aktifnya diakhiri. Data pendaftaran & pembayaran tetap tersimpan."
+          confirm?.to === "SUSPENDED"
+            ? "Peserta tidak dapat login dan semua sesi aktifnya diakhiri. Data pendaftaran & pembayaran tetap tersimpan."
             : "Peserta dapat login kembali dan melanjutkan pendaftarannya."
         }
-        confirmLabel={confirm?.to === "INACTIVE" ? "Nonaktifkan" : "Aktifkan"}
+        confirmLabel={confirm?.to === "SUSPENDED" ? "Tangguhkan" : "Aktifkan"}
         onConfirm={(reason) => {
-          if (!confirm) return;
-          if (confirm.ids.length === 0) {
-            toast("Tidak ada peserta aktif di pilihan.", "warning");
-          } else {
-            applyStatus(confirm.ids, confirm.to, reason);
-          }
-          confirm.clear?.();
+          if (confirm) void applyStatus(confirm, reason);
         }}
       />
     </>

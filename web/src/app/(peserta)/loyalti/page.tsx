@@ -1,22 +1,21 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Card, cx } from "@/components/ui/primitives";
-import { formatNumber } from "@/lib/sample-data";
 import { getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
 import CountUp from "@/components/reactbits/CountUp";
 import SpotlightCard from "@/components/reactbits/SpotlightCard";
-import {
-  loyaltyAroundMe,
-  loyaltySummary,
-  loyaltyTop,
-  pointHistory,
-  waysToEarn,
-  type LoyaltyRow,
-} from "@/lib/sample/loyalti";
-import { requireParticipant } from "@/server/auth/session";
+import { getCurrentActor, requireParticipant } from "@/server/auth/session";
+import { getSetting } from "@/server/lib/settings";
+import { getLoyaltyLeaderboard } from "@/server/modules/loyalty/leaderboard";
+import { getBalance, listHistory } from "@/server/modules/loyalty/service";
 
 export const metadata: Metadata = { title: "Loyalti Poin" };
+
+const formatNumber = (n: number) => new Intl.NumberFormat("id-ID").format(n);
+const formatDate = (d: Date) =>
+  new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Jakarta" }).format(d);
 
 function initialsOf(name: string) {
   return name
@@ -27,19 +26,33 @@ function initialsOf(name: string) {
     .join("");
 }
 
+type BoardRow = { rank: number; name: string; points: number; isMe: boolean };
+
 export default async function LoyaltiPage() {
-  const user = await requireParticipant();
+  await requireParticipant();
+  const user = await getCurrentActor();
+  if (!user) redirect("/login");
   const whatsappHref = getAdminWhatsAppHref();
-  const around = loyaltyAroundMe.map((r) =>
-    r.isMe ? { ...r, name: `${user.name} (kamu)` } : r,
-  );
-  const participants = formatNumber(loyaltySummary.totalParticipants);
+  const [balance, history, board, perExam, vipInitial] = await Promise.all([
+    getBalance(user.id),
+    listHistory(user.id, 20),
+    getLoyaltyLeaderboard(user.id, 10),
+    getSetting("loyalty.points_per_exam"),
+    getSetting("vip.initial_loyalty_points"),
+  ]);
+
+  // Hanya cara perolehan poin yang benar-benar dicatat sistem, dengan besaran dari pengaturan.
+  const waysToEarn = [
+    ...(perExam > 0 ? [`Menyelesaikan ujian: +${formatNumber(perExam)} poin untuk setiap mapel`] : []),
+    ...(vipInitial > 0 ? [`Pendaftaran VIP diaktifkan: +${formatNumber(vipInitial)} poin (sekali per akun)`] : []),
+    "Poin tambahan dari panitia untuk kegiatan tertentu akan tercatat di riwayat poin.",
+  ];
 
   return (
     <>
       <PageHeader
         title="Loyalti Poin"
-        subtitle="Peringkat loyalti terpisah dari peringkat nilai ujian. Mekanisme perolehan poin masih ditetapkan panitia."
+        subtitle="Peringkat loyalti terpisah dari peringkat nilai ujian."
       />
 
       <section className="grid gap-5 lg:grid-cols-[2fr_1fr]">
@@ -58,18 +71,20 @@ export default async function LoyaltiPage() {
             <div>
               <dt className="sr-only">Total poin</dt>
               <dd className="tabular text-5xl leading-none font-semibold text-brand-lime sm:text-[56px]">
-                <CountUp to={loyaltySummary.points} separator="." duration={1.6} />
+                <CountUp to={balance} separator="." duration={1.6} />
               </dd>
             </div>
-            <div className="flex flex-col">
-              <dt className="text-[13px] text-brand-mist">Peringkat loyalti</dt>
-              <dd className="tabular text-[28px] leading-tight font-semibold">
-                #{loyaltySummary.rank}
-              </dd>
-            </div>
+            {board.me && (
+              <div className="flex flex-col">
+                <dt className="text-[13px] text-brand-mist">Peringkat loyalti</dt>
+                <dd className="tabular text-[28px] leading-tight font-semibold">#{board.me.rank}</dd>
+              </div>
+            )}
           </dl>
           <span className="relative text-[13px] text-brand-mist">
-            Dari {participants} peserta · diperbarui langsung
+            {board.me
+              ? `Dari ${formatNumber(board.totalRanked)} peserta yang memiliki poin`
+              : "Kumpulkan poin untuk masuk peringkat loyalti"}
           </span>
         </SpotlightCard>
 
@@ -83,9 +98,6 @@ export default async function LoyaltiPage() {
               </li>
             ))}
           </ul>
-          <span className="mt-auto text-xs text-ink-muted">
-            Pemenang loyalti diumumkan di Instagram @aksarachampion.
-          </span>
         </Card>
       </section>
 
@@ -93,44 +105,61 @@ export default async function LoyaltiPage() {
         <Card className="flex min-w-0 flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[17px] font-bold">Leaderboard loyalti</h2>
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold">
-              <span className="size-2 rounded-full bg-success" aria-hidden="true" />
-              Live · {participants} peserta
+            <span className="text-xs font-semibold text-ink-muted">
+              {formatNumber(board.totalRanked)} peserta
             </span>
           </div>
-          <ol aria-label="Leaderboard loyalti, 3 teratas" className="flex flex-col gap-1">
-            {loyaltyTop.map((r) => (
-              <LoyaltyItem key={r.rank} row={r} />
-            ))}
-          </ol>
-          <div aria-hidden="true" className="px-3 text-center text-sm font-bold text-ink-muted">
-            ⋯
-          </div>
-          <ol aria-label="Posisi kamu di leaderboard loyalti" className="flex flex-col gap-1">
-            {around.map((r) => (
-              <LoyaltyItem key={r.rank} row={r} />
-            ))}
-          </ol>
+          {board.top.length === 0 ? (
+            <p className="py-6 text-center text-sm text-ink-muted">Belum ada peserta yang memiliki poin.</p>
+          ) : (
+            <>
+              <ol aria-label={`Leaderboard loyalti, ${board.top.length} teratas`} className="flex flex-col gap-1">
+                {board.top.map((r, i) => (
+                  <LoyaltyItem key={`${r.rank}-${i}`} row={r} />
+                ))}
+              </ol>
+              {board.me && !board.meInTop && (
+                <>
+                  <div aria-hidden="true" className="px-3 text-center text-sm font-bold text-ink-muted">
+                    ⋯
+                  </div>
+                  <ol aria-label="Posisi kamu di leaderboard loyalti" className="flex flex-col gap-1">
+                    <LoyaltyItem row={board.me} />
+                  </ol>
+                </>
+              )}
+            </>
+          )}
         </Card>
 
         <Card className="flex flex-col gap-3">
           <h2 className="text-[17px] font-bold">Riwayat poin</h2>
-          <ul>
-            {pointHistory.map((h) => (
-              <li
-                key={h.what}
-                className="flex items-center justify-between gap-3 border-t border-line-soft py-2.5"
-              >
-                <span className="flex min-w-0 flex-col">
-                  <span className="text-sm font-semibold">{h.what}</span>
-                  <span className="text-xs text-ink-muted">{h.when}</span>
-                </span>
-                <span className="tabular flex-none text-sm font-semibold text-success">
-                  +{formatNumber(h.points)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          {history.length === 0 ? (
+            <p className="text-sm text-ink-muted">Belum ada riwayat poin.</p>
+          ) : (
+            <ul>
+              {history.map((h) => (
+                <li
+                  key={String(h.id)}
+                  className="flex items-center justify-between gap-3 border-t border-line-soft py-2.5"
+                >
+                  <span className="flex min-w-0 flex-col">
+                    <span className="text-sm font-semibold">{h.reason}</span>
+                    <span className="text-xs text-ink-muted">{formatDate(h.createdAt)}</span>
+                  </span>
+                  <span
+                    className={cx(
+                      "tabular flex-none text-sm font-semibold",
+                      h.delta >= 0 ? "text-success" : "text-danger",
+                    )}
+                  >
+                    {h.delta >= 0 ? "+" : "−"}
+                    {formatNumber(Math.abs(h.delta))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           {whatsappHref ? (
             <a
               href={whatsappHref}
@@ -153,7 +182,7 @@ export default async function LoyaltiPage() {
   );
 }
 
-function LoyaltyItem({ row }: { row: LoyaltyRow }) {
+function LoyaltyItem({ row }: { row: BoardRow }) {
   return (
     <li
       aria-current={row.isMe ? "true" : undefined}
@@ -165,13 +194,13 @@ function LoyaltyItem({ row }: { row: LoyaltyRow }) {
       <span className="tabular w-8 flex-none font-semibold">{row.rank}</span>
       <span
         aria-hidden="true"
-        className="flex size-9 flex-none items-center justify-center rounded-full bg-brand-mist text-[13px] font-semibold"
+        className="flex size-9 flex-none items-center justify-center rounded-full bg-brand-blue-soft text-[13px] font-semibold text-brand-blue-deep dark:text-ink"
       >
         {initialsOf(row.name)}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-bold">{row.name}</span>
-        <span className="truncate text-xs text-ink-muted">{row.school}</span>
+      <span className="min-w-0 flex-1 truncate text-sm font-bold">
+        {row.name}
+        {row.isMe ? " (kamu)" : ""}
       </span>
       <span className="tabular flex-none font-semibold">{formatNumber(row.points)}</span>
     </li>
