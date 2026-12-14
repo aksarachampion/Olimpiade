@@ -11,7 +11,7 @@ type Competition = {
   vipPrice: string | number; vipIncludedSubjects: number; vipExtraSubjectPrice: string | number;
   maxSubjectsFree: number; maxSubjectsVip: number; freeRegistrationEnabled: boolean; vipRegistrationEnabled: boolean;
   _count: { registrations: number };
-  subjects: Array<{ id: string; windowStartAt: string; durationMinutes: number; questionCount: number; subject: { id: string; code: string; name: string; educationLevel: { name: string; code: string } } }>;
+  subjects: Array<{ id: string; windowStartAt: string; windowEndAt: string; durationMinutes: number; questionCount: number; subject: { id: string; code: string; name: string; educationLevel: { name: string; code: string } } }>;
   freeRequirements: Requirement[];
 };
 type EventDraft = { name: string; description: string; registrationOpenAt: string; registrationCloseAt: string; eventStartAt: string; eventEndAt: string; vipPrice: string; maxSubjectsFree: number; maxSubjectsVip: number };
@@ -19,6 +19,18 @@ const initialDraft = (): EventDraft => ({ name: "", description: "", registratio
 const input = "min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink";
 const btn = "inline-flex min-h-10 items-center justify-center rounded-xl bg-brand-navy px-4 text-sm font-semibold text-white disabled:opacity-50";
 const dateValue = (value: string) => value ? new Date(value).toISOString().slice(0, 16) : "";
+/** Pecah instant menjadi tanggal dan jam WIB (YYYY-MM-DD, HH:mm), tidak bergantung zona waktu browser. */
+const wibParts = (value: string) => {
+  const d = new Date(new Date(value).getTime() + 7 * 3600_000).toISOString();
+  return { date: d.slice(0, 10), time: d.slice(11, 16) };
+};
+/** Selisih menit antara dua jam HH:mm pada tanggal yang sama; 0 bila tidak valid. */
+const subjectWindowMinutes = (start: string, end: string) => {
+  const [sh, sm] = start.split(":").map(Number);
+  const [eh, em] = end.split(":").map(Number);
+  if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return 0;
+  return eh * 60 + em - (sh * 60 + sm);
+};
 const eventDraft = (row: Competition): EventDraft => ({ name: row.name, description: row.description ?? "", registrationOpenAt: dateValue(row.registrationOpenAt ?? ""), registrationCloseAt: dateValue(row.registrationCloseAt ?? ""), eventStartAt: dateValue(row.eventStartAt ?? ""), eventEndAt: dateValue(row.eventEndAt ?? ""), vipPrice: String(row.vipPrice), maxSubjectsFree: row.maxSubjectsFree, maxSubjectsVip: row.maxSubjectsVip });
 
 export function LiveEventManager() {
@@ -32,7 +44,7 @@ export function LiveEventManager() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [subject, setSubject] = useState({ levelCode: "SMA", code: "", name: "", date: "", time: "08:00", durationMinutes: 120, questionCount: 30 });
+  const [subject, setSubject] = useState({ levelCode: "SMA", code: "", name: "", date: "", time: "08:00", endTime: "10:00", questionCount: 30 });
   const [editingSubjectId, setEditingSubjectId] = useState("");
 
   const load = useCallback(async () => {
@@ -131,12 +143,17 @@ export function LiveEventManager() {
   const addSubject = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!selected || !subject.date || !catalogSubjectId) return;
-    const start = new Date(`${subject.date}T${subject.time}:00`);
+    const windowMinutes = subjectWindowMinutes(subject.time, subject.endTime);
+    if (windowMinutes <= 0) { setError("Waktu selesai harus lebih besar dari waktu mulai."); return; }
+    if (windowMinutes < 20) { setError("Jendela ujian minimal 20 menit."); return; }
+    // Waktu dinyatakan dalam WIB secara eksplisit (+07:00), bukan zona waktu browser.
+    const start = new Date(`${subject.date}T${subject.time}:00+07:00`);
     const close = new Date(start.getTime() + 15 * 60_000);
-    const end = new Date(close.getTime() + subject.durationMinutes * 60_000);
+    const end = new Date(`${subject.date}T${subject.endTime}:00+07:00`);
     const result = await save(`/api/admin/competitions/${selected}/subjects`, "POST", {
-      ...subject, code: subject.code.trim().toUpperCase(),
-      windowStartAt: start.toISOString(), startCloseAt: close.toISOString(), windowEndAt: end.toISOString(), questionCount: subject.questionCount,
+      levelCode: subject.levelCode, code: subject.code.trim().toUpperCase(), name: subject.name, questionCount: subject.questionCount,
+      durationMinutes: windowMinutes,
+      windowStartAt: start.toISOString(), startCloseAt: close.toISOString(), windowEndAt: end.toISOString(),
     }, editingSubjectId ? "Jadwal mata pelajaran diperbarui." : "Mapel event tersimpan.");
     if (result) {
       setEditingSubjectId("");
@@ -188,14 +205,14 @@ export function LiveEventManager() {
             <div className="sm:col-span-2"><button className={btn} disabled={saving}>{saving ? "Menyimpan…" : "Simpan perubahan event"}</button></div>
           </form>
           <div className="grid gap-3 md:grid-cols-2">
-            <div className="rounded-xl border border-line bg-surface p-4"><h4 className="font-semibold">Mapel event</h4><ul className="mt-2 flex flex-col gap-2 text-sm">{active.subjects.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2"><span>{item.subject.name} · {item.subject.educationLevel.name} · {dateValue(item.windowStartAt).replace("T", " ")} – selesai {new Date(new Date(item.windowStartAt).getTime() + item.durationMinutes * 60_000).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB</span>{(() => { const start = new Date(item.windowStartAt).getTime(); const end = start + item.durationMinutes * 60_000; const now = Date.now(); return <span className="rounded-full bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{now < start ? "Akan datang" : now <= end ? "Sedang berlangsung" : "Selesai"}</span>; })()}{active.status === "DRAFT" && <button type="button" className="text-xs font-semibold text-danger underline" onClick={() => void deleteSubject(item)}>Hapus</button>}{active.status === "DRAFT" && <button type="button" className="text-xs font-semibold text-brand-blue-deep underline" onClick={() => { setEditingSubjectId(item.id); setCatalogSubjectId(item.subject.id); setSubject({ levelCode: item.subject.educationLevel.code, code: item.subject.code, name: item.subject.name, date: dateValue(item.windowStartAt).slice(0, 10), time: dateValue(item.windowStartAt).slice(11, 16), durationMinutes: item.durationMinutes, questionCount: item.questionCount }); }}>Edit jadwal</button>}</li>)}</ul>
+            <div className="rounded-xl border border-line bg-surface p-4"><h4 className="font-semibold">Mapel event</h4><ul className="mt-2 flex flex-col gap-2 text-sm">{active.subjects.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2"><span>{item.subject.name} · {item.subject.educationLevel.name} · {item.subject.code} · mulai {wibParts(item.windowStartAt).date} {wibParts(item.windowStartAt).time} – selesai {wibParts(item.windowEndAt).time} WIB · durasi {item.durationMinutes} menit</span>{(() => { const start = new Date(item.windowStartAt).getTime(); const end = new Date(item.windowEndAt).getTime(); const now = Date.now(); return <span className="rounded-full bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{now < start ? "Akan datang" : now <= end ? "Sedang berlangsung" : "Selesai"}</span>; })()}{active.status === "DRAFT" && <button type="button" className="text-xs font-semibold text-danger underline" onClick={() => void deleteSubject(item)}>Hapus</button>}{active.status === "DRAFT" && <button type="button" className="text-xs font-semibold text-brand-blue-deep underline" onClick={() => { setEditingSubjectId(item.id); setCatalogSubjectId(item.subject.id); setSubject({ levelCode: item.subject.educationLevel.code, code: item.subject.code, name: item.subject.name, date: wibParts(item.windowStartAt).date, time: wibParts(item.windowStartAt).time, endTime: wibParts(item.windowEndAt).time, questionCount: item.questionCount }); }}>Edit jadwal</button>}</li>)}</ul>
               {active.status === "DRAFT" && <form onSubmit={(event) => void addSubject(event)} className="mt-4 grid gap-2 border-t border-line pt-3">
                 <label className="text-xs font-semibold text-ink-muted">Jenjang<select className={`${input} mt-1`} disabled={!!editingSubjectId} value={subject.levelCode} onChange={(e) => { setCatalogSubjectId(""); setSubject({ ...subject, levelCode: e.target.value, code: "", name: "" }); }}><option value="SD">SD/MI</option><option value="SMP">SMP/MTs</option><option value="SMA">SMA/MA/SMK</option><option value="UNIVERSITAS">Universitas</option></select></label>
                 <label className="text-xs font-semibold text-ink-muted">Mata pelajaran (sesuai jenjang)<select required className={`${input} mt-1`} disabled={!!editingSubjectId} value={catalogSubjectId} onChange={(e) => selectCatalogSubject(e.target.value)}><option value="">Pilih mata pelajaran…</option>{subjectCatalog.filter((item) => item.educationLevel.code === subject.levelCode && (item.id === catalogSubjectId || !active.subjects.some((added) => added.subject.id === item.id))).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
                 <div className="grid grid-cols-2 gap-2"><label className="text-xs font-semibold text-ink-muted">Kode<input readOnly className={`${input} mt-1 bg-canvas`} value={subject.code} placeholder="Pilih mapel dulu" /></label><label className="text-xs font-semibold text-ink-muted">Nama mapel<input readOnly className={`${input} mt-1 bg-canvas`} value={subject.name} placeholder="Pilih mapel dulu" /></label></div>
-                <div className="grid grid-cols-2 gap-2"><label className="text-xs font-semibold text-ink-muted">Tanggal ujian<input required type="date" className={`${input} mt-1`} value={subject.date} onChange={(e) => setSubject({ ...subject, date: e.target.value })} /></label><label className="text-xs font-semibold text-ink-muted">Waktu mulai<input required type="time" className={`${input} mt-1`} value={subject.time} onChange={(e) => setSubject({ ...subject, time: e.target.value })} /></label></div>
-                <p className="text-xs text-ink-muted">Waktu selesai: {subject.date && subject.time ? new Date(new Date(`${subject.date}T${subject.time}:00+07:00`).getTime() + subject.durationMinutes * 60_000).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }) : "isi tanggal dan waktu mulai"}</p>
-                <div className="flex flex-wrap gap-2"><button className={`${btn} mt-1`} disabled={saving || !catalogSubjectId}>{saving ? "Menyimpan…" : editingSubjectId ? "Simpan jadwal mapel" : "Tambah mapel"}</button>{editingSubjectId && <button type="button" className="mt-1 rounded-xl border border-line px-4 text-sm font-semibold" onClick={() => { setEditingSubjectId(""); setCatalogSubjectId(""); setSubject({ levelCode: "SMA", code: "", name: "", date: "", time: "08:00", durationMinutes: 120, questionCount: 30 }); }}>Batal edit</button>}</div>
+                <div className="grid grid-cols-3 gap-2"><label className="text-xs font-semibold text-ink-muted">Tanggal ujian<input required type="date" className={`${input} mt-1`} value={subject.date} onChange={(e) => setSubject({ ...subject, date: e.target.value })} /></label><label className="text-xs font-semibold text-ink-muted">Waktu mulai<input required type="time" className={`${input} mt-1`} value={subject.time} onChange={(e) => setSubject({ ...subject, time: e.target.value })} /></label><label className="text-xs font-semibold text-ink-muted">Waktu selesai<input required type="time" className={`${input} mt-1`} value={subject.endTime} onChange={(e) => setSubject({ ...subject, endTime: e.target.value })} /></label></div>
+                <p className="text-xs text-ink-muted">Durasi jendela: {subjectWindowMinutes(subject.time, subject.endTime) > 0 ? `${subjectWindowMinutes(subject.time, subject.endTime)} menit (dihitung dari waktu mulai dan selesai, WIB)` : "waktu selesai harus lebih besar dari waktu mulai"}</p>
+                <div className="flex flex-wrap gap-2"><button className={`${btn} mt-1`} disabled={saving || !catalogSubjectId}>{saving ? "Menyimpan…" : editingSubjectId ? "Simpan jadwal mapel" : "Tambah mapel"}</button>{editingSubjectId && <button type="button" className="mt-1 rounded-xl border border-line px-4 text-sm font-semibold" onClick={() => { setEditingSubjectId(""); setCatalogSubjectId(""); setSubject({ levelCode: "SMA", code: "", name: "", date: "", time: "08:00", endTime: "10:00", questionCount: 30 }); }}>Batal edit</button>}</div>
               </form>}
             </div>
             <div className="rounded-xl border border-line bg-surface p-4"><div className="flex items-center justify-between gap-2"><div><h4 className="font-semibold">Instruksi Gratis</h4><p className="text-xs text-ink-muted">Tautan dan instruksi berlaku hanya untuk event ini.</p></div><button type="button" className="text-sm font-semibold text-brand-blue-deep" disabled={saving || active.freeRequirements.length !== 5} onClick={() => void saveRequirements()}>Simpan</button></div>
