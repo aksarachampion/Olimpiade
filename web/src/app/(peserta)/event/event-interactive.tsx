@@ -202,3 +202,14 @@ export function SubjectsByLevel({ subjectsByLevel, myExamIds, serverNow, default
     </Card>
   );
 }
+
+/** Tombol buka buku panduan saja, untuk peserta yang sudah terdaftar (tanpa langkah persetujuan). */
+export function GuideReaderButton({ eventId }: { eventId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border-[1.5px] border-brand-blue bg-surface px-4 text-sm font-bold text-brand-blue-deep hover:bg-brand-blue-soft"><Icon name="book" size={17} />Buku panduan</button>
+      {open && <PolicyPdfReader eventId={eventId} onClose={() => setOpen(false)} onOpened={() => {}} />}
+    </>
+  );
+}

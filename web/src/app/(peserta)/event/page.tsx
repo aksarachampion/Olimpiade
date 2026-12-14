@@ -10,7 +10,7 @@ import { getCurrentActor } from "@/server/auth/session";
 import { getSetting } from "@/server/lib/settings";
 import { getEventConsentState } from "@/server/modules/registrations/policy-consent";
 import { WibClock } from "@/components/layout/wib-clock";
-import { GuideCard, SubjectsByLevel } from "./event-interactive";
+import { GuideCard, GuideReaderButton, SubjectsByLevel } from "./event-interactive";
 import { MySubjectsCard } from "./my-subjects-card";
 import { Breadcrumb, Steps } from "./steps";
 import { ParticipantAgenda } from "./participant-agenda";
@@ -69,6 +69,11 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
   const myProfile = actor ? await db.participantProfile.findUnique({ where: { userId: actor.id }, select: { educationLevel: { select: { code: true, name: true } } } }) : null;
   const myLevelCode = myProfile?.educationLevel?.code ?? null;
   const myLevelKey: LevelKey | null = myLevelCode === "SD" || myLevelCode === "SMP" || myLevelCode === "SMA" ? myLevelCode : myLevelCode === "UNIVERSITAS" ? "PT" : null;
+  // Pendaftaran peserta di event yang tampil: event yang sudah aktif tidak perlu memilih paket lagi.
+  const myRegistrations = actor ? await db.registration.findMany({ where: { userId: actor.id, competitionId: { in: listed.map((e) => e.id) }, status: { not: "CANCELLED" } }, select: { competitionId: true, status: true, registrationType: true } }) : [];
+  const myRegByEvent = new Map(myRegistrations.map((r) => [r.competitionId, r]));
+  const activeReg = competition ? myRegByEvent.get(competition.id) : undefined;
+  const registered = activeReg?.status === "ACTIVE";
   const myRegs = actor && competition ? await db.registrationSubject.findMany({ where: { registration: { userId: actor.id, competitionId: competition.id, status: "ACTIVE" } }, select: { id: true, competitionSubjectId: true } }) : [];
   const myExamIds: Record<string, string> = Object.fromEntries(myRegs.map((r) => [r.competitionSubjectId, r.id]));
   for (const item of competition?.subjects ?? []) {
@@ -96,7 +101,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
         <WibClock />
       </header>
 
-      <Steps
+      {!registered && <Steps
         label="Tahapan pendaftaran"
         steps={[
           { label: "Pilih event", state: "current" },
@@ -104,7 +109,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
           { label: "Jenis pendaftaran", state: "next" },
           { label: "Pilih mapel", state: "next" },
         ]}
-      />
+      />}
 
       <ParticipantAgenda userId={actor?.id ?? null} levelCode={myLevelCode} levelName={myProfile?.educationLevel?.name ?? null} />
 
@@ -117,6 +122,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {openEvents.map((e) => {
               const on = e.id === competition?.id;
+              const mine = myRegByEvent.get(e.id);
               return (
                 <Link
                   key={e.id}
@@ -127,7 +133,10 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
                 >
                   <span className="flex items-start justify-between gap-2">
                     <span className="text-[15px] font-bold">{e.name}</span>
-                    {on ? <Badge tone="blue">Dipilih</Badge> : <Badge tone="lime">Dibuka</Badge>}
+                    <span className="flex flex-wrap justify-end gap-1.5">
+                      {mine?.status === "ACTIVE" ? <Badge tone="green">Terdaftar</Badge> : mine ? <Badge tone="amber">Belum selesai</Badge> : null}
+                      {on ? <Badge tone="blue">Dipilih</Badge> : !mine && <Badge tone="lime">Dibuka</Badge>}
+                    </span>
                   </span>
                   <span className="text-[13px] text-ink-muted">
                     Ujian {formatDate(e.eventStartAt)} · tutup {formatDate(e.registrationCloseAt)} · {e._count.subjects} mapel
@@ -144,11 +153,11 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
         </section>
       )}
 
-      <section className="grid items-stretch gap-5 xl:grid-cols-[2fr_1fr]">
+      <section className={`grid items-stretch gap-5 ${registered ? "" : "xl:grid-cols-[2fr_1fr]"}`}>
         <article className="flex flex-col overflow-hidden rounded-3xl border border-line bg-surface">
           <div className="bg-hero-gradient relative flex flex-col gap-2.5 overflow-hidden p-6 text-white sm:p-7">
             <span aria-hidden="true" className="absolute -top-[70px] -right-[50px] size-60 rounded-full bg-white/12" />
-            <Badge tone={competition ? "lime" : "blue"} className="relative self-start">{competition ? "Pendaftaran dibuka" : "Belum ada event aktif"}</Badge>
+            <Badge tone={competition ? "lime" : "blue"} className="relative self-start">{registered ? "Kamu sudah terdaftar" : competition ? "Pendaftaran dibuka" : "Belum ada event aktif"}</Badge>
             <h2 className="relative text-2xl font-semibold tracking-tight sm:text-[28px]">
               {competition?.name ?? "Belum ada event yang dibuka"}
             </h2>
@@ -156,8 +165,8 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
           </div>
 
           <div className="flex flex-1 flex-col gap-5 p-5 sm:px-7 sm:py-6">
-            <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              {facts.map((f) => (
+            <dl className={`grid grid-cols-2 gap-3 ${registered ? "" : "md:grid-cols-4"}`}>
+              {(registered ? facts.slice(0, 2) : facts).map((f) => (
                 <div key={f.label} className="flex flex-col gap-1 rounded-2xl bg-canvas px-4 py-3.5">
                   <dt className="text-xs font-semibold text-ink-muted">{f.label}</dt>
                   <dd className="text-[15px] font-bold">{f.value}</dd>
@@ -165,7 +174,16 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
               ))}
             </dl>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            {registered && competition ? (
+              <div className="flex flex-wrap items-center gap-4 rounded-2xl bg-success-soft p-4">
+                <span className="grid size-11 flex-none place-items-center rounded-[14px] bg-surface text-success"><Icon name="check" /></span>
+                <span className="flex flex-[1_1_240px] flex-col gap-0.5">
+                  <span className="text-[15px] font-bold">Terdaftar jalur {activeReg?.registrationType === "VIP" ? "VIP" : "Gratis"} · aktif</span>
+                  <span className="text-[13px] text-ink-muted">Pendaftaranmu di event ini sudah selesai. Mapel, jadwal, dan tombol ujian ada di bawah.</span>
+                </span>
+                <GuideReaderButton eventId={competition.id} />
+              </div>
+            ) : <div className="grid gap-3 sm:grid-cols-2">
               {competition?.freeRegistrationEnabled ? <Link
                 href={`/event?eventId=${encodeURIComponent(competition.id)}&jenis=gratis#buku-panduan`}
                 aria-current={requestedPackage === "FREE" ? "true" : undefined}
@@ -204,7 +222,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
                   Daftar VIP <Icon name="arrowRight" size={15} />
                 </span>
               </Link> : <span aria-disabled="true" className="flex flex-col gap-1.5 rounded-2xl border border-line p-4 opacity-60"><b>Jalur VIP tidak tersedia</b><span className="text-[13px] text-ink-muted">Belum dibuka oleh panitia.</span></span>}
-            </div>
+            </div>}
 
             <p className="text-xs text-ink-muted">
               Mapel Penalaran (Perguruan Tinggi) berdurasi 90 menit. Pembayaran tidak dapat
@@ -213,7 +231,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
           </div>
         </article>
 
-        <GuideCard key={`${competition?.id ?? "none"}:${requestedPackage ?? ""}`} eventId={competition?.id ?? null} initialPackage={requestedPackage} alreadyConsented={consent.active} consentedAt={consent.consentedAt} />
+        {!registered && <GuideCard key={`${competition?.id ?? "none"}:${requestedPackage ?? ""}`} eventId={competition?.id ?? null} initialPackage={requestedPackage} alreadyConsented={consent.active} consentedAt={consent.consentedAt} />}
       </section>
 
       <MySubjectsCard eventId={competition?.id ?? null} />
