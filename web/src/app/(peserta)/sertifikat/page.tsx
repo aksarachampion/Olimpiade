@@ -6,6 +6,8 @@ import { Note } from "@/components/ui/primitives";
 import { redirect } from "next/navigation";
 import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import { listMyCertificates, MAX_CERTIFICATE_EVENTS } from "@/server/modules/certificates/service";
+import { listActiveProducts } from "@/server/modules/merchandise/service";
+import { toMerchView } from "@/server/modules/merchandise/view";
 import { CertificateList } from "./certificate-list";
 
 export const metadata: Metadata = { title: "Sertifikat" };
@@ -15,7 +17,10 @@ export default async function SertifikatPage() {
   await requireParticipant();
   const actor = await getCurrentActor();
   if (!actor) redirect("/login");
-  const rows = await listMyCertificates(actor.id);
+  const [rows, products] = await Promise.all([listMyCertificates(actor.id), listActiveProducts()]);
+  // Tawaran setelah unduh hanya memakai produk aktif yang ditandai unggulan oleh panitia.
+  const featured = products.find((p) => p.isFeaturedUpsell);
+  const upsell = featured ? toMerchView(featured) : null;
 
   const certificates = rows
     .filter((r) => r.status === "ISSUED")
@@ -45,7 +50,7 @@ export default async function SertifikatPage() {
         title="Sertifikat"
         subtitle="Satu sertifikat untuk setiap mata pelajaran sesuai medal yang kamu raih"
       />
-      <CertificateList certificates={certificates} pending={pending} />
+      <CertificateList certificates={certificates} pending={pending} upsell={upsell} />
       <Note className="flex items-start gap-3">
         <Icon name="info" size={18} className="mt-0.5 flex-none text-brand-blue" />
         <span>

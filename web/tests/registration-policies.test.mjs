@@ -59,5 +59,9 @@ test("FREE evidence configuration must match the ordered five requirements and f
   const configured = FREE_EVIDENCE_RULES.map((item, index) => ({ ...item, sortOrder: index + 1 }));
   assert.equal(isCurrentFreeEvidenceConfiguration(configured), true);
   assert.equal(isCurrentFreeEvidenceConfiguration([...configured].reverse()), false);
-  assert.equal(isCurrentFreeEvidenceConfiguration(configured.map((item, index) => index === 4 ? { ...item, minFiles: 5 } : item)), false);
+  // Admin boleh mengubah judul & jumlah bukti (1–5), tapi tidak boleh kosong / di luar batas.
+  assert.equal(isCurrentFreeEvidenceConfiguration(configured.map((item, index) => index === 4 ? { ...item, minFiles: 5, title: "Share ke 5 grup" } : item)), true);
+  assert.equal(isCurrentFreeEvidenceConfiguration(configured.map((item, index) => index === 4 ? { ...item, minFiles: 6 } : item)), false);
+  assert.equal(isCurrentFreeEvidenceConfiguration(configured.map((item, index) => index === 0 ? { ...item, title: " " } : item)), false);
+  assert.equal(isCurrentFreeEvidenceConfiguration(configured.slice(0, 4)), false);
 });

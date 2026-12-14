@@ -21,7 +21,7 @@ export const TWIBBON_TEXT = {
   sub: "OLIMPIADE ONLINE NASIONAL 2026",
   date: "27–29 DES 2026",
   headline: "SAYA SIAP JADI JUARA!",
-  info: "SD · SMP · SMA  ·  aksarachampions.com",
+  info: "SD · SMP · SMA · PT  ·  aksarachampions.com",
   hashtag: "#AksaraChampion",
 };
 

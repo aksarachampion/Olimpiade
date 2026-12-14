@@ -11,24 +11,30 @@ import {
   type LevelKey,
 } from "@/lib/sample/event";
 import { canConsentAfterPdfClose, registrationHandoffUrl } from "@/lib/policy-reading";
+import { readJson } from "@/lib/read-json";
+
+const fmtConsentDate = (iso: string) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso));
 
 /** Kartu panduan menahan alur event sampai PDF dibuka, ditutup, dan persetujuan tercatat server-side. */
-export function GuideCard({ eventId, initialPackage, alreadyConsented }: { eventId: string | null; initialPackage: "FREE" | "VIP" | null; alreadyConsented: boolean }) {
+export function GuideCard({ eventId, initialPackage, alreadyConsented, consentedAt = null }: { eventId: string | null; initialPackage: "FREE" | "VIP" | null; alreadyConsented: boolean; consentedAt?: string | null }) {
   const router = useRouter();
   const [agreed, setAgreed] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   // Peserta yang memilih paket sebelum membaca buku panduan diberi popup dan diarahkan ke PDF.
-  const [readPromptOpen, setReadPromptOpen] = useState(() => Boolean(eventId && initialPackage && !alreadyConsented));
+  // Persetujuan cukup sekali per event + versi dokumen: bila sudah tercatat, centang dianggap terpenuhi.
+  const priorConsent = Boolean(eventId && (alreadyConsented || consentedAt));
+  const [readPromptOpen, setReadPromptOpen] = useState(() => Boolean(eventId && initialPackage && !priorConsent));
   const [pdfOpened, setPdfOpened] = useState(false);
   const [pdfClosed, setPdfClosed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const policyReady = canConsentAfterPdfClose({ pdfOpened, pdfClosed });
+  const policyReady = priorConsent || canConsentAfterPdfClose({ pdfOpened, pdfClosed });
+  const isAgreed = priorConsent || agreed;
   const saveConsent = (checked: boolean) => setAgreed(checked && policyReady);
 
   const submitConsent = async () => {
-    if (!eventId || !policyReady || !agreed || saving) return;
+    if (!eventId || !policyReady || !isAgreed || saving) return;
     setSaving(true);
     setError("");
     try {
@@ -38,8 +44,9 @@ export function GuideCard({ eventId, initialPackage, alreadyConsented }: { event
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ competitionId: eventId }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "Persetujuan belum berhasil disimpan.");
+      const body = await readJson<{ error?: unknown }>(response);
+      const message = typeof body.error === "string" ? body.error : body.error?.message;
+      if (!response.ok) throw new Error(message ?? "Persetujuan belum berhasil disimpan.");
       router.push(registrationHandoffUrl(eventId, initialPackage));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Persetujuan belum berhasil disimpan.");
@@ -57,13 +64,27 @@ export function GuideCard({ eventId, initialPackage, alreadyConsented }: { event
         <span className="text-[13px] text-ink-muted">PDF · wajib dibaca sebelum mendaftar</span>
       </div>
       <button type="button" disabled={!eventId} onClick={() => { setError(""); setReaderOpen(true); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border-[1.5px] border-brand-blue px-4 text-sm font-bold text-brand-blue-deep hover:bg-brand-blue-soft disabled:cursor-not-allowed disabled:opacity-50"><Icon name="book" size={18} />Buka buku panduan (PDF)</button>
-      <label className={`flex items-start gap-2.5 text-sm leading-relaxed ${policyReady ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}>
-        <input type="checkbox" checked={agreed} disabled={!policyReady || saving} onChange={(event) => saveConsent(event.target.checked)} className="mt-0.5 size-[18px] flex-none accent-brand-blue" />
-        <span>Saya telah membaca buku panduan dan menyetujui seluruh kebijakan yang berlaku.</span>
-      </label>
+      {priorConsent ? (
+        <div className="flex flex-col gap-1.5 rounded-xl bg-brand-blue-tint p-3">
+          <label className="flex items-start gap-2.5 text-sm leading-relaxed">
+            <input type="checkbox" checked readOnly disabled aria-describedby="consent-note" className="mt-0.5 size-[18px] flex-none accent-brand-blue" />
+            <span>Saya telah membaca buku panduan dan menyetujui seluruh kebijakan yang berlaku.</span>
+          </label>
+          <p id="consent-note" className="flex items-center gap-1.5 pl-7 text-xs font-semibold text-brand-blue-deep">
+            <Icon name="check" size={14} />
+            {consentedAt ? `Sudah disetujui pada ${fmtConsentDate(consentedAt)} WIB` : "Sudah disetujui"}
+          </p>
+          <p className="pl-7 text-xs text-ink-muted">Kamu tetap bisa membuka ulang buku panduan kapan saja.</p>
+        </div>
+      ) : (
+        <label className={`flex items-start gap-2.5 text-sm leading-relaxed ${policyReady ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}>
+          <input type="checkbox" checked={agreed} disabled={!policyReady || saving} onChange={(event) => saveConsent(event.target.checked)} className="mt-0.5 size-[18px] flex-none accent-brand-blue" />
+          <span>Saya telah membaca buku panduan dan menyetujui seluruh kebijakan yang berlaku.</span>
+        </label>
+      )}
       {!eventId && <p role="alert" className="text-xs text-danger">Tidak ada event aktif yang dapat dipilih saat ini.</p>}
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-      <button type="button" disabled={!eventId || !policyReady || !agreed || saving} onClick={() => void submitConsent()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-blue px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+      <button type="button" disabled={!eventId || !policyReady || !isAgreed || saving} onClick={() => void submitConsent()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-blue px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
         {saving ? "Menyimpan persetujuan…" : "Lanjut pilih paket"} <Icon name="arrowRight" size={18} />
       </button>
       {readPromptOpen && eventId && !readerOpen && (
@@ -90,6 +111,14 @@ export function GuideCard({ eventId, initialPackage, alreadyConsented }: { event
 type ScheduleItem = { id: string; name: string; durationMinutes: number; questionCount: number; windowStartAt: string; startCloseAt: string; windowEndAt: string };
 
 const fmtTime = (iso: string) => new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso));
+/** Hitung mundur ramah dibaca: "309 hari 21 jam" bila ≥ 1 hari, selain itu HH:MM:SS. */
+function countdownLabel(totalSeconds: number) {
+  const days = Math.floor(totalSeconds / 86_400);
+  if (days === 0) return formatClock(totalSeconds);
+  const hours = Math.floor((totalSeconds % 86_400) / 3_600);
+  return hours > 0 ? `${days} hari ${hours} jam` : `${days} hari`;
+}
+
 const fmtDay = (iso: string) => new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(iso));
 
 /** Card jadwal mapel: status & hitung mundur dari waktu server; tombol hanya saat jendela ujian dibuka. */
@@ -117,7 +146,7 @@ function SubjectScheduleCard({ item, examId, serverNow }: { item: ScheduleItem; 
       </div>
       <p className="text-sm text-ink-muted">{fmtDay(item.windowStartAt)}</p>
       <p className="text-sm font-semibold">Mulai {fmtTime(item.windowStartAt)} · Selesai {fmtTime(new Date(finishAt).toISOString())} WIB · {item.durationMinutes} menit · {item.questionCount} soal</p>
-      {status === "UPCOMING" && <p className="tabular text-sm font-semibold text-brand-blue-deep">Dimulai dalam {formatClock(left)}</p>}
+      {status === "UPCOMING" && <p className="tabular text-sm font-semibold text-brand-blue-deep">Dimulai dalam {countdownLabel(left)}</p>}
       {status === "ENDED" && <p className="text-sm text-ink-muted">Ujian telah berakhir.</p>}
       {status === "RUNNING" && examId && (
         <ButtonLink href={`/ujian/${examId}`} variant="blue" className="min-h-11 self-start px-5 text-sm font-bold">Mulai Ujian</ButtonLink>
@@ -127,8 +156,11 @@ function SubjectScheduleCard({ item, examId, serverNow }: { item: ScheduleItem; 
   );
 }
 
-export function SubjectsByLevel({ subjectsByLevel, myExamIds, serverNow }: { subjectsByLevel: Record<LevelKey, ScheduleItem[]>; myExamIds: Record<string, string>; serverNow: string }) {
-  const [level, setLevel] = useState<LevelKey>("SMA");
+export function SubjectsByLevel({ subjectsByLevel, myExamIds, serverNow, defaultLevel = null }: { subjectsByLevel: Record<LevelKey, ScheduleItem[]>; myExamIds: Record<string, string>; serverNow: string; defaultLevel?: LevelKey | null }) {
+  // Tab awal = jenjang peserta; bila belum diatur, jenjang pertama yang punya mapel.
+  const [level, setLevel] = useState<LevelKey>(
+    () => defaultLevel ?? levels.find((lv) => subjectsByLevel[lv.key].length > 0)?.key ?? "SMA",
+  );
   const panelId = useId();
 
   return (
@@ -168,5 +200,16 @@ export function SubjectsByLevel({ subjectsByLevel, myExamIds, serverNow }: { sub
         ))}
       </div>
     </Card>
+  );
+}
+
+/** Tombol buka buku panduan saja, untuk peserta yang sudah terdaftar (tanpa langkah persetujuan). */
+export function GuideReaderButton({ eventId }: { eventId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border-[1.5px] border-brand-blue bg-surface px-4 text-sm font-bold text-brand-blue-deep hover:bg-brand-blue-soft"><Icon name="book" size={17} />Buku panduan</button>
+      {open && <PolicyPdfReader eventId={eventId} onClose={() => setOpen(false)} onOpened={() => {}} />}
+    </>
   );
 }

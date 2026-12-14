@@ -14,10 +14,10 @@ export function LoginForm() {
 
   return (
     <>
-    <form action={formAction} className="flex flex-col gap-6" noValidate>
+    <form action={formAction} className="flex flex-col gap-5" noValidate>
       <div className="flex flex-col gap-1.5">
         <h2 className="text-[34px] font-bold tracking-[-0.03em] text-[#14183a] dark:text-white">Masuk ke akunmu</h2>
-        <p className="text-[17px] text-[#5b6075] dark:text-[#A8B2CC]">
+        <p className="text-[15px] text-[#5b6075] dark:text-[#A8B2CC]">
           Gunakan email dan password yang terdaftar.
         </p>
       </div>
@@ -48,7 +48,7 @@ export function LoginForm() {
           placeholder="nama@email.com"
           aria-invalid={!!state.fieldErrors?.email}
           aria-describedby={state.fieldErrors?.email ? "email-error" : undefined}
-        className="h-full w-full bg-transparent text-[17px] text-[#14183a] outline-none placeholder:text-[#9aa0b4] dark:text-[#F8FAFC] dark:placeholder:text-[#A8B2CC]/70"
+        className="h-full w-full bg-transparent text-[15px] text-[#14183a] outline-none placeholder:text-[#9aa0b4] dark:text-[#F8FAFC] dark:placeholder:text-[#A8B2CC]/70"
         />
       </Field>
 
@@ -76,11 +76,11 @@ export function LoginForm() {
           placeholder="Masukkan password"
           aria-invalid={!!state.fieldErrors?.password}
           aria-describedby={state.fieldErrors?.password ? "password-error" : undefined}
-          className="h-full w-full bg-transparent text-[17px] text-[#14183a] outline-none placeholder:text-[#9aa0b4] dark:text-[#F8FAFC] dark:placeholder:text-[#A8B2CC]/70"
+          className="h-full w-full bg-transparent text-[15px] text-[#14183a] outline-none placeholder:text-[#9aa0b4] dark:text-[#F8FAFC] dark:placeholder:text-[#A8B2CC]/70"
         />
       </Field>
 
-      <div className="flex items-center justify-between gap-3 text-[16px]">
+      <div className="flex items-center justify-between gap-3 text-[14px]">
         <label className="flex min-h-11 cursor-pointer items-center gap-2 font-semibold">
           <input type="checkbox" name="remember" className="size-4 accent-brand-blue" />
           Ingat saya
@@ -97,13 +97,13 @@ export function LoginForm() {
       <button
         type="submit"
         disabled={pending}
-        className="inline-flex min-h-[62px] items-center justify-center gap-2.5 rounded-2xl bg-[#2f4bf0] text-[20px] font-bold text-white shadow-[0_14px_30px_-12px_rgba(47,75,240,0.6)] transition hover:bg-[#2640e0] dark:bg-[linear-gradient(90deg,#2f4bf0,#33a4fa)] dark:shadow-[0_14px_30px_-12px_rgba(51,164,250,0.55)] dark:hover:bg-[linear-gradient(90deg,#2640e0,#2a95f0)] disabled:opacity-60"
+        className="inline-flex min-h-[52px] items-center justify-center gap-2.5 rounded-2xl bg-[#2f4bf0] text-[17px] font-bold text-white shadow-[0_14px_30px_-12px_rgba(47,75,240,0.6)] transition hover:bg-[#2640e0] dark:bg-[linear-gradient(90deg,#2f4bf0,#33a4fa)] dark:shadow-[0_14px_30px_-12px_rgba(51,164,250,0.55)] dark:hover:bg-[linear-gradient(90deg,#2640e0,#2a95f0)] disabled:opacity-60"
       >
         {pending ? "Memeriksa…" : "Masuk"}
         {!pending && <Icon name="arrowRight" size={18} />}
       </button>
 
-      <p className="text-center text-[17px] text-[#5b6075] dark:text-[#A8B2CC]">
+      <p className="text-center text-[15px] text-[#5b6075] dark:text-[#A8B2CC]">
         Belum punya akun?{" "}<Link href="/register" className="font-bold text-[#2f4bf0] hover:underline dark:text-[#D8FF35] dark:hover:text-[#50DDBB]">Daftar sekarang</Link>
       </p>
     </form>
@@ -199,7 +199,7 @@ function Field({
       </label>
       <div
         className={
-        "flex h-[60px] items-center gap-3 rounded-2xl border bg-[#f4f6fc] px-4 text-[#14183a] transition focus-within:border-brand-blue focus-within:ring-3 focus-within:ring-brand-blue/20 dark:bg-[#111b4a] dark:text-[#F8FAFC] dark:focus-within:border-[#44c6ed] dark:focus-within:ring-[#44c6ed]/20 " +
+        "flex h-[50px] items-center gap-3 rounded-2xl border bg-[#f4f6fc] px-4 text-[#14183a] transition focus-within:border-brand-blue focus-within:ring-3 focus-within:ring-brand-blue/20 dark:bg-[#111b4a] dark:text-[#F8FAFC] dark:focus-within:border-[#44c6ed] dark:focus-within:ring-[#44c6ed]/20 " +
           (error ? "border-danger" : "border-[#e2e7f4] dark:border-[rgba(80,110,220,0.35)]")
         }
       >

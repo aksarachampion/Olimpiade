@@ -47,3 +47,6 @@ next-env.d.ts
 # Prisma client hasil generate
 /src/generated/
 /.local-postgres-demo/
+
+# penyimpanan file lokal (dev tanpa BLOB_READ_WRITE_TOKEN)
+/.local-blob/

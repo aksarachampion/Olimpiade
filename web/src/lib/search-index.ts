@@ -9,7 +9,7 @@ export const searchIndex: SearchItem[] = [
   { label: "Aksara Champion Desember 2026", hint: "Event", href: "/event" },
   { label: "Pendaftaran event", hint: "Event", href: "/event/daftar" },
   { label: "Buku panduan event", hint: "Event", href: "/event" },
-  { label: "Aturan & panduan ujian", hint: "My Competition", href: "/kompetisi#panduan" },
+  { label: "Aturan & panduan ujian", hint: "Kompetisi Saya", href: "/kompetisi#panduan" },
   { label: "Unduh sertifikat", hint: "Hasil", href: "/sertifikat" },
   ...mySubjects.map((s) => ({ label: s.name, hint: `Mapel · ${s.when}`, href: "/kompetisi" })),
 ];

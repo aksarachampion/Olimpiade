@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { put } from "@vercel/blob";
+import { put } from "@/server/lib/blob";
 import { getCurrentActor } from "@/server/auth/session";
 import { setSetting, getSetting } from "@/server/lib/settings";
 import { isValidPaymentProofFile } from "@/lib/payment-proof";

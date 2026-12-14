@@ -12,7 +12,7 @@ export function TwibbonUrlSetting() {
     fetch("/api/admin/settings/twibbon-url")
       .then(async (response) => {
         const body = await response.json();
-        if (!response.ok) throw new Error(body.error ?? "Pengaturan Twibbon gagal dimuat.");
+        if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Pengaturan Twibbon gagal dimuat.");
         if (active) setUrl(body.url ?? "");
       })
       .catch((error: unknown) => active && setMessage(error instanceof Error ? error.message : "Pengaturan gagal dimuat."));
@@ -29,7 +29,7 @@ export function TwibbonUrlSetting() {
         body: JSON.stringify({ url, reason }),
       });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "URL gagal disimpan.");
+      if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "URL gagal disimpan.");
       setUrl(body.url);
       setReason("");
       setMessage("Link Twibbon berhasil disimpan.");

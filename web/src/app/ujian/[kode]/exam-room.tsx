@@ -934,7 +934,7 @@ function Finished({
         </div>
         <div className="flex w-full flex-col gap-2.5 sm:flex-row">
           <ButtonLink href="/kompetisi" variant="navy" className="w-full sm:w-auto">
-            Kembali ke My Competition
+            Kembali ke Kompetisi Saya
           </ButtonLink>
           <Link
             href="/beranda"

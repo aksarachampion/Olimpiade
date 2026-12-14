@@ -1,4 +1,4 @@
-import { get } from "@vercel/blob";
+import { get } from "@/server/lib/blob";
 import { getCurrentActor, STAFF_ROLES } from "@/server/auth/session";
 import { getSetting } from "@/server/lib/settings";
 import { PUBLIC_STATIC_QRIS_FILE, readPublicStaticQris } from "@/server/modules/payments/static-qris";

@@ -1,12 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "motion/react";
+import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import {
   AdminButton,
   AdminStat,
-  ConfirmDialog,
   DataTable,
   Field,
   RowAction,
@@ -22,233 +20,196 @@ import {
   useToast,
   type Column,
 } from "@/components/admin/kit";
-import { Card, Note, ProgressBar, cx } from "@/components/ui/primitives";
+import { adminFetch, errorMessage } from "@/components/admin/admin-api";
+import { Note } from "@/components/ui/primitives";
 import { Icon } from "@/components/ui/icon";
-import {
-  CHECKOUT_ALLOWLIST,
-  adminMerchProducts,
-  isAllowedCheckoutUrl,
-  merchCategories,
-  type AdminMerchProduct,
-  type MerchCategory,
-  type MerchStatus,
-  type MerchTint,
-} from "@/lib/sample/admin-data/merchandise";
 
-type Product = AdminMerchProduct & { photoUrl?: string };
-type Tab = "ALL" | MerchStatus;
-type View = "grid" | "table";
+/* ---------- Tipe data dari /api/admin/merchandise ---------- */
 
+type Status = "DRAFT" | "ACTIVE" | "INACTIVE";
+type Product = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  displayPrice: string;
+  imageFileKeys: unknown;
+  checkoutUrl: string;
+  isFeaturedUpsell: boolean;
+  status: Status;
+  clickCount: string;
+  sortOrder: number;
+  updatedAt: string;
+};
+type Tab = "ALL" | Status;
 type Draft = {
   id: string | null;
   name: string;
   description: string;
-  category: MerchCategory;
   displayPrice: string;
   checkoutUrl: string;
-  isUpgradeOffer: boolean;
-  images: number;
-  photoUrl?: string;
+  isFeaturedUpsell: boolean;
+  status: Status;
+  sortOrder: string;
+  images: string[];
 };
+
+const STATUS_LABEL: Record<Status, string> = { DRAFT: "Draf", ACTIVE: "Tayang", INACTIVE: "Disembunyikan" };
+const STATUS_PILL: Record<Status, string> = { DRAFT: "DRAFT", ACTIVE: "ACTIVE", INACTIVE: "INACTIVE" };
+const CHECKOUT_DOMAIN = "orderonline.id";
+
+const keysOf = (p: { imageFileKeys: unknown }) =>
+  Array.isArray(p.imageFileKeys) ? p.imageFileKeys.filter((k): k is string => typeof k === "string" && k.length > 0) : [];
+/** URL pratinjau: kunci Blob dilayani route admin; URL https / path publik dipakai apa adanya. */
+const imageSrc = (key: string) => (key.startsWith("https://") || key.startsWith("/") ? key : `/api/admin/merchandise/images?key=${encodeURIComponent(key)}`);
+
+/** Sama dengan validasi server (productSchema): HTTPS + domain Orderonline.id. */
+function isAllowedCheckoutUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && (url.hostname === CHECKOUT_DOMAIN || url.hostname.endsWith(`.${CHECKOUT_DOMAIN}`));
+  } catch {
+    return false;
+  }
+}
 
 const emptyDraft: Draft = {
   id: null,
   name: "",
   description: "",
-  category: "Medali",
   displayPrice: "",
-  checkoutUrl: "https://aksarachampion.orderonline.id/",
-  isUpgradeOffer: false,
-  images: 0,
+  checkoutUrl: "https://",
+  isFeaturedUpsell: false,
+  status: "DRAFT",
+  sortOrder: "0",
+  images: [],
 };
+const toDraft = (p: Product): Draft => ({
+  id: p.id,
+  name: p.name,
+  description: p.description ?? "",
+  displayPrice: p.displayPrice,
+  checkoutUrl: p.checkoutUrl,
+  isFeaturedUpsell: p.isFeaturedUpsell,
+  status: p.status,
+  sortOrder: String(p.sortOrder),
+  images: keysOf(p),
+});
+const toPayload = (d: Draft) => ({
+  name: d.name.trim(),
+  description: d.description.trim() || undefined,
+  displayPrice: d.displayPrice,
+  checkoutUrl: d.checkoutUrl.trim(),
+  isFeaturedUpsell: d.isFeaturedUpsell,
+  status: d.status,
+  sortOrder: Number(d.sortOrder) || 0,
+  imageFileKeys: d.images,
+});
 
-const tintCls: Record<MerchTint, string> = {
-  lime: "bg-[linear-gradient(135deg,#f6ffc8,#e3ff3b)] text-brand-navy",
-  blue: "bg-[linear-gradient(135deg,#eef0ff,#c7ccff)] text-brand-blue-deep",
-  sky: "bg-[linear-gradient(135deg,#e6f4ff,#a9d8fd)] text-[#0f5f9c]",
-  mist: "bg-[linear-gradient(135deg,#f1f2f6,#dee0ed)] text-ink-muted",
-  navy: "bg-[linear-gradient(135deg,#3a3f63,#252943)] text-brand-lime",
-};
-const tints: MerchTint[] = ["lime", "blue", "sky", "mist", "navy"];
-
-function ProductPhoto({ p, className }: { p: Pick<Product, "tint" | "photoUrl" | "name">; className?: string }) {
+function Thumb({ p }: { p: Product }) {
+  const key = keysOf(p)[0];
   return (
-    <div className={cx("relative flex items-center justify-center overflow-hidden", tintCls[p.tint], className)}>
-      {p.photoUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element -- pratinjau lokal (object URL)
-        <img src={p.photoUrl} alt={`Foto ${p.name}`} className="absolute inset-0 size-full object-cover" />
+    <span className="flex size-12 flex-none items-center justify-center overflow-hidden rounded-2xl bg-canvas text-ink-muted">
+      {key ? (
+        // eslint-disable-next-line @next/next/no-img-element -- gambar privat dilayani route admin
+        <img src={imageSrc(key)} alt="" className="size-full object-cover" />
       ) : (
-        <Icon name="bag" size={36} />
+        <Icon name="bag" size={20} />
       )}
-    </div>
+    </span>
   );
-}
-
-function copy(text: string, done: () => void, fail: () => void) {
-  if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, fail);
-  else fail();
 }
 
 export function MerchandiseManager() {
   const toast = useToast();
-  const [items, setItems] = useState<Product[]>(adminMerchProducts);
+  const [items, setItems] = useState<Product[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("ALL");
-  const [view, setView] = useState<View>("grid");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [touched, setTouched] = useState(false);
-  const [upload, setUpload] = useState<{ name: string; pct: number } | null>(null);
-  const [archiveTarget, setArchiveTarget] = useState<Product | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [checking, setChecking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
-  const now = () => new Date().toISOString();
-  const patch = (id: string, p: Partial<Product>) =>
-    setItems((l) => l.map((x) => (x.id === id ? { ...x, ...p, updatedAt: now(), updatedBy: "Anda" } : x)));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setItems((await adminFetch<{ products: Product[] }>("/api/admin/merchandise")).products);
+      setLoaded(true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const published = items.filter((p) => p.status === "PUBLISHED");
-  const upgrade = published.filter((p) => p.isUpgradeOffer);
-  const broken = items.filter((p) => p.status !== "ARCHIVED" && (!p.linkHealthy || !isAllowedCheckoutUrl(p.checkoutUrl)));
-  const clicks7d = items.reduce((s, p) => s + p.clicks7d, 0);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- memuat data dari server saat halaman dibuka
+    void load();
+  }, [load]);
+
+  const count = (s: Status) => items.filter((p) => p.status === s).length;
+  const clicks = items.reduce((s, p) => s + Number(p.clickCount), 0);
+  const upsell = items.filter((p) => p.status === "ACTIVE" && p.isFeaturedUpsell).length;
   const rows = tab === "ALL" ? items : items.filter((p) => p.status === tab);
-  const count = (s: MerchStatus) => items.filter((p) => p.status === s).length;
 
-  /* ---------- aksi ---------- */
-  const setPublished = (p: Product, on: boolean) => {
-    if (on && !isAllowedCheckoutUrl(p.checkoutUrl)) {
-      toast(`"${p.name}" tidak dapat diterbitkan: URL checkout di luar allowlist Orderonline.id`, "danger");
-      return;
+  const saveDraft = async (d: Draft, ok: string) => {
+    setBusy(true);
+    try {
+      const body = toPayload(d);
+      if (d.id) await adminFetch(`/api/admin/merchandise/${d.id}`, "PATCH", body);
+      else await adminFetch("/api/admin/merchandise", "POST", body);
+      toast(ok, "success");
+      await load();
+      return true;
+    } catch (e) {
+      toast(errorMessage(e), "danger");
+      return false;
+    } finally {
+      setBusy(false);
     }
-    patch(p.id, { status: on ? "PUBLISHED" : "DRAFT" });
-    toast(on ? `"${p.name}" terbit di katalog peserta` : `"${p.name}" disembunyikan (draf)`, on ? "success" : "info");
-  };
-  const setUpgrade = (p: Product, on: boolean) => {
-    patch(p.id, { isUpgradeOffer: on });
-    toast(on ? `"${p.name}" ditandai sebagai Tawaran Upgrade (FC-09)` : `"${p.name}" dihapus dari Tawaran Upgrade`, "info");
-  };
-  const restore = (p: Product) => {
-    patch(p.id, { status: "DRAFT" });
-    toast(`"${p.name}" dipulihkan sebagai draf`, "info");
-  };
-  const copyLink = (p: Product) =>
-    copy(
-      p.checkoutUrl,
-      () => toast("Tautan Orderonline.id disalin", "success"),
-      () => toast(`Tautan: ${p.checkoutUrl}`, "info"),
-    );
-  const checkLinks = () => {
-    setChecking(true);
-    toast("Memeriksa tautan checkout semua produk…", "info");
-    setTimeout(() => {
-      setChecking(false);
-      setItems((l) => l.map((p) => (p.status === "ARCHIVED" ? p : { ...p, linkHealthy: isAllowedCheckoutUrl(p.checkoutUrl) && p.id !== "mrc-07" })));
-      toast("Pemeriksaan selesai — 1 tautan tidak dapat diakses, 1 di luar allowlist", "warning");
-    }, 1400);
   };
 
-  const openCreate = () => {
-    setDraft(emptyDraft);
-    setTouched(false);
-    setUpload(null);
-  };
-  const openEdit = (p: Product) => {
-    setDraft({
-      id: p.id,
-      name: p.name,
-      description: p.description,
-      category: p.category,
-      displayPrice: String(p.displayPrice),
-      checkoutUrl: p.checkoutUrl,
-      isUpgradeOffer: p.isUpgradeOffer,
-      images: p.images,
-      photoUrl: p.photoUrl,
-    });
-    setTouched(false);
-    setUpload(null);
-  };
+  const quickUpdate = (p: Product, change: Partial<Draft>, ok: string) => void saveDraft({ ...toDraft(p), ...change }, ok);
 
-  const onFile = (file: File | undefined) => {
+  const onFile = async (file: File | undefined) => {
     if (!file || !draft) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      toast("Foto tidak valid: gunakan JPG, PNG, atau WebP", "danger");
-      return;
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      const res = await fetch("/api/admin/merchandise/images", { method: "POST", body: form });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error?.message ?? "Foto gagal diunggah.");
+      setDraft((d) => (d ? { ...d, images: [...d.images, body.key as string] } : d));
+      toast("Foto diunggah — simpan produk untuk menerapkan.", "info");
+    } catch (e) {
+      toast(errorMessage(e), "danger");
+    } finally {
+      setUploading(false);
     }
-    if (file.size > 2 * 1024 * 1024) {
-      toast("Foto tidak valid: ukuran maksimal 2 MB per gambar", "danger");
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setUpload({ name: file.name, pct: 0 });
-    let pct = 0;
-    const timer = setInterval(() => {
-      pct += 20;
-      setUpload({ name: file.name, pct });
-      if (pct >= 100) {
-        clearInterval(timer);
-        setDraft((d) => (d ? { ...d, photoUrl: url, images: d.images + 1 } : d));
-        toast("Foto berhasil diunggah", "success");
-      }
-    }, 180);
   };
 
   const errors = draft
     ? {
-        name: draft.name.trim().length < 3 ? "Nama minimal 3 karakter" : draft.name.length > 150 ? "Nama maksimal 150 karakter" : "",
-        description: draft.description.trim().length === 0 ? "Deskripsi wajib diisi" : "",
-        price: draft.displayPrice === "" || Number(draft.displayPrice) < 0 || !Number.isFinite(Number(draft.displayPrice)) ? "Harga tampilan wajib ≥ 0" : "",
-        url: !isAllowedCheckoutUrl(draft.checkoutUrl) ? `URL harus HTTPS dan berdomain ${CHECKOUT_ALLOWLIST.join(", ")}` : "",
-        images: draft.images < 1 ? "Minimal 1 foto produk" : "",
+        name: draft.name.trim().length < 3 ? "Nama 3–150 karakter" : "",
+        price: !/^\d+$/.test(draft.displayPrice.trim()) ? "Harga tampilan wajib angka ≥ 0" : "",
+        url: !isAllowedCheckoutUrl(draft.checkoutUrl.trim()) ? `URL harus HTTPS dari ${CHECKOUT_DOMAIN}` : "",
       }
     : null;
-  const valid = errors ? Object.values(errors).every((e) => !e) : false;
 
-  const save = (publish: boolean) => {
-    if (!draft) return;
+  const submit = async () => {
+    if (!draft || !errors) return;
     setTouched(true);
-    if (!valid) {
-      toast("Periksa kembali isian formulir", "danger");
+    if (Object.values(errors).some(Boolean)) {
+      toast("Periksa kembali isian produk", "danger");
       return;
     }
-    const base = {
-      name: draft.name.trim(),
-      description: draft.description.trim(),
-      category: draft.category,
-      displayPrice: Number(draft.displayPrice),
-      checkoutUrl: draft.checkoutUrl.trim(),
-      isUpgradeOffer: draft.isUpgradeOffer,
-      images: draft.images,
-      photoUrl: draft.photoUrl,
-    };
-    if (draft.id) {
-      const id = draft.id;
-      setItems((l) =>
-        l.map((x) =>
-          x.id === id
-            ? { ...x, ...base, status: publish ? "PUBLISHED" : x.status === "ARCHIVED" ? "DRAFT" : x.status, linkHealthy: true, updatedAt: now(), updatedBy: "Anda" }
-            : x,
-        ),
-      );
-      toast(publish ? `"${base.name}" disimpan dan diterbitkan` : `Perubahan "${base.name}" disimpan`, "success");
-    } else {
-      setItems((l) => {
-        const product: Product = {
-          ...base,
-          id: `mrc-${String(l.length + 1).padStart(2, "0")}-${l.length}`,
-          status: publish ? "PUBLISHED" : "DRAFT",
-          clicks: 0,
-          clicks7d: 0,
-          tint: tints[l.length % tints.length],
-          linkHealthy: true,
-          updatedAt: now(),
-          updatedBy: "Anda",
-        };
-        return [product, ...l];
-      });
-      toast(publish ? `Produk "${base.name}" ditambahkan dan terbit` : `Produk "${base.name}" disimpan sebagai draf`, "success");
-    }
-    setDraft(null);
+    if (await saveDraft(draft, draft.id ? `"${draft.name.trim()}" diperbarui` : `"${draft.name.trim()}" ditambahkan`)) setDraft(null);
   };
 
-  /* ---------- tabel ---------- */
   const columns: Column<Product>[] = [
     {
       key: "name",
@@ -256,371 +217,202 @@ export function MerchandiseManager() {
       sortable: true,
       value: (p) => p.name,
       render: (p) => (
-        <span className="flex items-center gap-3">
-          <ProductPhoto p={p} className="size-11 flex-none rounded-xl [&_svg]:size-5" />
+        <span className="flex min-w-0 items-center gap-3">
+          <Thumb p={p} />
           <span className="flex min-w-0 flex-col">
             <span className="font-medium">{p.name}</span>
-            <span className="text-xs text-ink-muted">{p.category}</span>
+            <span className="truncate text-xs text-ink-muted">{p.checkoutUrl}</span>
           </span>
         </span>
       ),
     },
-    { key: "price", header: "Harga tampilan", sortable: true, align: "right", value: (p) => p.displayPrice, render: (p) => <span className="tabular">{rupiah(p.displayPrice)}</span> },
-    { key: "status", header: "Status", value: (p) => p.status, render: (p) => <StatusPill status={p.status} /> },
+    { key: "price", header: "Harga tampilan", align: "right", sortable: true, sortValue: (p) => Number(p.displayPrice), value: (p) => rupiah(Number(p.displayPrice)), className: "tabular" },
+    { key: "status", header: "Status", value: (p) => STATUS_LABEL[p.status], render: (p) => <StatusPill status={STATUS_PILL[p.status]} label={STATUS_LABEL[p.status]} /> },
     {
-      key: "upgrade",
-      header: "Upgrade (FC-09)",
-      value: (p) => (p.isUpgradeOffer ? "Ya" : "Tidak"),
+      key: "upsell",
+      header: "Tawaran setelah sertifikat",
+      value: (p) => (p.isFeaturedUpsell ? "Ya" : "Tidak"),
       render: (p) => (
-        <span onClick={(e) => e.stopPropagation()}>
-          <Toggle checked={p.isUpgradeOffer} onChange={(v) => setUpgrade(p, v)} label={`Tawaran upgrade ${p.name}`} />
-        </span>
+        <Toggle
+          checked={p.isFeaturedUpsell}
+          onChange={(v) => quickUpdate(p, { isFeaturedUpsell: v }, v ? `"${p.name}" ditampilkan sebagai tawaran` : `"${p.name}" dihapus dari tawaran`)}
+          label={`Tawaran setelah sertifikat: ${p.name}`}
+        />
       ),
     },
-    { key: "clicks", header: "Klik", sortable: true, align: "right", value: (p) => p.clicks, render: (p) => <span className="tabular">{p.clicks.toLocaleString("id-ID")}</span> },
-    {
-      key: "url",
-      header: "URL Orderonline.id",
-      secondary: true,
-      value: (p) => p.checkoutUrl,
-      render: (p) => <LinkState p={p} />,
-    },
-    { key: "updated", header: "Diperbarui", secondary: true, sortable: true, value: (p) => p.updatedAt, render: (p) => <span className="text-ink-muted">{fmtDate(p.updatedAt)}</span> },
+    { key: "clicks", header: "Klik beli", align: "right", sortable: true, sortValue: (p) => Number(p.clickCount), value: (p) => Number(p.clickCount), className: "tabular" },
+    { key: "order", header: "Urutan", align: "right", sortable: true, secondary: true, value: (p) => p.sortOrder, className: "tabular" },
+    { key: "updated", header: "Diubah", secondary: true, sortable: true, sortValue: (p) => Date.parse(p.updatedAt), value: (p) => fmtDate(p.updatedAt, true) },
   ];
-
-  const actions = (p: Product) => (
-    <>
-      <RowAction icon="edit" label={`Ubah ${p.name}`} onClick={() => openEdit(p)} />
-      <RowAction icon="arrowUpRight" label="Salin tautan checkout" onClick={() => copyLink(p)} />
-      {p.status === "ARCHIVED" ? (
-        <RowAction icon="refresh" label={`Pulihkan ${p.name}`} onClick={() => restore(p)} />
-      ) : (
-        <RowAction icon="trash" tone="danger" label={`Arsipkan ${p.name}`} onClick={() => setArchiveTarget(p)} />
-      )}
-    </>
-  );
 
   return (
     <>
-      <PageHeader title="Merchandise" subtitle="Katalog produk, tautan checkout Orderonline.id, dan Tawaran Upgrade setelah unduh sertifikat." showBack={false}>
-        <AdminButton icon="refresh" onClick={checkLinks} disabled={checking}>
-          {checking ? "Memeriksa…" : "Cek tautan"}
-        </AdminButton>
-        <AdminButton variant="primary" icon="plus" onClick={openCreate}>
+      <PageHeader title="Merchandise" subtitle="Katalog produk dan tautan checkout Orderonline.id. Pembayaran & pesanan terjadi di Orderonline.id." showBack={false}>
+        <AdminButton
+          variant="primary"
+          icon="plus"
+          onClick={() => {
+            setDraft(emptyDraft);
+            setTouched(false);
+          }}
+        >
           Tambah produk
         </AdminButton>
       </PageHeader>
 
       <section aria-label="Ringkasan merchandise" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <AdminStat label="Produk terbit" value={published.length} hint={`${count("DRAFT")} draf · ${count("ARCHIVED")} arsip`} icon="bag" tone="blue" />
-        <AdminStat label="Tawaran upgrade aktif" value={upgrade.length} hint="Tampil setelah unduh sertifikat (FC-09)" icon="star" tone="lime" />
-        <AdminStat label="Klik 7 hari terakhir" value={clicks7d.toLocaleString("id-ID")} hint="Klik “Beli di Orderonline”" icon="arrowUpRight" tone="navy" />
-        <AdminStat label="Tautan bermasalah" value={broken.length} hint={broken.length ? "Perlu diperbaiki" : "Semua tautan sehat"} icon="warning" tone={broken.length ? "red" : "green"} />
+        <AdminStat label="Tayang di katalog" value={loaded ? count("ACTIVE") : "…"} hint={`${upsell} sebagai tawaran`} icon="bag" tone="blue" />
+        <AdminStat label="Draf" value={loaded ? count("DRAFT") : "…"} hint="Belum tampil ke peserta" icon="edit" tone="amber" />
+        <AdminStat label="Disembunyikan" value={loaded ? count("INACTIVE") : "…"} icon="eyeOff" tone="navy" />
+        <AdminStat label="Total klik beli" value={loaded ? clicks.toLocaleString("id-ID") : "…"} hint="Sejak produk dibuat" icon="arrowUpRight" tone="green" />
       </section>
 
-      <Note>
-        Harga di katalog bersifat informasi. Checkout dan pembayaran merchandise sepenuhnya di Orderonline.id dan terpisah dari pembayaran VIP. Status pesanan belum ditampilkan sampai integrasi Orderonline.id dipastikan (DEC-20).
-      </Note>
+      <Segmented
+        id="merch-status"
+        label="Status produk"
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: "ALL", label: "Semua", count: items.length },
+          { value: "ACTIVE", label: "Tayang", count: count("ACTIVE") },
+          { value: "DRAFT", label: "Draf", count: count("DRAFT") },
+          { value: "INACTIVE", label: "Disembunyikan", count: count("INACTIVE") },
+        ]}
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented
-          id="merch-status"
-          label="Status produk"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "ALL", label: "Semua", count: items.length },
-            { value: "PUBLISHED", label: "Terbit", count: count("PUBLISHED") },
-            { value: "DRAFT", label: "Draf", count: count("DRAFT") },
-            { value: "ARCHIVED", label: "Arsip", count: count("ARCHIVED") },
-          ]}
-        />
-        <Segmented
-          id="merch-view"
-          label="Tampilan"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "grid", label: "Grid" },
-            { value: "table", label: "Tabel" },
-          ]}
-        />
-      </div>
-
-      {view === "grid" ? (
-        rows.length === 0 ? (
-          <Card className="flex flex-col items-center gap-3 py-14 text-center">
-            <Icon name="bag" size={28} className="text-ink-muted" />
-            <p className="font-medium">Belum ada produk</p>
-            <AdminButton variant="primary" icon="plus" onClick={openCreate}>
-              Tambah produk
-            </AdminButton>
-          </Card>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-            {rows.map((p, i) => (
-              <motion.article
-                key={p.id}
-                layout
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: Math.min(i, 8) * 0.03 }}
-                className={cx(
-                  "flex flex-col overflow-hidden rounded-[28px] bg-surface shadow-[0_1px_2px_rgba(37,41,67,0.04),0_8px_24px_rgba(37,41,67,0.04)]",
-                  p.status === "ARCHIVED" && "opacity-70",
-                )}
-              >
-                <div className="relative">
-                  <ProductPhoto p={p} className="aspect-[4/3] w-full" />
-                  <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
-                    <StatusPill status={p.status} />
-                    {p.isUpgradeOffer && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-brand-navy px-2.5 py-1 text-xs font-semibold text-brand-lime">
-                        <Icon name="star" size={12} /> Upgrade
-                      </span>
-                    )}
-                  </div>
-                  <span className="absolute right-3 bottom-3 rounded-full bg-white/85 px-2.5 py-1 text-xs font-medium text-ink backdrop-blur">
-                    {p.images} foto
-                  </span>
-                </div>
-                <div className="flex flex-1 flex-col gap-3 p-5">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs text-ink-muted">{p.category}</span>
-                    <h3 className="font-semibold tracking-tight">{p.name}</h3>
-                    <p className="line-clamp-2 text-sm text-ink-muted">{p.description}</p>
-                  </div>
-                  <div className="flex items-end justify-between gap-2">
-                    <span className="tabular text-lg font-semibold tracking-tight">{rupiah(p.displayPrice)}</span>
-                    <span className="text-xs text-ink-muted">{p.clicks.toLocaleString("id-ID")} klik</span>
-                  </div>
-                  <LinkState p={p} />
-                  <div className="mt-auto flex flex-col gap-2.5 border-t border-line-soft pt-3">
-                    {p.status !== "ARCHIVED" && (
-                      <>
-                        <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
-                          <span>Tampil di katalog</span>
-                          <Toggle checked={p.status === "PUBLISHED"} onChange={(v) => setPublished(p, v)} label={`Tampilkan ${p.name} di katalog`} />
-                        </label>
-                        <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
-                          <span>Tawaran upgrade (FC-09)</span>
-                          <Toggle checked={p.isUpgradeOffer} onChange={(v) => setUpgrade(p, v)} label={`Tawaran upgrade ${p.name}`} />
-                        </label>
-                      </>
-                    )}
-                    <div className="flex items-center gap-1">
-                      <AdminButton icon="edit" className="flex-1" onClick={() => openEdit(p)}>
-                        Ubah
-                      </AdminButton>
-                      <RowAction icon="arrowUpRight" label="Salin tautan checkout" onClick={() => copyLink(p)} />
-                      {p.status === "ARCHIVED" ? (
-                        <RowAction icon="refresh" label={`Pulihkan ${p.name}`} onClick={() => restore(p)} />
-                      ) : (
-                        <RowAction icon="trash" tone="danger" label={`Arsipkan ${p.name}`} onClick={() => setArchiveTarget(p)} />
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </motion.article>
-            ))}
-          </div>
-        )
+      {error ? (
+        <Note tone="warning">
+          Gagal memuat merchandise: {error}{" "}
+          <button type="button" className="font-semibold underline" onClick={() => void load()}>
+            Coba lagi
+          </button>
+        </Note>
       ) : (
         <DataTable
           rows={rows}
           columns={columns}
           getKey={(p) => p.id}
-          searchText={(p) => `${p.name} ${p.category} ${p.checkoutUrl}`}
-          searchPlaceholder="Cari produk atau URL…"
-          filters={[
-            { key: "cat", label: "Kategori", options: merchCategories.map((c) => ({ value: c, label: c })), get: (p) => p.category },
-            { key: "up", label: "Upgrade", options: [{ value: "y", label: "Ya" }, { value: "n", label: "Tidak" }], get: (p) => (p.isUpgradeOffer ? "y" : "n") },
-          ]}
-          emptyText="Belum ada produk"
-          rowActions={actions}
-          onRowClick={openEdit}
-          exportName="merchandise-aksara-champion"
+          searchText={(p) => `${p.name} ${p.description ?? ""} ${p.checkoutUrl}`}
+          searchPlaceholder="Cari nama produk atau tautan…"
+          emptyText={loading ? "Memuat produk…" : "Belum ada produk merchandise"}
+          onRowClick={(p) => {
+            setDraft(toDraft(p));
+            setTouched(false);
+          }}
+          rowActions={(p) => (
+            <>
+              <RowAction
+                icon="edit"
+                label={`Ubah ${p.name}`}
+                onClick={() => {
+                  setDraft(toDraft(p));
+                  setTouched(false);
+                }}
+              />
+              {p.status === "ACTIVE" ? (
+                <RowAction icon="eyeOff" label={`Sembunyikan ${p.name}`} tone="danger" onClick={() => quickUpdate(p, { status: "INACTIVE" }, `"${p.name}" disembunyikan dari katalog`)} />
+              ) : (
+                <RowAction icon="send" label={`Tayangkan ${p.name}`} onClick={() => quickUpdate(p, { status: "ACTIVE" }, `"${p.name}" tayang di katalog peserta`)} />
+              )}
+              <RowAction icon="arrowUpRight" label={`Buka tautan checkout ${p.name}`} onClick={() => window.open(p.checkoutUrl, "_blank", "noopener,noreferrer")} />
+            </>
+          )}
+          exportName="merchandise"
         />
       )}
 
-      {/* Pratinjau FC-09 */}
-      <Card className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-0.5">
-            <h2 className="text-lg font-semibold tracking-tight">Tawaran Upgrade Merchandise (FC-09)</h2>
-            <p className="text-sm text-ink-muted">Ditampilkan kepada peserta setelah mengunduh sertifikat. Urutan mengikuti jumlah klik.</p>
-          </div>
-          <AdminButton icon="eye" onClick={() => setPreviewOpen(true)} disabled={upgrade.length === 0}>
-            Pratinjau tampilan peserta
-          </AdminButton>
-        </div>
-        {upgrade.length === 0 ? (
-          <p className="text-sm text-ink-muted">Belum ada produk terbit yang ditandai sebagai tawaran upgrade.</p>
-        ) : (
-          <ul className="flex gap-3 overflow-x-auto pb-1">
-            {[...upgrade].sort((a, b) => b.clicks - a.clicks).map((p) => (
-              <li key={p.id} className="flex w-56 flex-none items-center gap-3 rounded-2xl border border-line-soft p-3">
-                <ProductPhoto p={p} className="size-12 flex-none rounded-xl [&_svg]:size-5" />
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-sm font-medium">{p.name}</span>
-                  <span className="text-xs text-ink-muted">{rupiah(p.displayPrice)}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-
-      <p className="text-xs text-ink-muted">Data demo — perubahan hanya tersimpan di halaman ini (belum tersambung ke API-MERCH-04).</p>
-
-      {/* Form tambah/ubah */}
       <SidePanel
         open={draft !== null}
         onClose={() => setDraft(null)}
-        title={draft?.id ? "Ubah produk" : "Tambah produk"}
-        subtitle="Produk dengan URL di luar Orderonline.id tidak dapat diterbitkan."
+        wide
+        title={draft?.id ? "Ubah produk" : "Produk baru"}
+        subtitle="Perubahan tercatat di audit log."
         footer={
-          <>
-            <AdminButton onClick={() => setDraft(null)}>Batal</AdminButton>
-            <AdminButton icon="check" onClick={() => save(false)}>
-              Simpan
-            </AdminButton>
-            <AdminButton variant="primary" icon="send" onClick={() => save(true)}>
-              Simpan & terbitkan
-            </AdminButton>
-          </>
+          draft && (
+            <>
+              <AdminButton onClick={() => setDraft(null)}>Batal</AdminButton>
+              <AdminButton variant="primary" icon="check" disabled={busy || uploading} onClick={() => void submit()}>
+                {busy ? "Menyimpan…" : "Simpan"}
+              </AdminButton>
+            </>
+          )
         }
       >
         {draft && errors && (
           <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <span className="text-[13px] font-medium">Foto produk</span>
-              <ProductPhoto
-                p={{ name: draft.name || "produk", photoUrl: draft.photoUrl, tint: items.find((x) => x.id === draft.id)?.tint ?? "blue" }}
-                className="aspect-[16/10] w-full rounded-2xl"
-              />
-              {upload && upload.pct < 100 && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs text-ink-muted">Mengunggah {upload.name}… {upload.pct}%</span>
-                  <ProgressBar value={upload.pct} label="Progres unggah foto" />
-                </div>
-              )}
-              <label className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border border-line bg-surface px-4 text-sm font-medium hover:bg-canvas">
-                <Icon name="image" size={18} />
-                Unggah foto ({draft.images} terpasang)
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="sr-only"
-                  onChange={(e) => {
-                    onFile(e.target.files?.[0]);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              <span className="text-xs text-ink-muted">JPG/PNG/WebP, maks. 2 MB per gambar.</span>
-              {touched && errors.images && <span className="text-xs text-danger">{errors.images}</span>}
-            </div>
-            <Field label="Nama produk" hint={touched && errors.name ? <span className="text-danger">{errors.name}</span> : undefined}>
-              {(id) => <TextInput id={id} value={draft.name} maxLength={150} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="mis. Medali Juara Emas" />}
+            <Field label="Nama produk" hint={touched && errors.name ? <span className="text-danger">{errors.name}</span> : `${draft.name.length}/150`}>
+              {(id) => <TextInput id={id} maxLength={150} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />}
             </Field>
-            <Field label="Deskripsi" hint={touched && errors.description ? <span className="text-danger">{errors.description}</span> : undefined}>
-              {(id) => <TextArea id={id} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="Bahan, ukuran, varian…" />}
+            <Field label="Deskripsi (opsional)">
+              {(id) => <TextArea id={id} rows={4} maxLength={5000} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />}
             </Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Kategori">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Harga tampilan (Rp)" hint={touched && errors.price ? <span className="text-danger">{errors.price}</span> : "Hanya tampilan; harga final di Orderonline.id."}>
+                {(id) => <TextInput id={id} inputMode="numeric" value={draft.displayPrice} onChange={(e) => setDraft({ ...draft, displayPrice: e.target.value.replace(/\D/g, "") })} />}
+              </Field>
+              <Field label="Status">
                 {(id) => (
                   <SelectInput
                     id={id}
-                    value={draft.category}
-                    onChange={(e) => setDraft({ ...draft, category: e.target.value as MerchCategory })}
-                    options={merchCategories.map((c) => ({ value: c, label: c }))}
+                    value={draft.status}
+                    onChange={(e) => setDraft({ ...draft, status: e.target.value as Status })}
+                    options={(Object.keys(STATUS_LABEL) as Status[]).map((s) => ({ value: s, label: STATUS_LABEL[s] }))}
                   />
                 )}
               </Field>
-              <Field label="Harga tampilan (Rp)" hint={touched && errors.price ? <span className="text-danger">{errors.price}</span> : "Informasi; harga berlaku di Orderonline.id"}>
-                {(id) => <TextInput id={id} inputMode="numeric" value={draft.displayPrice} onChange={(e) => setDraft({ ...draft, displayPrice: e.target.value.replace(/\D/g, "") })} placeholder="85000" />}
+              <Field label="Urutan tampil">
+                {(id) => <TextInput id={id} inputMode="numeric" value={draft.sortOrder} onChange={(e) => setDraft({ ...draft, sortOrder: e.target.value.replace(/\D/g, "") })} />}
               </Field>
             </div>
-            <Field
-              label="URL checkout Orderonline.id"
-              hint={
-                errors.url ? (
-                  <span className="text-danger">{errors.url}</span>
-                ) : (
-                  <span className="text-success">URL sesuai allowlist</span>
-                )
-              }
-            >
+            <Field label="Tautan checkout Orderonline.id" hint={touched && errors.url ? <span className="text-danger">{errors.url}</span> : "Wajib HTTPS dan berdomain orderonline.id."}>
               {(id) => <TextInput id={id} type="url" value={draft.checkoutUrl} onChange={(e) => setDraft({ ...draft, checkoutUrl: e.target.value })} />}
             </Field>
             <div className="flex min-h-11 items-center justify-between gap-3 rounded-2xl bg-canvas px-4 py-3">
               <span className="flex flex-col">
-                <span className="text-sm font-medium">Tandai sebagai tawaran upgrade</span>
-                <span className="text-xs text-ink-muted">Ditampilkan setelah peserta mengunduh sertifikat (FC-09)</span>
+                <span className="text-sm font-medium">Tawarkan setelah unduh sertifikat</span>
+                <span className="text-xs text-ink-muted">Produk tayang ini ditonjolkan di halaman sertifikat peserta.</span>
               </span>
-              <Toggle checked={draft.isUpgradeOffer} onChange={(v) => setDraft({ ...draft, isUpgradeOffer: v })} label="Tawaran upgrade" />
+              <Toggle checked={draft.isFeaturedUpsell} onChange={(v) => setDraft({ ...draft, isFeaturedUpsell: v })} label="Tawarkan setelah unduh sertifikat" />
+            </div>
+            <div className="flex flex-col gap-2">
+              <span className="text-[13px] font-medium">Foto produk ({draft.images.length}/10)</span>
+              <div className="flex flex-wrap gap-3">
+                {draft.images.map((key, i) => (
+                  <div key={key} className="relative size-24 overflow-hidden rounded-2xl bg-canvas">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- gambar privat dilayani route admin */}
+                    <img src={imageSrc(key)} alt={`Foto ${i + 1}`} className="size-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setDraft({ ...draft, images: draft.images.filter((k) => k !== key) })}
+                      className="absolute top-1 right-1 flex size-8 items-center justify-center rounded-full bg-surface/90 text-danger shadow"
+                    >
+                      <Icon name="trash" size={14} />
+                      <span className="sr-only">Hapus foto {i + 1}</span>
+                    </button>
+                  </div>
+                ))}
+                {draft.images.length < 10 && (
+                  <label className="flex size-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-line text-xs text-ink-muted hover:bg-canvas">
+                    <Icon name={uploading ? "refresh" : "image"} size={20} />
+                    {uploading ? "Mengunggah…" : "Tambah foto"}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="sr-only"
+                      disabled={uploading}
+                      onChange={(e) => {
+                        void onFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+              <span className="text-xs text-ink-muted">JPG, PNG, atau WebP maksimal 4 MB. Foto pertama menjadi sampul katalog.</span>
             </div>
           </div>
         )}
       </SidePanel>
-
-      {/* Pratinjau FC-09 */}
-      <SidePanel open={previewOpen} onClose={() => setPreviewOpen(false)} title="Pratinjau Tawaran Upgrade" subtitle="Tampilan peserta setelah unduh sertifikat">
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col items-center gap-2 rounded-[24px] bg-brand-navy p-6 text-center text-white">
-            <Icon name="medal" size={32} className="text-brand-lime" />
-            <h3 className="text-lg font-semibold tracking-tight">Sertifikat berhasil diunduh!</h3>
-            <p className="text-sm text-white/75">Abadikan prestasimu dengan merchandise resmi Aksara Champion. Tertarik?</p>
-          </div>
-          <ul className="flex flex-col gap-2">
-            {upgrade.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 rounded-2xl border border-line-soft p-3">
-                <ProductPhoto p={p} className="size-14 flex-none rounded-xl" />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-sm font-medium">{p.name}</span>
-                  <span className="text-xs text-ink-muted">{rupiah(p.displayPrice)}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <div className="grid grid-cols-2 gap-2">
-            <AdminButton onClick={() => toast("Simulasi: peserta memilih “Tidak” → kembali ke Dashboard", "info")}>Tidak, terima kasih</AdminButton>
-            <AdminButton variant="lime" onClick={() => toast("Simulasi: peserta memilih “Ya” → Menu Merchandise", "success")}>Ya, lihat produk</AdminButton>
-          </div>
-        </div>
-      </SidePanel>
-
-      <ConfirmDialog
-        open={archiveTarget !== null}
-        onClose={() => setArchiveTarget(null)}
-        title="Arsipkan produk?"
-        text={archiveTarget ? `"${archiveTarget.name}" akan hilang dari katalog dan tawaran upgrade. Data klik tetap tersimpan.` : undefined}
-        confirmLabel="Arsipkan"
-        danger
-        onConfirm={() => {
-          if (!archiveTarget) return;
-          patch(archiveTarget.id, { status: "ARCHIVED", isUpgradeOffer: false });
-          toast(`"${archiveTarget.name}" diarsipkan`, "warning");
-        }}
-      />
     </>
-  );
-}
-
-function LinkState({ p }: { p: Product }) {
-  const allowed = isAllowedCheckoutUrl(p.checkoutUrl);
-  const host = (() => {
-    try {
-      return new URL(p.checkoutUrl).host + new URL(p.checkoutUrl).pathname;
-    } catch {
-      return p.checkoutUrl;
-    }
-  })();
-  return (
-    <span className={cx("flex min-w-0 items-center gap-1.5 text-xs", !allowed || !p.linkHealthy ? "text-danger" : "text-ink-muted")}>
-      <Icon name={!allowed || !p.linkHealthy ? "warning" : "check"} size={14} className="flex-none" />
-      <span className="truncate">{!allowed ? "Di luar allowlist · " : !p.linkHealthy ? "Tidak dapat diakses · " : ""}{host}</span>
-    </span>
   );
 }

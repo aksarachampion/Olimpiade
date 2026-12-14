@@ -9,11 +9,18 @@ export const FREE_EVIDENCE_RULES = [
   { title: "Share poster ke 3 grup", minFiles: 3 },
 ] as const;
 
+/** Batas jumlah bukti per syarat yang boleh diatur admin. */
+export const MAX_REQUIREMENT_FILES = 5;
+
+/**
+ * Konfigurasi syarat Gratis dianggap utuh bila ada 5 syarat berurutan 1–5 (urutan 1 = Instagram + username,
+ * urutan 2 = twibbon). Judul, keterangan, tautan, dan jumlah bukti (1–5) boleh diubah admin per event.
+ */
 export function isCurrentFreeEvidenceConfiguration(requirements: readonly { title: string; minFiles: number; sortOrder: number }[]) {
   return requirements.length === FREE_EVIDENCE_RULES.length && requirements.every((item, index) =>
-    item.title === FREE_EVIDENCE_RULES[index].title &&
+    item.title.trim().length > 0 &&
     item.sortOrder === index + 1 &&
-    item.minFiles === FREE_EVIDENCE_RULES[index].minFiles,
+    Number.isInteger(item.minFiles) && item.minFiles >= 1 && item.minFiles <= MAX_REQUIREMENT_FILES,
   );
 }
 

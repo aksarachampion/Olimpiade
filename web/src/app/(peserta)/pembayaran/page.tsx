@@ -15,7 +15,7 @@ export default async function PembayaranPage() {
     <>
       <PageHeader
         title="Pembayaran"
-        subtitle="Cek apakah pembayaranmu sudah berhasil. Status berubah otomatis begitu dana diterima."
+        subtitle="Bayar tagihan lewat QRIS, unggah bukti transfer, lalu pantau status verifikasinya di sini."
         showSearch={false}
       />
       <LivePaymentHistory />

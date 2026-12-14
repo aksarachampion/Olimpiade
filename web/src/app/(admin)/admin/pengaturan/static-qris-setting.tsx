@@ -13,7 +13,7 @@ export function StaticQrisSetting() {
     let active = true;
     fetch("/api/admin/settings/payment-qris").then(async (response) => {
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "Konfigurasi QRIS gagal dimuat.");
+      if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Konfigurasi QRIS gagal dimuat.");
       if (active) setConfigured(Boolean(body.configured));
     }).catch((error: unknown) => active && setMessage(error instanceof Error ? error.message : "Konfigurasi QRIS gagal dimuat."));
     return () => { active = false; };
@@ -29,7 +29,7 @@ export function StaticQrisSetting() {
       form.set("reason", reason.trim());
       const response = await fetch("/api/admin/settings/payment-qris", { method: "POST", body: form });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "Gambar QRIS gagal disimpan.");
+      if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Gambar QRIS gagal disimpan.");
       setConfigured(true);
       setFile(null);
       setReason("");

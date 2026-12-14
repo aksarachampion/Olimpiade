@@ -1,45 +1,58 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { cache } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Badge, ButtonLink, Card, Note } from "@/components/ui/primitives";
-import {
-  announcementCategoryTone,
-  announcementsList,
-  findAnnouncement,
-  formatAnnouncementDate,
-} from "@/lib/sample/pengumuman";
-import { requireParticipant } from "@/server/auth/session";
+import { db } from "@/server/db";
+import { getCurrentActor, requireParticipant } from "@/server/auth/session";
+import { listAnnouncementsForUser } from "@/server/modules/announcements/service";
+import { GENERAL_EVENT_LABEL, audienceOf, formatAnnouncementDate, parseBody } from "../format";
 
 type Props = { params: Promise<{ slug: string }> };
 
+/**
+ * Hanya pengumuman yang boleh dilihat peserta ini (umum + sesuai jenjang/event).
+ * Pengumuman untuk audiens lain dianggap tidak ditemukan.
+ */
+const loadVisible = cache(async (userId: string) => listAnnouncementsForUser(userId));
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  await requireParticipant();
+  const user = await getCurrentActor();
+  if (!user) redirect("/login");
   const { slug } = await params;
-  const a = findAnnouncement(slug);
+  const a = (await loadVisible(user.id)).find((x) => x.slug === slug);
   return { title: a ? a.title : "Pengumuman" };
 }
 
 export default async function PengumumanDetailPage({ params }: Props) {
   await requireParticipant();
+  const user = await getCurrentActor();
+  if (!user) redirect("/login");
   const { slug } = await params;
-  const a = findAnnouncement(slug);
+  const visible = await loadVisible(user.id);
+  const a = visible.find((x) => x.slug === slug);
   if (!a) notFound();
 
-  // Terkait: kategori/event sama lebih dulu, lalu yang terbaru.
-  const related = announcementsList
+  const event = a.competitionId
+    ? ((await db.competition.findUnique({ where: { id: a.competitionId }, select: { name: true } }))?.name ?? GENERAL_EVENT_LABEL)
+    : GENERAL_EVENT_LABEL;
+  const audience = audienceOf(a.audience);
+  const blocks = parseBody(a.body);
+
+  // Terkait: event sama lebih dulu, lalu yang terbaru (daftar sudah urut terbaru).
+  const related = visible
     .filter((x) => x.slug !== a.slug)
-    .map((x) => ({
-      x,
-      score: (x.category === a.category ? 2 : 0) + (x.event === a.event ? 1 : 0),
-    }))
-    .sort((p, q) => q.score - p.score || q.x.publishedAt.localeCompare(p.x.publishedAt))
+    .map((x, i) => ({ x, i, score: x.competitionId && x.competitionId === a.competitionId ? 1 : 0 }))
+    .sort((p, q) => q.score - p.score || p.i - q.i)
     .slice(0, 3)
     .map((p) => p.x);
 
   return (
     <>
-      <PageHeader title="Pengumuman" subtitle={a.event} />
+      <PageHeader title="Pengumuman" subtitle={event} />
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <Card as="article" className="flex flex-col gap-5 sm:p-8">
@@ -50,7 +63,7 @@ export default async function PengumumanDetailPage({ params }: Props) {
                 Disematkan
               </Badge>
             )}
-            <Badge tone={announcementCategoryTone[a.category]}>{a.category}</Badge>
+            <Badge tone={audience.tone}>{audience.label}</Badge>
           </div>
           <h2 className="text-2xl leading-tight font-semibold tracking-tight sm:text-[30px]">
             {a.title}
@@ -62,7 +75,11 @@ export default async function PengumumanDetailPage({ params }: Props) {
                 <span className="sr-only">Tanggal terbit</span>
               </dt>
               <dd>
-                <time dateTime={a.publishedAt}>{formatAnnouncementDate(a.publishedAt)}</time>
+                {a.publishedAt ? (
+                  <time dateTime={a.publishedAt.toISOString()}>{formatAnnouncementDate(a.publishedAt)}</time>
+                ) : (
+                  "-"
+                )}
               </dd>
             </div>
             <div className="flex items-center gap-1.5">
@@ -70,38 +87,39 @@ export default async function PengumumanDetailPage({ params }: Props) {
                 <Icon name="calendar" size={16} />
                 <span className="sr-only">Event</span>
               </dt>
-              <dd>{a.event}</dd>
+              <dd>{event}</dd>
             </div>
           </dl>
 
           <div className="h-px bg-line-soft" />
 
+          {/* Isi teks biasa/markdown ringan; tidak pernah dirender sebagai HTML mentah. */}
           <div className="flex max-w-[68ch] flex-col gap-4 text-[15px] leading-relaxed text-ink">
-            {a.body.map((p, i) => (
-              <p key={i}>{p}</p>
-            ))}
+            {blocks.map((b, i) =>
+              b.kind === "h" ? (
+                <h3 key={i} className="text-lg font-semibold tracking-tight">
+                  {b.text}
+                </h3>
+              ) : b.kind === "ul" ? (
+                <ul key={i} className="flex flex-col gap-2.5 rounded-2xl bg-canvas p-4 sm:p-5">
+                  {b.items.map((pt, j) => (
+                    <li key={j} className="flex gap-3 text-sm leading-relaxed">
+                      <span className="mt-0.5 flex size-5 flex-none items-center justify-center rounded-full bg-brand-lime text-brand-navy">
+                        <Icon name="check" size={12} strokeWidth={3} />
+                      </span>
+                      {pt}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p key={i} className="whitespace-pre-line">
+                  {b.text}
+                </p>
+              ),
+            )}
           </div>
 
-          {a.points && (
-            <ul className="flex max-w-[68ch] flex-col gap-2.5 rounded-2xl bg-canvas p-4 sm:p-5">
-              {a.points.map((pt) => (
-                <li key={pt} className="flex gap-3 text-sm leading-relaxed">
-                  <span className="mt-0.5 flex size-5 flex-none items-center justify-center rounded-full bg-brand-lime text-brand-navy">
-                    <Icon name="check" size={12} strokeWidth={3} />
-                  </span>
-                  {pt}
-                </li>
-              ))}
-            </ul>
-          )}
-
           <div className="flex flex-wrap gap-2.5 pt-1">
-            {a.cta && (
-              <ButtonLink href={a.cta.href} variant="blue">
-                {a.cta.label}
-                <Icon name="arrowRight" size={18} />
-              </ButtonLink>
-            )}
             <ButtonLink href="/pengumuman" variant="outline">
               <Icon name="chevronLeft" size={18} />
               Semua pengumuman
@@ -109,30 +127,35 @@ export default async function PengumumanDetailPage({ params }: Props) {
           </div>
         </Card>
 
-        <aside aria-labelledby="pengumuman-terkait" className="flex flex-col gap-4">
-          <h2 id="pengumuman-terkait" className="px-1 text-lg font-semibold tracking-tight">
-            Pengumuman terkait
-          </h2>
-          <ul className="flex flex-col gap-3">
-            {related.map((r) => (
-              <li key={r.slug}>
-                <Link
-                  href={`/pengumuman/${r.slug}`}
-                  className="group flex flex-col gap-2 rounded-3xl bg-surface p-5 shadow-[0_1px_2px_rgba(37,41,67,0.04),0_8px_24px_rgba(37,41,67,0.04)] transition hover:shadow-[0_2px_4px_rgba(37,41,67,0.06),0_16px_36px_rgba(37,41,67,0.08)]"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={announcementCategoryTone[r.category]}>{r.category}</Badge>
-                    <span className="text-xs text-ink-muted">
-                      {formatAnnouncementDate(r.publishedAt)}
-                    </span>
-                  </div>
-                  <span className="text-sm leading-snug font-semibold group-hover:text-brand-blue-deep">
-                    {r.title}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+        <aside aria-labelledby={related.length > 0 ? "pengumuman-terkait" : undefined} className="flex flex-col gap-4">
+          {related.length > 0 && (
+            <>
+              <h2 id="pengumuman-terkait" className="px-1 text-lg font-semibold tracking-tight">
+                Pengumuman lainnya
+              </h2>
+              <ul className="flex flex-col gap-3">
+                {related.map((r) => {
+                  const tone = audienceOf(r.audience);
+                  return (
+                    <li key={r.slug}>
+                      <Link
+                        href={`/pengumuman/${r.slug}`}
+                        className="group flex flex-col gap-2 rounded-3xl bg-surface p-5 shadow-[0_1px_2px_rgba(37,41,67,0.04),0_8px_24px_rgba(37,41,67,0.04)] transition hover:shadow-[0_2px_4px_rgba(37,41,67,0.06),0_16px_36px_rgba(37,41,67,0.08)]"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone={tone.tone}>{tone.label}</Badge>
+                          <span className="text-xs text-ink-muted">{formatAnnouncementDate(r.publishedAt)}</span>
+                        </div>
+                        <span className="text-sm leading-snug font-semibold group-hover:text-brand-blue-deep">
+                          {r.title}
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
           <Note>
             Ada pertanyaan tentang pengumuman ini? Hubungi panitia melalui kontak
             bantuan di buku panduan peserta.

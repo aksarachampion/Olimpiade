@@ -1,5 +1,5 @@
 import "server-only";
-import { head } from "@vercel/blob";
+import { head } from "@/server/lib/blob";
 import { z } from "zod";
 import type { Prisma, RegistrationStatus } from "@/generated/prisma/client";
 import type { Actor } from "@/server/auth/session";
@@ -21,6 +21,7 @@ import {
   VIP_INITIAL_LOYALTY_POINTS,
   isCurrentFreeEvidenceConfiguration,
 } from "./policies";
+import { findEventConsentAt } from "./policy-consent";
 
 const MAX_EVIDENCE_SIZE = 4 * 1024 * 1024;
 const ALLOWED_EVIDENCE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -89,8 +90,9 @@ export const registerSchema = z.object({
 
 export async function register(actor: Actor, raw: unknown, policyReadSessionId?: string, consentCompetitionId?: string) {
   const input = registerSchema.parse(raw);
-  if (!policyReadSessionId) throw new AppError("VALIDATION", "Buka buku panduan dan setujui kebijakan sebelum mendaftar event.");
-  if (!consentMatchesEvent(consentCompetitionId, input.competitionId)) throw new AppError("VALIDATION", "Persetujuan buku panduan tidak cocok dengan event yang dipilih. Buka kembali PDF dari halaman event tersebut.");
+  // Tanda terima di cookie hanya dipakai bila terikat ke event ini; bila tidak, persetujuan permanen
+  // sebelumnya (user + event + versi dokumen) tetap diterima di dalam transaksi.
+  const receiptId = policyReadSessionId && consentMatchesEvent(consentCompetitionId, input.competitionId) ? policyReadSessionId : null;
   const subjectIds = [...new Set(input.competitionSubjectIds)];
   const requestedVip = input.registrationType === "VIP";
 
@@ -116,11 +118,15 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
     const now = new Date();
     const policySetting = await tx.setting.findUnique({ where: { key: "privacy.policy_version" }, select: { value: true } });
     const policyVersion = typeof policySetting?.value === "string" ? policySetting.value : SETTING_DEFAULTS["privacy.policy_version"];
-    const policyReceipt = await tx.policyReadSession.updateMany({
-      where: { id: policyReadSessionId, userId: actor.id, documentVersion: policyVersion, consentedAt: { not: null }, consumedAt: null, expiresAt: { gt: now } },
-      data: { consumedAt: now },
-    });
-    if (!policyReceipt.count) throw new AppError("VALIDATION", "Persetujuan buku panduan tidak ditemukan, kedaluwarsa, atau sudah digunakan. Buka kembali dari halaman Event.");
+    const policyReceipt = receiptId
+      ? await tx.policyReadSession.updateMany({
+          where: { id: receiptId, userId: actor.id, documentVersion: policyVersion, consentedAt: { not: null }, consumedAt: null, expiresAt: { gt: now } },
+          data: { consumedAt: now },
+        })
+      : { count: 0 };
+    if (!policyReceipt.count && !(await findEventConsentAt(actor.id, input.competitionId, policyVersion, tx))) {
+      throw new AppError("VALIDATION", "Persetujuan buku panduan untuk event ini belum tercatat. Buka buku panduan dari halaman Event lalu setujui kebijakan.");
+    }
 
     const c = await tx.competition.findUnique({
       where: { id: input.competitionId },
@@ -169,7 +175,13 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
       where: { userId_competitionId: { userId: actor.id, competitionId: c.id } },
     });
     if (existing && existing.status !== "CANCELLED") {
-      throw new AppError("CONFLICT", "Kamu sudah terdaftar di event ini.");
+      // Pindah jalur (VIP ↔ Gratis) boleh selama belum ada uang masuk/diperiksa dan pendaftaran belum aktif.
+      const switching = existing.registrationType !== input.registrationType && (existing.status === "AWAITING_PAYMENT" || existing.status === "PENDING_REVIEW" || existing.status === "REJECTED");
+      const moneyInFlight = switching
+        ? await tx.payment.count({ where: { registrationId: existing.id, OR: [{ status: { in: ["PAID", "PENDING_VERIFICATION"] } }, { expiryCase: { status: "AWAITING_REVIEW" } }] } })
+        : 0;
+      if (!switching) throw new AppError("CONFLICT", "Kamu sudah terdaftar di event ini.");
+      if (moneyInFlight > 0) throw new AppError("CONFLICT", "Jalur tidak bisa diganti karena pembayaranmu sedang diperiksa atau sudah lunas.");
     }
 
     // FREE evidence always waits for a human review, regardless of legacy event settings.
@@ -682,7 +694,7 @@ export async function cancelRegistration(actor: Actor, registrationId: string) {
   });
 }
 
-/** My Competition: pendaftaran peserta beserta mapel & sesi ujian. */
+/** Kompetisi Saya: pendaftaran peserta beserta mapel & sesi ujian. */
 export function listMyRegistrations(userId: string) {
   return db.registration.findMany({
     where: { userId, status: { not: "CANCELLED" } },

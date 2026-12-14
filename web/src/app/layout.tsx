@@ -3,6 +3,7 @@ import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { ThemeInitScript } from "@/components/theme-init-script";
 import { AdminWhatsAppButton } from "@/components/layout/admin-whatsapp-button";
+import { HideOnAdmin } from "@/components/layout/hide-on-admin";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
@@ -25,7 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-full">
         <ThemeInitScript />
         {children}
-        <AdminWhatsAppButton />
+        <HideOnAdmin><AdminWhatsAppButton /></HideOnAdmin>
       </body>
     </html>
   );

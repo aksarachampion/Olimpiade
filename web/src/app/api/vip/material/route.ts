@@ -1,4 +1,4 @@
-import { get } from "@vercel/blob";
+import { get } from "@/server/lib/blob";
 import { getCurrentActor } from "@/server/auth/session";
 import { db } from "@/server/db";
 
@@ -7,13 +7,15 @@ export async function GET(request: Request) {
   if (!actor) return Response.json({ error: { code: "UNAUTHENTICATED", message: "Silakan masuk terlebih dahulu." } }, { status: 401 });
   if (actor.role !== "PARTICIPANT") return Response.json({ error: { code: "FORBIDDEN", message: "Materi ini khusus peserta." } }, { status: 403 });
 
+  const competitionId = new URL(request.url).searchParams.get("competitionId");
+  if (competitionId && !/^[0-9a-f-]{36}$/i.test(competitionId)) return Response.json({ error: { code: "VALIDATION", message: "Event tidak valid." } }, { status: 422 });
   const entitlement = await db.vipEarlyBenefit.findFirst({
     where: {
       userId: actor.id,
       eligible: true,
       accessStatus: "GRANTED",
       materialRef: { not: null },
-      registration: { status: "ACTIVE", registrationType: "VIP" },
+      registration: { status: "ACTIVE", registrationType: "VIP", ...(competitionId ? { competitionId } : {}) },
     },
     orderBy: { ordinal: "asc" },
     select: { materialRef: true, ordinal: true, registration: { select: { priceAmount: true, payments: { where: { purpose: "REGISTRATION", status: "PAID" }, select: { amount: true } } } } },

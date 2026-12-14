@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { ButtonLink, cx } from "@/components/ui/primitives";
-import { EXAM_OPENS_BEFORE_MINUTES, type JourneyExam } from "@/lib/sample-data";
 
 /*
  * Status perjalanan peserta — 7 langkah mengikuti flowchart klien:
@@ -50,17 +49,33 @@ const DAY = 86_400_000;
 
 /* ---------------- Model ---------------- */
 
+export type JourneyExam = {
+  /** ID pendaftaran mapel (dipakai di /ujian/[kode]). */
+  code: string;
+  name: string;
+  /** ISO. */
+  startsAt: string;
+  durationMinutes: number;
+  questionCount: number;
+};
+
 type Exam = JourneyExam & { start: number; end: number };
 type StepState = "done" | "current" | "waiting" | "pending";
-type Preview = "auto" | "bayar" | "ujian" | "selesai" | "hasil";
 
+/** Data perjalanan dari database (pendaftaran peserta yang sedang berjalan). */
 export type JourneyData = {
-  profileCompletedAt: string;
+  profileCompletedAt: string | null;
+  /** Waktu event dipilih (pendaftaran dibuat). */
   eventChosenAt: string;
-  subjectsChosenAt: string;
-  registeredAt: string;
+  /** Waktu pendaftaran aktif (VIP lunas / gratis disetujui). */
+  registeredAt: string | null;
   registrationType: "VIP" | "FREE";
-  registrationState: "verified" | "pending";
+  /** "verified" = ACTIVE; "rejected" = syarat ditolak; selain itu menunggu bayar/tinjauan. */
+  registrationState: "verified" | "pending" | "rejected";
+  /** Jadwal pengumuman hasil dari event (fallback: H+1 setelah ujian terakhir). */
+  resultsAt: string | null;
+  /** Ruang ujian dibuka sekian menit sebelum jadwal mulai (pengaturan sistem). */
+  opensBeforeMinutes: number;
   exams: JourneyExam[];
 };
 
@@ -89,11 +104,11 @@ function buildSteps(
 ): { steps: Step[]; resultsAt: number } {
   const first = exams[0];
   const last = exams[exams.length - 1];
-  const resultsAt = last.end + DAY; // pengumuman H+1
+  const resultsAt = d.resultsAt ? new Date(d.resultsAt).getTime() : last.end + DAY; // fallback H+1
   const done = now === null ? 0 : exams.filter((e) => now >= e.end).length;
   const inExam =
     now !== null &&
-    now >= first.start - EXAM_OPENS_BEFORE_MINUTES * 60_000 &&
+    now >= first.start - d.opensBeforeMinutes * 60_000 &&
     now < last.end;
   const finished = now !== null && now >= last.end;
   const published = now !== null && now >= resultsAt;
@@ -105,14 +120,16 @@ function buildSteps(
       title: "Akun & profil",
       icon: "user",
       state: "done",
-      detail: `Lengkap · ${fmtShort.format(new Date(d.profileCompletedAt))}`,
+      detail: d.profileCompletedAt
+        ? `Lengkap · ${fmtShort.format(new Date(d.profileCompletedAt))}`
+        : "Lengkap",
     },
     {
       key: "event",
       title: "Event & buku panduan",
       icon: "book",
       state: "done",
-      detail: `Dibaca · ${fmtShort.format(new Date(d.eventChosenAt))}`,
+      detail: `Dipilih · ${fmtShort.format(new Date(d.eventChosenAt))}`,
     },
     {
       key: "mapel",
@@ -128,11 +145,15 @@ function buildSteps(
       state: verified ? "done" : "waiting",
       detail: verified
         ? vip
-          ? `Lunas via QRIS · ${fmtShort.format(new Date(d.registeredAt))}`
+          ? d.registeredAt
+            ? `Lunas · ${fmtShort.format(new Date(d.registeredAt))}`
+            : "Lunas"
           : "Disetujui panitia"
-        : vip
-          ? "Menunggu pembayaran"
-          : "Ditinjau panitia",
+        : d.registrationState === "rejected"
+          ? "Perlu diperbaiki"
+          : vip
+            ? "Menunggu pembayaran"
+            : "Ditinjau panitia",
     },
     {
       key: "ujian",
@@ -173,15 +194,6 @@ function buildSteps(
   return { steps, resultsAt };
 }
 
-/** Waktu tiruan untuk pratinjau tahap (hanya untuk demo ke klien). */
-function previewNow(p: Exclude<Preview, "auto" | "bayar">, exams: Exam[]) {
-  const first = exams[0];
-  const last = exams[exams.length - 1];
-  if (p === "ujian") return first.start + 10 * 60_000;
-  if (p === "selesai") return last.end + 2 * 3_600_000;
-  return last.end + DAY + 3_600_000;
-}
-
 /* ---------------- Komponen utama ---------------- */
 
 function JourneyPanelInner({
@@ -191,26 +203,21 @@ function JourneyPanelInner({
   data: JourneyData;
   aside: ReactNode;
 }) {
-  const realNow = useNow();
-  const [preview, setPreview] = useState<Preview>("auto");
+  const now = useNow();
   const exams = prepare(data.exams);
-
-  const verified =
-    preview === "bayar" ? false : data.registrationState === "verified";
-  const now =
-    preview === "auto" || preview === "bayar"
-      ? realNow
-      : previewNow(preview, exams);
+  const verified = data.registrationState === "verified";
   const { steps, resultsAt } = buildSteps(data, exams, now, verified);
 
   return (
     <>
-      <StatusTracker steps={steps} preview={preview} onPreview={setPreview} />
+      <StatusTracker steps={steps} />
       <section className="grid gap-5 xl:grid-cols-[2fr_1fr]">
         <ExamHero
           now={now}
           exams={exams}
           verified={verified}
+          rejected={data.registrationState === "rejected"}
+          opensBeforeMinutes={data.opensBeforeMinutes}
           vip={data.registrationType === "VIP"}
           resultsAt={resultsAt}
         />
@@ -222,15 +229,7 @@ function JourneyPanelInner({
 
 /* ---------------- Status bar 7 langkah ---------------- */
 
-function StatusTracker({
-  steps,
-  preview,
-  onPreview,
-}: {
-  steps: Step[];
-  preview: Preview;
-  onPreview: (p: Preview) => void;
-}) {
+function StatusTracker({ steps }: { steps: Step[] }) {
   const reduce = useReducedMotion();
   const doneCount = steps.filter((s) => s.state === "done").length;
   const activeIndex = steps.findIndex((s) => s.state !== "done");
@@ -272,7 +271,6 @@ function StatusTracker({
             </p>
           </div>
         </div>
-        <PreviewSwitch value={preview} onChange={onPreview} />
       </div>
 
       {/* Desktop/tablet: stepper horizontal */}
@@ -479,73 +477,22 @@ function ProgressRing({ value }: { value: number }) {
   );
 }
 
-/** Pratinjau tahap untuk demo ke klien. Bukan fitur produksi. */
-function PreviewSwitch({
-  value,
-  onChange,
-}: {
-  value: Preview;
-  onChange: (p: Preview) => void;
-}) {
-  const options: { key: Preview; label: string }[] = [
-    { key: "auto", label: "Hari ini" },
-    { key: "bayar", label: "Belum bayar" },
-    { key: "ujian", label: "Hari ujian" },
-    { key: "selesai", label: "Selesai" },
-    { key: "hasil", label: "Hasil" },
-  ];
-  return (
-    <div className="flex max-w-full flex-col gap-1.5">
-      <span className="text-[11px] font-medium tracking-wide text-ink-muted uppercase">
-        Pratinjau demo
-      </span>
-      <div
-        role="radiogroup"
-        aria-label="Pratinjau tahap (demo)"
-        className="flex max-w-full overflow-x-auto rounded-full bg-canvas p-1 [scrollbar-width:none]"
-      >
-        {options.map((o) => {
-          const active = value === o.key;
-          return (
-            <button
-              key={o.key}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => onChange(o.key)}
-              className={cx(
-                "relative min-h-9 flex-none rounded-full px-3 text-xs font-medium whitespace-nowrap transition-colors",
-                active ? "text-white" : "text-ink-muted hover:text-ink",
-              )}
-            >
-              {active && (
-                <motion.span
-                  layoutId="preview-pill"
-                  className="absolute inset-0 rounded-full bg-brand-navy"
-                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                />
-              )}
-              <span className="relative">{o.label}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 /* ---------------- Hero: langkah berikutnya + hitung mundur ---------------- */
 
 function ExamHero({
   now,
   exams,
   verified,
+  rejected,
+  opensBeforeMinutes,
   vip,
   resultsAt,
 }: {
   now: number | null;
   exams: Exam[];
   verified: boolean;
+  rejected: boolean;
+  opensBeforeMinutes: number;
   vip: boolean;
   resultsAt: number;
 }) {
@@ -561,14 +508,18 @@ function ExamHero({
       <HeroBody
         badge="Langkah berikutnya"
         title={
-          vip
-            ? "Selesaikan pembayaran VIP"
-            : "Lengkapi syarat pendaftaran gratis"
+          rejected
+            ? "Perbaiki syarat pendaftaranmu"
+            : vip
+              ? "Selesaikan pembayaran VIP"
+              : "Pendaftaran gratis sedang ditinjau"
         }
         text={
-          vip
-            ? "Bayar dengan QRIS agar pendaftaranmu langsung aktif dan mapel terkunci untukmu."
-            : "Unggah syarat pendaftaran. Panitia akan meninjau sebelum pendaftaran aktif."
+          rejected
+            ? "Panitia menolak sebagian syarat. Cek catatan panitia lalu unggah ulang."
+            : vip
+              ? "Bayar dengan QRIS agar pendaftaranmu langsung aktif dan mapel terkunci untukmu."
+              : "Pastikan semua syarat sudah diunggah. Panitia akan meninjau sebelum pendaftaran aktif."
         }
         actions={
           <ButtonLink
@@ -576,7 +527,7 @@ function ExamHero({
             variant="lime"
             className="min-h-12 px-6"
           >
-            {vip ? "Bayar sekarang" : "Lengkapi syarat"}{" "}
+            {rejected ? "Perbaiki syarat" : vip ? "Bayar sekarang" : "Cek status pendaftaran"}{" "}
             <Icon name="arrowRight" size={18} />
           </ButtonLink>
         }
@@ -621,7 +572,7 @@ function ExamHero({
       />
     );
   } else {
-    const opensAt = next.start - EXAM_OPENS_BEFORE_MINUTES * 60_000;
+    const opensAt = next.start - opensBeforeMinutes * 60_000;
     const running = now !== null && now >= next.start;
     const open = now !== null && now >= opensAt;
     const left =
@@ -642,7 +593,7 @@ function ExamHero({
           }
           live={running}
           title={next.name}
-          text={`${fmtDay.format(next.start)} · ${time(next.start)} · ${next.durationMinutes} menit · 30 soal`}
+          text={`${fmtDay.format(next.start)} · ${time(next.start)} · ${next.durationMinutes} menit · ${next.questionCount} soal`}
         />
         <Countdown
           left={left}
@@ -762,13 +713,25 @@ function Countdown({ left, label }: { left: number | null; label: string }) {
   );
 }
 
-/** Tanpa ujian aktif: tampilkan kartu sederhana (tidak memanggil logika jadwal yang membutuhkan minimal satu ujian). */
-export function JourneyPanel({ data, aside }: { data: JourneyData; aside: ReactNode }) {
-  if (data.exams.length === 0) {
+/**
+ * Belum ada pendaftaran / belum ada mapel: kartu sederhana (logika jadwal butuh minimal satu ujian).
+ * data = null berarti peserta belum terdaftar di event mana pun.
+ */
+export function JourneyPanel({ data, aside }: { data: JourneyData | null; aside: ReactNode }) {
+  if (!data || data.exams.length === 0) {
     return (
-      <section className="flex min-h-[300px] flex-col justify-center gap-3 rounded-[28px] border border-line bg-surface p-6 sm:p-8">
-        <h2 className="text-xl font-bold">Belum ada ujian</h2>
-        <p className="text-sm leading-relaxed text-ink-muted">Jadwal ujian akan muncul di sini setelah pendaftaran mapelmu aktif.</p>
+      <section className="grid gap-5 xl:grid-cols-[2fr_1fr]">
+        <div className="flex min-h-[260px] flex-col justify-center gap-3 rounded-[28px] border border-line bg-surface p-6 sm:p-8">
+          <h2 className="text-xl font-bold">{data ? "Belum ada mapel" : "Belum terdaftar"}</h2>
+          <p className="max-w-[560px] text-sm leading-relaxed text-ink-muted">
+            {data
+              ? "Pendaftaranmu belum memiliki mapel terjadwal. Pilih mapel dari halaman event."
+              : "Kamu belum terdaftar di event mana pun. Pilih event yang sedang dibuka, baca buku panduan, lalu daftar mapel."}
+          </p>
+          <ButtonLink href="/event" variant="navy" className="mt-2 self-start">
+            Pilih event <Icon name="arrowRight" size={18} />
+          </ButtonLink>
+        </div>
         {aside}
       </section>
     );

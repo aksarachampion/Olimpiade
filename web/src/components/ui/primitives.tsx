@@ -89,7 +89,7 @@ export function Badge({
 
 const buttonVariants = {
   lime: "bg-brand-lime text-brand-navy hover:brightness-95",
-  navy: "bg-brand-navy text-white hover:bg-[#1b1e33]",
+  navy: "bg-brand-navy text-white hover:bg-[#1b1e33] dark:bg-brand-blue dark:hover:bg-brand-blue-deep",
   blue: "bg-brand-blue text-white hover:bg-brand-blue-deep",
   outline: "border border-line bg-surface text-ink hover:bg-canvas",
   outlineLight: "border-[1.5px] border-white/70 text-white hover:bg-white/10",

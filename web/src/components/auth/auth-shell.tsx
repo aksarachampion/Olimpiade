@@ -33,21 +33,21 @@ export function AuthShell({
       </svg>
 
       {/* Header minimalis: hanya logo, yang tetap bisa diklik untuk kembali ke landing page. */}
-      <Link data-anim href="/" aria-label="Aksara Champion" className="absolute top-6 left-8 z-10 flex items-center gap-3 sm:left-16">
-        <ThemeLogo className="size-14" />
+      <Link data-anim href="/" aria-label="Aksara Champion" className="absolute top-5 left-6 z-10 flex items-center gap-3 sm:left-12">
+        <ThemeLogo className="size-11" />
         <span className="flex flex-col text-[15px] leading-tight">
-          <span className="text-[18px] font-semibold">Aksara</span>
+          <span className="text-[16px] font-semibold">Aksara</span>
           <span className="font-semibold opacity-70">Champion</span>
         </span>
       </Link>
 
-      <div className="relative z-10 mx-auto grid min-h-screen w-[min(1600px,94vw)] grid-cols-[minmax(0,1fr)] items-center gap-8 py-32 lg:grid-cols-[minmax(0,1fr)_510px_minmax(0,1fr)] lg:pt-[8.5rem] lg:pb-16">
-        <div data-anim className="relative flex w-full min-w-0 flex-col items-start gap-7 lg:order-1 lg:-translate-y-20">
-          <span className="inline-flex h-10 items-center gap-2.5 rounded-full border border-[#dfe4ef] bg-white/80 px-4 text-[15px] font-medium dark:border-[rgba(80,110,220,0.35)] dark:bg-[#111b4a] dark:text-[#F8FAFC]">
+      <div className="relative z-10 mx-auto grid min-h-screen w-[min(1440px,92vw)] grid-cols-[minmax(0,1fr)] items-center gap-8 py-24 lg:grid-cols-[minmax(0,1fr)_440px] lg:gap-12 lg:py-20 2xl:grid-cols-[minmax(0,1fr)_440px_minmax(0,1fr)]">
+        <div data-anim className="relative flex w-full min-w-0 flex-col items-start gap-5 lg:order-1">
+          <span className="inline-flex h-9 items-center gap-2.5 rounded-full border border-[#dfe4ef] bg-white/80 px-4 text-[14px] font-medium dark:border-[rgba(80,110,220,0.35)] dark:bg-[#111b4a] dark:text-[#F8FAFC]">
             <span className="relative size-2.5 rounded-full bg-[#18b8a0] dark:bg-[#50DDBB]" />
             {t.hero.badge}
           </span>
-          <h1 className="relative text-[clamp(2.4rem,4vw,3.6rem)] leading-[1.06] whitespace-normal lg:whitespace-nowrap font-bold tracking-[-0.045em]">
+          <h1 className="relative text-[clamp(2.1rem,3.4vw,3.25rem)] leading-[1.08] whitespace-normal font-bold tracking-[-0.045em]">
             <span className="block">{headline[0]}</span>
             <span className="block">{headline[1]}</span>
             <span className="relative block w-fit bg-gradient-to-r from-[#3a4efb] via-[#2f8df5] to-[#18b8a0] bg-clip-text text-transparent dark:from-[#62e4d4] dark:via-[#44c6ed] dark:to-[#4288ff]">
@@ -57,23 +57,23 @@ export function AuthShell({
               </svg>
             </span>
           </h1>
-          <p className="w-full max-w-[480px] text-[19px] leading-[1.7] text-[#5b6075] dark:text-[#A8B2CC]">{sub}</p>
+          <p className="w-full max-w-[440px] text-[16px] leading-[1.65] text-[#5b6075] dark:text-[#A8B2CC]">{sub}</p>
         </div>
 
         <div data-anim className="relative w-full min-w-0 lg:order-2">
-          <div className="max-h-[calc(100dvh-8rem)] overflow-y-auto rounded-[40px] bg-gradient-to-b from-[#b9c6ff] via-[#7f97ff] to-[#b7e9e0] p-[1.5px] shadow-[0_30px_80px_-20px_rgba(20,30,60,0.22)] dark:from-[rgba(80,110,220,0.5)] dark:via-[rgba(80,110,220,0.2)] dark:to-[rgba(80,221,187,0.25)] dark:shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6),0_0_60px_-12px_rgba(51,164,250,0.25)]">
-            <div className="rounded-[38.5px] bg-gradient-to-b from-white to-[#f7f9ff] px-[46px] py-11 dark:bg-none dark:bg-[#151d48] dark:text-[#F8FAFC]">
+          <div className="rounded-[32px] bg-gradient-to-b from-[#b9c6ff] via-[#7f97ff] to-[#b7e9e0] p-[1.5px] shadow-[0_30px_80px_-20px_rgba(20,30,60,0.22)] dark:from-[rgba(80,110,220,0.5)] dark:via-[rgba(80,110,220,0.2)] dark:to-[rgba(80,221,187,0.25)] dark:shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6),0_0_60px_-12px_rgba(51,164,250,0.25)]">
+            <div className="rounded-[30.5px] bg-gradient-to-b from-white to-[#f7f9ff] px-6 py-7 sm:px-9 sm:py-8 dark:bg-none dark:bg-[#151d48] dark:text-[#F8FAFC]">
               {children}
             </div>
           </div>
         </div>
 
-        <div className="relative hidden h-[min(72vh,640px)] min-h-[500px] items-center justify-center lg:order-3 lg:flex lg:translate-y-6">
+        <div className="relative hidden h-[min(66vh,560px)] min-h-[440px] items-center justify-center lg:order-3 2xl:flex">
           <div className="relative flex h-full w-full items-center justify-center">
             <div aria-hidden="true" className="absolute left-1/2 top-1/2 h-[220px] w-[460px] -translate-x-1/2 -translate-y-1/2 rotate-[-18deg] rounded-[50%] border border-[#33a4fa]/50 dark:border-cyan-300/60" />
             <span aria-hidden="true" className="lp-bob absolute left-[18%] top-[6%] size-3 rounded-full border border-[#33a4fa] bg-transparent dark:border-cyan-300" />
             <span aria-hidden="true" className="lp-bob absolute right-[6%] bottom-[12%] size-2.5 rounded-full bg-[#18b8a0] dark:bg-[#e3ff3b]" style={{ "--fd": "-2s" } as React.CSSProperties} />
-            <div className="scale-[1.3]">
+            <div className="scale-[1.05]">
               <PhoneMockup t={t} />
             </div>
             <HeroFloats t={t} />

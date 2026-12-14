@@ -9,6 +9,7 @@ import { Breadcrumb } from "../steps";
 import { RegistrationWizard } from "./registration-wizard";
 import { getSetting } from "@/server/lib/settings";
 import { getProfile, isProfileComplete } from "@/server/modules/profile/service";
+import { getEventConsentState } from "@/server/modules/registrations/policy-consent";
 
 export const metadata: Metadata = { title: "Pendaftaran" };
 
@@ -28,19 +29,11 @@ export default async function DaftarPage({ searchParams }: PageProps<"/event/daf
   if (!isProfileComplete(participantProfile)) redirect("/profil");
 
   const policyVersion = await getSetting("privacy.policy_version");
-  const consent = policyReadSessionId && requestedEventId && consentEventId === requestedEventId
-    ? await db.policyReadSession.findFirst({
-        where: {
-          id: policyReadSessionId,
-          userId: actor.id,
-          documentVersion: policyVersion,
-          consentedAt: { not: null },
-          consumedAt: null,
-          expiresAt: { gt: new Date() },
-        },
-        select: { id: true },
-      })
+  // Tanda terima aktif untuk event ini, atau persetujuan sebelumnya untuk event + versi dokumen yang sama.
+  const consentState = requestedEventId
+    ? await getEventConsentState({ userId: actor.id, competitionId: requestedEventId, documentVersion: policyVersion, sessionId: policyReadSessionId, cookieEventId: consentEventId })
     : null;
+  const consent = consentState && (consentState.activeReceipt || consentState.consentedAt);
 
   if (!consent) return (
     <section className="mx-auto flex w-full max-w-2xl flex-col gap-3 rounded-3xl border border-line bg-surface p-6 sm:p-8">
@@ -85,6 +78,7 @@ export default async function DaftarPage({ searchParams }: PageProps<"/event/daf
         competitionId={competition.id}
         initialType={initialType}
         twibbonUrl={twibbonUrl}
+        resume={params.lanjut === "1"}
       />
     </>
   );

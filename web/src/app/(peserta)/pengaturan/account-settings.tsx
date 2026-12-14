@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { z } from "zod";
 import { Icon } from "@/components/ui/icon";
-import { Badge, Button, Card, IconTile, Note, cx } from "@/components/ui/primitives";
-import { logout } from "@/server/auth/actions";
-import type { sampleConsent } from "@/lib/sample/profil";
+import { Badge, Button, Card, IconTile, cx } from "@/components/ui/primitives";
+import { changePassword, logoutAllDevices } from "@/server/auth/account-actions";
 
 /* ---------- Kebijakan password (SEC-AUTH-02, FSD M-02) ---------- */
 
-const MIN = 8;
+// Sama dengan validasi server (account-actions.ts) dan pendaftaran akun.
+const MIN = 10;
 const MAX = 128;
 // Contoh kecil daftar password umum; produksi memakai daftar ≥100.000 entri.
 const COMMON = new Set([
@@ -102,7 +102,14 @@ const strengthMeta = [
 
 /* ---------- Halaman ---------- */
 
-type Consent = typeof sampleConsent;
+/** Persetujuan data dari profil peserta (null = belum tercatat). */
+export type Consent = {
+  privacyAcceptedAt: string | null;
+  policyVersion: string | null;
+  guardianConsentAt: string | null;
+  guardianRequired: boolean;
+  levelName: string | null;
+};
 
 export function AccountSettings({
   email,
@@ -138,14 +145,8 @@ function PasswordCard({ ctx }: { ctx: Ctx }) {
   });
   const [errors, setErrors] = useState<Partial<Record<PwField, string>>>({});
   const [status, setStatus] = useState<PwState>("idle");
-  const timer = useRef<number | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timer.current) window.clearTimeout(timer.current);
-    },
-    [],
-  );
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [, startTransition] = useTransition();
 
   const checks = policyChecks(values.next, ctx);
   const score = strength(values.next);
@@ -155,6 +156,7 @@ function PasswordCard({ ctx }: { ctx: Ctx }) {
     setValues((s) => ({ ...s, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
     if (status === "saved" || status === "error") setStatus("idle");
+    setServerError(null);
   };
 
   const onSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -173,12 +175,28 @@ function PasswordCard({ ctx }: { ctx: Ctx }) {
       return;
     }
     setErrors({});
+    setServerError(null);
     setStatus("saving");
-    // DEMO: simulasi API-PART-03; tidak ada penulisan ke server.
-    timer.current = window.setTimeout(() => {
-      setValues({ current: "", next: "", confirm: "" });
-      setStatus("saved");
-    }, 1000);
+    startTransition(async () => {
+      try {
+        const res = await changePassword(values);
+        if (res.ok) {
+          setValues({ current: "", next: "", confirm: "" });
+          setStatus("saved");
+          return;
+        }
+        if (res.fieldErrors) {
+          setErrors(res.fieldErrors);
+          const first = (["current", "next", "confirm"] as const).find((k) => res.fieldErrors?.[k]);
+          if (first) document.getElementById(`pw-${first}`)?.focus();
+        }
+        setServerError(res.error ?? null);
+        setStatus("error");
+      } catch {
+        setServerError("Gagal menyimpan password. Periksa koneksi lalu coba lagi.");
+        setStatus("error");
+      }
+    });
   };
 
   return (
@@ -281,7 +299,7 @@ function PasswordCard({ ctx }: { ctx: Ctx }) {
                   className="flex items-center gap-2 font-semibold text-success"
                 >
                   <Icon name="check" size={18} />
-                  Password berhasil diperbarui.
+                  Password berhasil diperbarui. Perangkat lain telah dikeluarkan.
                 </motion.p>
               )}
               {status === "error" && (
@@ -293,7 +311,7 @@ function PasswordCard({ ctx }: { ctx: Ctx }) {
                   className="flex items-center gap-2 font-semibold text-danger"
                 >
                   <Icon name="warning" size={18} />
-                  Kebijakan password belum terpenuhi.
+                  {serverError ?? "Periksa kembali isian password."}
                 </motion.p>
               )}
               {status === "saving" && (
@@ -462,7 +480,7 @@ function SessionsCard() {
             >
               Batal
             </Button>
-            <form action={logout}>
+            <form action={logoutAllDevices}>
               <ConfirmLogoutButton />
             </form>
           </div>
@@ -498,7 +516,6 @@ function ConfirmLogoutButton() {
 function ConsentCard({ consent }: { consent: Consent }) {
   const reduce = useReducedMotion();
   const [open, setOpen] = useState(false);
-  const [requested, setRequested] = useState(false);
   const panelId = useId();
 
   return (
@@ -519,20 +536,28 @@ function ConsentCard({ consent }: { consent: Consent }) {
 
       <dl className="flex flex-col divide-y divide-line-soft rounded-2xl bg-canvas px-4">
         <ConsentRow label="Kebijakan privasi">
-          <Badge tone="green">
-            <Icon name="check" size={12} strokeWidth={2.6} />
-            Disetujui
-          </Badge>
+          {consent.privacyAcceptedAt ? (
+            <Badge tone="green">
+              <Icon name="check" size={12} strokeWidth={2.6} />
+              Disetujui
+            </Badge>
+          ) : (
+            <Badge tone="gray">Belum tercatat</Badge>
+          )}
         </ConsentRow>
         <ConsentRow label="Tanggal persetujuan">
-          <span className="text-right text-[13px] font-semibold">{consent.privacyAcceptedAt}</span>
+          <span className="text-right text-[13px] font-semibold">{consent.privacyAcceptedAt ?? "-"}</span>
         </ConsentRow>
         <ConsentRow label="Versi">
-          <span className="text-right text-[13px] font-semibold">{consent.policyVersion}</span>
+          <span className="text-right text-[13px] font-semibold">{consent.policyVersion ?? "-"}</span>
         </ConsentRow>
         <ConsentRow label="Persetujuan wali">
           <span className="text-right text-[13px] font-semibold">
-            {consent.guardianRequired ? "Diberikan" : "Tidak diperlukan (SMA/PT)"}
+            {consent.guardianConsentAt
+              ? `Diberikan · ${consent.guardianConsentAt}`
+              : consent.guardianRequired
+                ? "Belum diberikan"
+                : `Tidak diperlukan${consent.levelName ? ` (${consent.levelName})` : ""}`}
           </span>
         </ConsentRow>
       </dl>
@@ -578,25 +603,9 @@ function ConsentCard({ consent }: { consent: Consent }) {
         )}
       </AnimatePresence>
 
-      <div className="flex flex-col gap-2 border-t border-line-soft pt-4">
-        <Button
-          variant="outline"
-          onClick={() => setRequested(true)}
-          disabled={requested}
-          className="rounded-full"
-        >
-          <Icon name="mail" size={18} />
-          {requested ? "Permintaan terkirim" : "Minta salinan data saya"}
-        </Button>
-        <div role="status" aria-live="polite">
-          {requested && (
-            <Note className="mt-1">
-              Permintaan dicatat. Panitia akan menindaklanjuti melalui email kamu.
-              (Demo — belum terhubung ke server.)
-            </Note>
-          )}
-        </div>
-      </div>
+      <p className="border-t border-line-soft pt-4 text-[13px] leading-relaxed text-ink-muted">
+        Ingin salinan atau penghapusan data? Hubungi panitia melalui menu bantuan WhatsApp.
+      </p>
     </Card>
   );
 }

@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge, Card } from "@/components/ui/primitives";
-import { MEDAL_CATEGORIES, MEDAL_INFO, type MedalCategory } from "@/lib/medal";
+import { MEDAL_CATEGORIES, MEDAL_INFO } from "@/lib/medal";
+import { MEDAL_TONE } from "@/lib/medal-tone";
 import { db } from "@/server/db";
 import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import { leaderboardSchema, listPublicLeaderboard } from "@/server/modules/ranking/service";
@@ -12,16 +13,11 @@ export const metadata: Metadata = { title: "Leaderboard" };
 const LEVELS = [
   { code: "SD", label: "SD/MI" },
   { code: "SMP", label: "SMP/MTs" },
-  { code: "SMA", label: "SMA/MA" },
+  { code: "SMA", label: "SMA/MA/SMK" },
   { code: "UNIVERSITAS", label: "Perguruan Tinggi" },
 ] as const;
 
-const MEDAL_TONE: Record<MedalCategory, string> = {
-  GOLD: "bg-[#FFF4C2] text-[#7A5A00] dark:bg-[#3a2f0a] dark:text-[#FFE08A]",
-  SILVER: "bg-[#ECEFF5] text-[#44506A] dark:bg-[#252b44] dark:text-[#D5DCEE]",
-  BRONZE: "bg-[#F7E3D2] text-[#7A3E12] dark:bg-[#3a2315] dark:text-[#F3BE8F]",
-  PESERTA_AKTIF: "bg-brand-blue-tint text-brand-blue-deep dark:bg-[#15204d] dark:text-[#9fb6ff]",
-};
+const levelLabel = (code: string, fallback: string) => LEVELS.find((l) => l.code === code)?.label ?? fallback;
 
 /** Leaderboard publik: hanya hasil terpublikasi, tanpa skor/nilai numerik. Filter dikerjakan di server. */
 export default async function LeaderboardPage({ searchParams }: PageProps<"/leaderboard">) {
@@ -45,7 +41,12 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
 
   const [events, subjects, board] = await Promise.all([
     db.competition.findMany({ where: { status: "PUBLISHED" }, select: { id: true, name: true }, orderBy: { registrationOpenAt: "desc" }, take: 50 }),
-    db.subject.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    // Nama mapel berulang per jenjang, jadi label menyertakan jenjang.
+    db.subject.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, educationLevel: { select: { code: true, name: true } } },
+      orderBy: [{ educationLevel: { sortOrder: "asc" } }, { sortOrder: "asc" }, { name: "asc" }],
+    }),
     listPublicLeaderboard(filters, actor?.id),
   ]);
 
@@ -89,7 +90,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         <label className="flex flex-col gap-1.5 text-sm font-semibold">Mata pelajaran
           <select name="mapel" defaultValue={filters.subjectId ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
             <option value="">Semua mapel</option>
-            {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {subjects.map((s) => <option key={s.id} value={s.id}>{s.name} · {levelLabel(s.educationLevel.code, s.educationLevel.name)}</option>)}
           </select>
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-semibold">Kategori medal

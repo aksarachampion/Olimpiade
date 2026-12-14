@@ -101,6 +101,7 @@ export function ProfileForm({
   initial,
   levelIds,
   educationLockedUntil,
+  hasProfile = true,
 }: {
   email: string;
   role: SessionUser["role"];
@@ -110,6 +111,8 @@ export function ProfileForm({
   levelIds: Partial<Record<JenjangId, string>>;
   /** ISO tanggal ketika jenjang/kelas boleh diubah lagi; null = boleh sekarang. */
   educationLockedUntil: string | null;
+  /** false = profil belum pernah dibuat; persetujuan privasi wajib dicentang saat simpan pertama. */
+  hasProfile?: boolean;
 }) {
   const reduce = useReducedMotion();
   const [saved, setSaved] = useState<ProfileData>(initial);
@@ -117,6 +120,8 @@ export function ProfileForm({
   const [errors, setErrors] = useState<Errors>({});
   const [status, setStatus] = useState<SaveState>("idle");
   const [serverError, setServerError] = useState("");
+  const [profileExists, setProfileExists] = useState(hasProfile);
+  const [privacyConsent, setPrivacyConsent] = useState(false);
   const [lockedUntil, setLockedUntil] = useState<string | null>(educationLockedUntil);
   const timers = useRef<number[]>([]);
 
@@ -162,6 +167,12 @@ export function ProfileForm({
       document.getElementById(`profil-${firstError}`)?.focus();
       return;
     }
+    if (!profileExists && !privacyConsent) {
+      setServerError("Centang persetujuan kebijakan privasi untuk menyimpan profil pertama kali.");
+      setStatus("error");
+      document.getElementById("profil-privacy")?.focus();
+      return;
+    }
     const clean: ProfileData = {
       ...values,
       fullName: values.fullName.trim().replace(/\s+/g, " "),
@@ -187,6 +198,7 @@ export function ProfileForm({
         schoolName: clean.school,
         educationLevelId,
         grade: clean.grade,
+        ...(profileExists ? {} : { privacyConsent: true }),
       }),
     })
       .then(async (response) => {
@@ -194,6 +206,7 @@ export function ProfileForm({
         if (!response.ok) throw new Error(body.error?.message ?? "Profil gagal disimpan.");
         setValues(clean);
         setSaved(clean);
+        setProfileExists(true);
         setLockedUntil(body.profile?.educationChangeAvailableAt ?? null);
         setStatus("saved");
       })
@@ -296,6 +309,21 @@ export function ProfileForm({
         </div>
 
         <form noValidate onSubmit={onSubmit} className="flex flex-col gap-5">
+          {!profileExists && (
+            <label htmlFor="profil-privacy" className="flex items-start gap-3 rounded-2xl border border-brand-blue/30 bg-brand-blue-tint p-4 text-sm">
+              <input
+                id="profil-privacy"
+                type="checkbox"
+                checked={privacyConsent}
+                onChange={(e) => setPrivacyConsent(e.target.checked)}
+                className="mt-0.5 size-4 flex-none accent-brand-blue"
+              />
+              <span>
+                <b>Profil belum lengkap.</b> Isi data di bawah, lalu centang: saya menyetujui kebijakan privasi Aksara Champion
+                untuk penyimpanan data diri ini.
+              </span>
+            </label>
+          )}
           <Field label="Email" hint="Email adalah identitas login dan tidak dapat diubah dari profil.">
             {(id, describedBy) => (
               <div className="relative">

@@ -6,18 +6,12 @@ import { ThemeLogo } from "@/components/brand/theme-logo";
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { pesertaNav, type NavItem } from "@/lib/navigation";
-import { currentEvent, notifications } from "@/lib/sample-data";
 import { Icon } from "@/components/ui/icon";
 import { cx } from "@/components/ui/primitives";
 import { logout } from "@/server/auth/actions";
-import {
-  AccountMenu,
-  NotificationBell,
-  SearchBox,
-  useReadNotifications,
-} from "./page-header";
+import { AccountMenu, NotificationBell, SearchBox } from "./page-header";
+import { useMyNotifications } from "./use-my-notifications";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { LiveSidebarSubjects } from "@/components/peserta/vip-live";
 import { roleLabel, useSessionUser } from "./session-user";
 import { getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
 
@@ -32,8 +26,27 @@ const isActive = (pathname: string, href: string) =>
   pathname === href || pathname.startsWith(href + "/");
 
 function useUnreadCount() {
-  const [read] = useReadNotifications("peserta");
-  return notifications.filter((n) => n.unread && !read.has(n.title)).length;
+  return useMyNotifications().unread;
+}
+
+type ActiveRegistration = { competitionName: string; registrationType: "FREE" | "VIP" };
+
+/** Nama event dari pendaftaran AKTIF peserta (null bila belum ada / gagal dimuat). */
+function useActiveRegistration() {
+  const [registration, setRegistration] = useState<ActiveRegistration | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/user/active-registration", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { registration: ActiveRegistration | null } | null) => {
+        if (alive) setRegistration(body?.registration ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return registration;
 }
 
 function Logo({ showText = true }: { showText?: boolean }) {
@@ -170,41 +183,6 @@ function NavLink({
   );
 }
 
-/** Kartu event aktif: ringkas progres peserta + akses panduan. */
-function EventCard({ onNavigate }: { onNavigate?: () => void }) {
-  return (
-    <div className="relative overflow-hidden rounded-3xl bg-brand-navy p-4 text-white">
-      <span
-        aria-hidden
-        className="absolute -top-10 -right-8 size-28 rounded-full bg-brand-blue/50 blur-2xl"
-      />
-      <div className="relative flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="rounded-full bg-brand-lime px-2.5 py-0.5 text-[11px] font-semibold text-brand-navy">
-            {currentEvent.tier} · {currentEvent.status}
-          </span>
-          <span className="text-[11px] text-white/60">
-            {currentEvent.level}
-          </span>
-        </div>
-        <span className="text-sm leading-snug font-semibold">
-          {currentEvent.name}
-        </span>
-        <div className="flex flex-col gap-1.5 [@media(max-height:720px)]:hidden">
-          <LiveSidebarSubjects />
-        </div>
-        <Link
-          href="/kompetisi#panduan"
-          onClick={onNavigate}
-          className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-full bg-white/12 text-xs font-medium transition hover:bg-white/20"
-        >
-          <Icon name="book" size={16} /> Panduan ujian
-        </Link>
-      </div>
-    </div>
-  );
-}
-
 function HelpCard() {
   const href = getAdminWhatsAppHref();
   const content = (
@@ -331,7 +309,6 @@ export function AppSidebar() {
               exit={{ opacity: 0, height: 0 }}
               className="mt-auto flex flex-none flex-col gap-3 overflow-hidden"
             >
-              <EventCard />
               {/* Layar pendek: kartu bantuan disembunyikan (tetap ada di menu akun/footer). */}
               <div className="[@media(max-height:820px)]:hidden">
                 <HelpCard />
@@ -356,6 +333,7 @@ export function AppSidebar() {
 export function AppTopBar() {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
+  const registration = useActiveRegistration();
 
   return (
     <>
@@ -380,15 +358,17 @@ export function AppTopBar() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
-            <Link
-              href="/kompetisi"
-              className="hidden h-11 items-center gap-2 rounded-full bg-canvas pr-4 pl-1.5 text-sm transition hover:bg-line-soft xl:flex"
-            >
-              <span className="rounded-full bg-success px-2.5 py-1 text-[11px] font-semibold text-white">
-                {currentEvent.status}
-              </span>
-              <span className="font-medium">{currentEvent.name}</span>
-            </Link>
+            {registration && (
+              <Link
+                href="/kompetisi"
+                className="hidden h-11 max-w-[360px] items-center gap-2 rounded-full bg-canvas pr-4 pl-1.5 text-sm transition hover:bg-line-soft xl:flex"
+              >
+                <span className="flex-none rounded-full bg-success px-2.5 py-1 text-[11px] font-semibold text-white">
+                  Aktif
+                </span>
+                <span className="truncate font-medium">{registration.competitionName}</span>
+              </Link>
+            )}
             <ThemeToggle />
             <NotificationBell />
             <AccountMenu />
@@ -469,7 +449,7 @@ function MobileDrawer({
                 <NavList onNavigate={onClose} pillId="drawer-pill" />
               </nav>
               <div className="mt-auto flex-none">
-                <EventCard onNavigate={onClose} />
+                <HelpCard />
               </div>
             </div>
             <div className="flex-none border-t border-line-soft p-3">

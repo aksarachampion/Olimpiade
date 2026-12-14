@@ -1,12 +1,18 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
-import { Badge, IconTile } from "@/components/ui/primitives";
+import { IconTile } from "@/components/ui/primitives";
+import { requireParticipant } from "@/server/auth/session";
+import { listActiveProducts } from "@/server/modules/merchandise/service";
+import { toMerchView } from "@/server/modules/merchandise/view";
 import { ProductCatalog } from "./product-catalog";
 
 export const metadata: Metadata = { title: "Merchandise" };
 
-export default function MerchandisePage() {
+export default async function MerchandisePage() {
+  await requireParticipant();
+  const products = (await listActiveProducts()).map(toMerchView);
+
   return (
     <>
       <PageHeader
@@ -20,20 +26,28 @@ export default function MerchandisePage() {
           className="bg-brand-gradient absolute -right-8 -bottom-20 size-60 rounded-full opacity-55"
         />
         <div className="relative flex max-w-[520px] flex-col gap-2">
-          <Badge tone="lime" className="self-start font-semibold">
-            EDISI DESEMBER 2026
-          </Badge>
           <h2 className="text-xl leading-snug font-semibold sm:text-2xl">
-            Rayakan prestasimu dengan medali dan kaos Aksara Champion
+            Rayakan prestasimu dengan merchandise Aksara Champion
           </h2>
           <p className="text-sm text-brand-mist">
-            Peserta VIP mendapat poin loyalti untuk setiap pembelian. [Mekanisme
-            poin — TBD panitia]
+            Pilih produk, lalu selesaikan pemesanan di Orderonline.id.
           </p>
         </div>
       </section>
 
-      <ProductCatalog />
+      {products.length === 0 ? (
+        <section className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue">
+            <Icon name="image" size={26} />
+          </span>
+          <h2 className="text-lg font-bold">Belum ada merchandise</h2>
+          <p className="max-w-sm text-sm leading-relaxed text-ink-muted">
+            Katalog merchandise akan tampil di sini setelah dibuka oleh panitia.
+          </p>
+        </section>
+      ) : (
+        <ProductCatalog products={products} />
+      )}
 
       <section className="flex flex-wrap items-center gap-3 rounded-[20px] border border-line bg-surface px-5 py-[18px]">
         <IconTile className="size-10">

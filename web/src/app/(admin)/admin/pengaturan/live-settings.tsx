@@ -37,7 +37,7 @@ export function LiveSettings() {
     fetch("/api/admin/settings")
       .then(async (response) => {
         const body = await response.json();
-        if (!response.ok) throw new Error(body.error ?? "Pengaturan gagal dimuat.");
+        if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Pengaturan gagal dimuat.");
         if (!active) return;
         setRows(body.settings);
         setDraft(Object.fromEntries(body.settings.map((row: Row) => [row.key, row.value])));
@@ -58,7 +58,7 @@ export function LiveSettings() {
         body: JSON.stringify({ key, value: draft[key], reason }),
       });
       const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "Pengaturan gagal disimpan.");
+      if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Pengaturan gagal disimpan.");
       setRows((current) => current.map((row) => (row.key === key ? { ...row, value: body.value } : row)));
       setMessage(`${LABELS[key] ?? key} disimpan dan tercatat di audit log.`);
     } catch (error) {
