@@ -7,7 +7,7 @@ import { register, type RegisterState } from "@/server/auth/actions";
 import { changeRegistrationLevel, getRegistrationLevelOption, registrationLevelOptions } from "@/lib/registration-levels";
 
 const initialState: RegisterState = {};
-const fieldClass = "h-[56px] w-full rounded-2xl border border-[#e2e7f4] bg-[#f4f6fc] px-4 text-[16px] text-[#14183a] outline-none placeholder:text-[#9aa0b4] focus:border-brand-blue focus:ring-3 focus:ring-brand-blue/20 dark:border-[rgba(80,110,220,0.35)] dark:bg-[#111b4a] dark:text-[#F8FAFC] dark:placeholder:text-[#A8B2CC]/70 dark:focus:border-[#44c6ed]";
+const fieldClass = "h-[50px] w-full rounded-2xl border border-[#e2e7f4] bg-[#f4f6fc] px-4 text-[15px] text-[#14183a] outline-none placeholder:text-[#9aa0b4] focus:border-brand-blue focus:ring-3 focus:ring-brand-blue/20 dark:border-[rgba(80,110,220,0.35)] dark:bg-[#111b4a] dark:text-[#F8FAFC] dark:placeholder:text-[#A8B2CC]/70 dark:focus:border-[#44c6ed]";
 const universityOptions = ["Universitas Indonesia", "Universitas Gadjah Mada", "Institut Teknologi Bandung", "Universitas Airlangga", "Universitas Brawijaya", "Universitas Negeri Yogyakarta", "Politeknik Negeri Jakarta"];
 export function RegisterForm() {
   const [state, action, pending] = useActionState(register, initialState);
@@ -58,7 +58,7 @@ export function RegisterForm() {
       </ul>
       <PasswordField label="Ulangi Password" name="confirmPassword" value={confirmPassword} onChange={setConfirmPassword} visible={showConfirm} onToggle={() => setShowConfirm((v) => !v)} error={state.fieldErrors?.confirmPassword} />
       {confirmPassword && <p className={`-mt-3 text-xs ${password === confirmPassword ? "text-green-600 dark:text-green-300" : "text-danger"}`} aria-live="polite">{password === confirmPassword ? "Password cocok." : "Password belum sama."}</p>}
-      <button type="submit" disabled={pending || !!state.success} className="mt-2 inline-flex min-h-[60px] items-center justify-center rounded-2xl bg-[#2f4bf0] px-5 text-[18px] font-bold text-white shadow-[0_14px_30px_-12px_rgba(47,75,240,0.6)] transition hover:bg-[#2640e0] dark:bg-[linear-gradient(90deg,#2f4bf0,#33a4fa)] dark:shadow-[0_14px_30px_-12px_rgba(51,164,250,0.55)] dark:hover:bg-[linear-gradient(90deg,#2640e0,#2a95f0)] disabled:opacity-60">
+      <button type="submit" disabled={pending || !!state.success} className="mt-2 inline-flex min-h-[52px] items-center justify-center rounded-2xl bg-[#2f4bf0] px-5 text-[17px] font-bold text-white shadow-[0_14px_30px_-12px_rgba(47,75,240,0.6)] transition hover:bg-[#2640e0] dark:bg-[linear-gradient(90deg,#2f4bf0,#33a4fa)] dark:shadow-[0_14px_30px_-12px_rgba(51,164,250,0.55)] dark:hover:bg-[linear-gradient(90deg,#2640e0,#2a95f0)] disabled:opacity-60">
         {pending ? "Membuat akun…" : "Buat akun"}
       </button>
       {state.success && (
