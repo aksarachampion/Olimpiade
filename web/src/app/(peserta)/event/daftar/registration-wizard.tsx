@@ -9,7 +9,7 @@ import {
   formatRupiah,
 } from "@/lib/sample/event";
 import { Steps, type Step } from "../steps";
-import { VipCard } from "@/components/vip-card";
+import { VIP_CARD_AVAILABLE, VipCard } from "@/components/vip-card";
 import { freeTotal, vipPriceBreakdown } from "@/lib/pricing";
 import { hasValidSubjectCount, retainSelectedSubjects } from "@/lib/registration-flow";
 import { PaymentLogo, StaticQrisImage } from "@/components/payments/static-qris";
@@ -1041,7 +1041,7 @@ export function RegistrationWizard({
                     ? "Pembayaran telah dikonfirmasi dan pendaftaran aktif. Jadwal ujian dapat dilihat di Kompetisi Saya."
                     : `Bukti pendaftaran ${freeRegistrationId} menunggu verifikasi panitia. Status dapat dipantau di Kompetisi Saya.`}
                 </p>
-                {effType === "VIP" && (
+                {effType === "VIP" && VIP_CARD_AVAILABLE && (
                   <div className="flex flex-col items-center gap-2 py-2">
                     <VipCard width={220} />
                     <span className="text-xs text-ink-muted">Kartu VIP-mu sudah aktif. Klik untuk membalik.</span>

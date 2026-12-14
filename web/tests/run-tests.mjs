@@ -14,3 +14,4 @@ import "./payment-proof-policy.test.mjs";
 import "./calendar-derive.test.mjs";
 import "./exam-clock.test.mjs";
 import "./question-csv.test.mjs";
+import "./temp-password.test.mjs";

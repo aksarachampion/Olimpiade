@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
 import { ThemeLogo } from "@/components/brand/theme-logo";
+import { LEGAL_PATHS } from "@/lib/legal";
 
 /** Footer area peserta. */
 export function SiteFooter() {
@@ -19,6 +20,12 @@ export function SiteFooter() {
         </Link>
         <Link href="/kompetisi#panduan" className="inline-flex min-h-11 items-center font-semibold hover:text-ink">
           Aturan ujian
+        </Link>
+        <Link href={LEGAL_PATHS.terms} className="inline-flex min-h-11 items-center font-semibold hover:text-ink">
+          Syarat &amp; Ketentuan
+        </Link>
+        <Link href={LEGAL_PATHS.privacy} className="inline-flex min-h-11 items-center font-semibold hover:text-ink">
+          Kebijakan Privasi
         </Link>
         {helpUrl ? (
           <a href={helpUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center font-semibold hover:text-ink">

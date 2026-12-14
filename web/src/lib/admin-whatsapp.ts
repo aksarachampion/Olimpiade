@@ -12,13 +12,13 @@ export function normalizeAdminWhatsAppNumber(raw: string | undefined | null): st
   return /^62\d{8,13}$/.test(digits) ? digits : null;
 }
 
-export function createAdminWhatsAppHref(raw: string | undefined | null): string | null {
+export function createAdminWhatsAppHref(raw: string | undefined | null, message: string = ADMIN_WHATSAPP_MESSAGE): string | null {
   const number = normalizeAdminWhatsAppNumber(raw);
   if (!number) return null;
 
-  return `https://wa.me/${number}?text=${encodeURIComponent(ADMIN_WHATSAPP_MESSAGE)}`;
+  return `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
 }
 
-export function getAdminWhatsAppHref(): string | null {
-  return createAdminWhatsAppHref(process.env.NEXT_PUBLIC_ADMIN_WHATSAPP_NUMBER);
+export function getAdminWhatsAppHref(message?: string): string | null {
+  return createAdminWhatsAppHref(process.env.NEXT_PUBLIC_ADMIN_WHATSAPP_NUMBER, message);
 }

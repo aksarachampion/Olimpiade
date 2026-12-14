@@ -9,6 +9,7 @@ import { db } from "@/server/db";
 import { getCurrentActor } from "@/server/auth/session";
 import { getSetting } from "@/server/lib/settings";
 import { getEventConsentState } from "@/server/modules/registrations/policy-consent";
+import { guidebookAvailable } from "@/server/modules/competitions/guidebook";
 import { WibClock } from "@/components/layout/wib-clock";
 import { GuideCard, GuideReaderButton, SubjectsByLevel } from "./event-interactive";
 import { MySubjectsCard } from "./my-subjects-card";
@@ -181,7 +182,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
                   <span className="text-[15px] font-bold">Terdaftar jalur {activeReg?.registrationType === "VIP" ? "VIP" : "Gratis"} · aktif</span>
                   <span className="text-[13px] text-ink-muted">Pendaftaranmu di event ini sudah selesai. Mapel, jadwal, dan tombol ujian ada di bawah.</span>
                 </span>
-                <GuideReaderButton eventId={competition.id} />
+                <GuideReaderButton eventId={competition.id} available={guidebookAvailable(competition.guidebookFileKey)} />
               </div>
             ) : <div className="grid gap-3 sm:grid-cols-2">
               {competition?.freeRegistrationEnabled ? <Link
@@ -231,7 +232,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
           </div>
         </article>
 
-        {!registered && <GuideCard key={`${competition?.id ?? "none"}:${requestedPackage ?? ""}`} eventId={competition?.id ?? null} initialPackage={requestedPackage} alreadyConsented={consent.active} consentedAt={consent.consentedAt} />}
+        {!registered && <GuideCard key={`${competition?.id ?? "none"}:${requestedPackage ?? ""}`} eventId={competition?.id ?? null} initialPackage={requestedPackage} alreadyConsented={consent.active} consentedAt={consent.consentedAt} guidebookAvailable={competition ? guidebookAvailable(competition.guidebookFileKey) : true} />}
       </section>
 
       <MySubjectsCard eventId={competition?.id ?? null} />

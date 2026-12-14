@@ -1,7 +1,11 @@
+import type { Metadata } from "next";
 import { AppSidebar, AppTopBar } from "@/components/layout/sidebar";
 import { SessionUserProvider } from "@/components/layout/session-user";
 import { requireParticipant } from "@/server/auth/session";
 import { SiteFooter } from "@/components/layout/site-footer";
+
+// Halaman privat (butuh login): jangan diindeks mesin pencari.
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 // Shell area peserta. Ruang ujian (mode fokus tanpa sidebar) berada di luar grup ini.
 export default async function PesertaLayout({

@@ -16,14 +16,14 @@ import { readJson } from "@/lib/read-json";
 const fmtConsentDate = (iso: string) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso));
 
 /** Kartu panduan menahan alur event sampai PDF dibuka, ditutup, dan persetujuan tercatat server-side. */
-export function GuideCard({ eventId, initialPackage, alreadyConsented, consentedAt = null }: { eventId: string | null; initialPackage: "FREE" | "VIP" | null; alreadyConsented: boolean; consentedAt?: string | null }) {
+export function GuideCard({ eventId, initialPackage, alreadyConsented, consentedAt = null, guidebookAvailable = true }: { eventId: string | null; initialPackage: "FREE" | "VIP" | null; alreadyConsented: boolean; consentedAt?: string | null; guidebookAvailable?: boolean }) {
   const router = useRouter();
   const [agreed, setAgreed] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   // Peserta yang memilih paket sebelum membaca buku panduan diberi popup dan diarahkan ke PDF.
   // Persetujuan cukup sekali per event + versi dokumen: bila sudah tercatat, centang dianggap terpenuhi.
   const priorConsent = Boolean(eventId && (alreadyConsented || consentedAt));
-  const [readPromptOpen, setReadPromptOpen] = useState(() => Boolean(eventId && initialPackage && !priorConsent));
+  const [readPromptOpen, setReadPromptOpen] = useState(() => Boolean(eventId && initialPackage && !priorConsent && guidebookAvailable));
   const [pdfOpened, setPdfOpened] = useState(false);
   const [pdfClosed, setPdfClosed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -63,7 +63,13 @@ export function GuideCard({ eventId, initialPackage, alreadyConsented, consented
         <h2 className="text-lg font-bold">Buku panduan event</h2>
         <span className="text-[13px] text-ink-muted">PDF · wajib dibaca sebelum mendaftar</span>
       </div>
-      <button type="button" disabled={!eventId} onClick={() => { setError(""); setReaderOpen(true); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border-[1.5px] border-brand-blue px-4 text-sm font-bold text-brand-blue-deep hover:bg-brand-blue-soft disabled:cursor-not-allowed disabled:opacity-50"><Icon name="book" size={18} />Buka buku panduan (PDF)</button>
+      <button type="button" disabled={!eventId || !guidebookAvailable} onClick={() => { setError(""); setReaderOpen(true); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border-[1.5px] border-brand-blue px-4 text-sm font-bold text-brand-blue-deep hover:bg-brand-blue-soft disabled:cursor-not-allowed disabled:opacity-50"><Icon name="book" size={18} />Buka buku panduan (PDF)</button>
+      {eventId && !guidebookAvailable && (
+        <p role="status" className="flex items-start gap-2 rounded-xl bg-warning-soft px-3 py-2.5 text-[13px] leading-relaxed text-warning">
+          <Icon name="info" size={16} className="mt-0.5 flex-none" />
+          <span><b>Buku panduan belum diunggah panitia.</b> {priorConsent ? "Kamu tetap bisa melanjutkan dengan persetujuan sebelumnya." : "Pendaftaran bisa dilanjutkan setelah buku panduan resmi tersedia."}</span>
+        </p>
+      )}
       {priorConsent ? (
         <div className="flex flex-col gap-1.5 rounded-xl bg-brand-blue-tint p-3">
           <label className="flex items-start gap-2.5 text-sm leading-relaxed">
@@ -204,11 +210,11 @@ export function SubjectsByLevel({ subjectsByLevel, myExamIds, serverNow, default
 }
 
 /** Tombol buka buku panduan saja, untuk peserta yang sudah terdaftar (tanpa langkah persetujuan). */
-export function GuideReaderButton({ eventId }: { eventId: string }) {
+export function GuideReaderButton({ eventId, available = true }: { eventId: string; available?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border-[1.5px] border-brand-blue bg-surface px-4 text-sm font-bold text-brand-blue-deep hover:bg-brand-blue-soft"><Icon name="book" size={17} />Buku panduan</button>
+      <button type="button" disabled={!available} title={available ? undefined : "Buku panduan belum diunggah panitia"} onClick={() => setOpen(true)} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border-[1.5px] border-brand-blue bg-surface px-4 text-sm font-bold text-brand-blue-deep hover:bg-brand-blue-soft disabled:cursor-not-allowed disabled:opacity-50"><Icon name="book" size={17} />Buku panduan</button>
       {open && <PolicyPdfReader eventId={eventId} onClose={() => setOpen(false)} onOpened={() => {}} />}
     </>
   );

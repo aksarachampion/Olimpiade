@@ -4,6 +4,7 @@ import { useActionState, useRef, useState } from "react";
 import Link from "next/link";
 import { login, type LoginState } from "@/server/auth/actions";
 import { Icon } from "@/components/ui/icon";
+import { getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
 
 const initialState: LoginState = {};
 
@@ -119,6 +120,7 @@ function ForgotPasswordDialog({
   dialogRef: React.RefObject<HTMLDialogElement | null>;
 }) {
   const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
   const [message, setMessage] = useState("");
 
   return (
@@ -146,30 +148,62 @@ function ForgotPasswordDialog({
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!email.trim()) return;
-            setMessage("Layanan reset password melalui email belum tersedia. Hubungi panitia untuk bantuan.");
+            if (!email.trim() || !fullName.trim()) {
+              setMessage("Isi email akun dan nama lengkap terlebih dahulu.");
+              return;
+            }
+            const href = getAdminWhatsAppHref(
+              `Halo Panitia Aksara Champion, saya lupa password akun saya.\nEmail akun: ${email.trim()}\nNama lengkap: ${fullName.trim()}\nMohon bantuan reset password. Terima kasih.`,
+            );
+            if (href) {
+              window.open(href, "_blank", "noopener,noreferrer");
+              setMessage("WhatsApp panitia dibuka di tab baru. Kirim pesannya, lalu tunggu balasan berisi password sementara.");
+            } else {
+              setMessage("Nomor WhatsApp panitia belum tersedia di situs. Hubungi panitia lewat kontak resmi dengan menyebutkan email akun dan nama lengkap Anda.");
+            }
           }}
         >
-          <p className="text-sm text-ink-muted">
-            Pemulihan password membutuhkan verifikasi melalui email. Layanan tersebut belum aktif.
-          </p>
+          <div className="flex flex-col gap-2 text-sm text-ink-muted">
+            <p>Reset password dibantu oleh panitia lewat WhatsApp:</p>
+            <ol className="list-decimal space-y-1 pl-5">
+              <li>Hubungi panitia via WhatsApp dengan menyebutkan <strong className="text-ink">email akun</strong> dan <strong className="text-ink">nama lengkap</strong> Anda.</li>
+              <li>Setelah data dicocokkan, panitia mengirim <strong className="text-ink">password sementara</strong>.</li>
+              <li>Masuk dengan password sementara, lalu segera ganti password di menu <strong className="text-ink">Pengaturan Akun</strong>.</li>
+            </ol>
+            <p>Panitia tidak akan pernah meminta password lama Anda.</p>
+          </div>
           <label className="flex flex-col gap-2 text-sm font-bold">
-            Email
+            Email akun
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="nama@email.com"
+              autoComplete="email"
+              className="h-12 rounded-xl border border-line px-3.5 text-[15px] font-normal outline-none focus:border-brand-blue"
+            />
+          </label>
+          <label className="flex flex-col gap-2 text-sm font-bold">
+            Nama lengkap
+            <input
+              type="text"
+              required
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Sesuai data pendaftaran"
+              autoComplete="name"
+              maxLength={100}
               className="h-12 rounded-xl border border-line px-3.5 text-[15px] font-normal outline-none focus:border-brand-blue"
             />
           </label>
           {message && <p role="status" className="text-sm text-ink-muted">{message}</p>}
           <button
             type="submit"
-            className="min-h-11 rounded-xl bg-brand-navy text-sm font-bold text-white"
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-bold text-white"
           >
-            Minta bantuan reset password
+            <Icon name="chat" size={18} />
+            Hubungi panitia via WhatsApp
           </button>
         </form>
       </div>

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { LEGAL_PATHS } from "@/lib/legal";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { z } from "zod";
 import { readJson } from "@/lib/read-json";
@@ -320,8 +322,11 @@ export function ProfileForm({
                 className="mt-0.5 size-4 flex-none accent-brand-blue"
               />
               <span>
-                <b>Profil belum lengkap.</b> Isi data di bawah, lalu centang: saya menyetujui kebijakan privasi Aksara Champion
-                untuk penyimpanan data diri ini.
+                <b>Profil belum lengkap.</b> Isi data di bawah, lalu centang: saya menyetujui{" "}
+                <Link href={LEGAL_PATHS.privacy} target="_blank" className="font-semibold text-brand-blue-deep underline underline-offset-2 hover:text-brand-blue">
+                  kebijakan privasi
+                </Link>{" "}
+                Aksara Champion untuk penyimpanan data diri ini.
               </span>
             </label>
           )}

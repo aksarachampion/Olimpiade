@@ -2,6 +2,8 @@
 
 import { useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
+import Link from "next/link";
+import { LEGAL_PATHS } from "@/lib/legal";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { z } from "zod";
 import { Icon } from "@/components/ui/icon";
@@ -604,7 +606,11 @@ function ConsentCard({ consent }: { consent: Consent }) {
       </AnimatePresence>
 
       <p className="border-t border-line-soft pt-4 text-[13px] leading-relaxed text-ink-muted">
-        Ingin salinan atau penghapusan data? Hubungi panitia melalui menu bantuan WhatsApp.
+        Ingin salinan atau penghapusan data? Hubungi panitia melalui menu bantuan WhatsApp. Baca selengkapnya di{" "}
+        <Link href={LEGAL_PATHS.privacy} className="font-semibold text-brand-blue-deep underline underline-offset-2 hover:text-brand-blue">
+          Kebijakan Privasi
+        </Link>
+        .
       </p>
     </Card>
   );
