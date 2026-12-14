@@ -219,8 +219,11 @@ export function LivePaymentHistory() {
         <p className="text-sm text-ink-muted">Tagihan pendaftaran VIP dan tambah mapel akan muncul di sini.</p>
       </Card>}
 
-      {payments.map((payment) => {
+      {[...payments].sort((a, b) => Number(displayStatus(a) === "EXPIRED") - Number(displayStatus(b) === "EXPIRED") || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map((payment) => {
         const status = displayStatus(payment);
+        // Tagihan kedaluwarsa yang sudah punya pengganti (tagihan lebih baru untuk pendaftaran yang sama)
+        // cukup tampil ringkas sebagai riwayat, supaya peserta tidak melihat dua area unggah bukti.
+        const replacement = status === "EXPIRED" ? payments.find((other) => other.id !== payment.id && other.registration.id === payment.registration.id && other.purpose === payment.purpose && new Date(other.createdAt) > new Date(payment.createdAt) && !["EXPIRED", "CANCELLED", "FAILED"].includes(displayStatus(other))) : undefined;
         const canSubmitProof = (payment.status === "PENDING" || payment.status === "PROCESSING" || payment.status === "REJECTED") && (payment.status === "REJECTED" || new Date(payment.expiresAt) > new Date());
         const showQr = !!payment.qrPayload && payment.status !== "PAID" && status !== "EXPIRED";
         const lateKey = `late:${payment.id}`;
@@ -276,7 +279,18 @@ export function LivePaymentHistory() {
               </div>
             </Section>}
 
-            {status === "EXPIRED" && <Note tone="warning" className="flex flex-col gap-3">
+            {replacement && <div className="flex flex-col gap-3 rounded-2xl bg-canvas px-4 py-3 text-sm text-ink-muted">
+              <p className="flex items-start gap-2"><Icon name="info" size={18} className="mt-px flex-none" /><span>Tagihan ini sudah kedaluwarsa dan diganti tagihan baru <span className="font-mono text-ink">{replacement.invoiceNumber}</span> di atas. Bayar dan unggah bukti lewat tagihan baru tersebut.</span></p>
+              {payment.purpose === "REGISTRATION" && payment.expiryCase?.status !== "AWAITING_REVIEW" && !lateOpen[payment.id] && <button type="button" className="self-start text-xs font-semibold text-brand-blue-deep underline underline-offset-2" onClick={() => setLateOpen((current) => ({ ...current, [payment.id]: true }))}>Terlanjur membayar tagihan lama ini? Laporkan di sini</button>}
+              {payment.expiryCase?.status === "AWAITING_REVIEW" && <p className="font-semibold text-ink">Laporan pembayaran tagihan ini sedang menunggu keputusan admin.</p>}
+              {lateOpen[payment.id] && payment.expiryCase?.status !== "AWAITING_REVIEW" && <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4 text-ink">
+                <p className="text-xs text-ink-muted">Unggah bukti transfer untuk tagihan <span className="font-mono">{payment.invoiceNumber}</span> dengan nominal {formatRupiah(Number(payment.amount))}. Admin akan memeriksanya sebelum pendaftaran diaktifkan.</p>
+                {proofPicker(lateKey, "Bukti pembayaran tagihan lama")}
+                <div className="flex justify-end gap-2"><Button variant="outline" disabled={!!busy} onClick={() => setLateOpen((current) => ({ ...current, [payment.id]: false }))}>Batal</Button><Button variant="blue" disabled={!!busy || validFiles[lateKey] !== "valid"} onClick={() => void submitLate(payment)}><Icon name="send" size={16} />{busy === lateKey ? "Mengirim…" : "Kirim Laporan Pembayaran"}</Button></div>
+              </div>}
+            </div>}
+
+            {status === "EXPIRED" && !replacement && <Note tone="warning" className="flex flex-col gap-3">
               <p className="flex items-start gap-2"><Icon name="clock" size={18} className="mt-0.5 flex-none" /><span>Batas waktu tagihan ini sudah habis, sehingga bukti tidak dapat dikirim untuk tagihan ini. Tagihan lama tetap tersimpan di riwayat. Untuk membayar, buat tagihan QRIS baru dengan nominal terbaru.</span></p>
               {payment.expiryCase?.status === "AWAITING_REVIEW" && <p className="font-semibold">Laporan sudah bayar untuk tagihan ini{payment.expiryCase.proofUploadedAt ? ` (dikirim ${formatDate(payment.expiryCase.proofUploadedAt)})` : ""} sedang menunggu keputusan admin. Pendaftaranmu belum aktif sampai admin menyetujui.</p>}
               {payment.expiryCase?.status === "REJECTED" && <p className="font-semibold text-danger">Laporan sudah bayar ditolak{payment.expiryCase.reviewNote ? `: ${payment.expiryCase.reviewNote}` : "."} Kamu dapat mengunggah ulang bukti yang benar.</p>}
