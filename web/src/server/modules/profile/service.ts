@@ -4,6 +4,7 @@ import { db } from "@/server/db";
 import { AppError } from "@/server/lib/errors";
 import { getSetting } from "@/server/lib/settings";
 import { normalizeWhatsapp } from "@/lib/phone";
+import { ADDRESS_MAX, ADDRESS_MIN, SCHOOL_MAX, SCHOOL_MIN, personNameSchema } from "@/lib/registration-validation";
 
 /** FC-02 Lengkapi profil peserta. */
 
@@ -11,14 +12,14 @@ import { normalizeWhatsapp } from "@/lib/phone";
 export const EDUCATION_CHANGE_COOLDOWN_MONTHS = 3;
 
 export const profileSchema = z.object({
-  fullName: z.string().trim().min(3, "Nama minimal 3 karakter").max(150),
-  address: z.string().trim().min(5, "Alamat terlalu pendek").max(500),
+  fullName: personNameSchema,
+  address: z.string().trim().min(ADDRESS_MIN, "Alamat terlalu pendek").max(ADDRESS_MAX),
   whatsappNumber: z
     .string()
     .trim()
     .transform(normalizeWhatsapp)
     .refine((v) => /^\+62\d{8,13}$/.test(v), "Nomor WhatsApp tidak valid"),
-  schoolName: z.string().trim().min(3, "Nama sekolah wajib diisi").max(200),
+  schoolName: z.string().trim().min(SCHOOL_MIN, "Nama sekolah wajib diisi").max(SCHOOL_MAX),
   educationLevelId: z.string().uuid("Pilih jenjang"),
   grade: z.string().trim().max(20).optional(),
   birthDate: z.coerce.date().optional(),

@@ -125,7 +125,7 @@ export function SearchBox() {
           aria-expanded={showPanel}
           aria-controls={listId}
           aria-autocomplete="list"
-          placeholder="Cari event atau mapel"
+          placeholder="Cari menu, mis. pembayaran"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);

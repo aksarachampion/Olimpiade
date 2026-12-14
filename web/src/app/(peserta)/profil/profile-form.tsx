@@ -12,6 +12,14 @@ import {
   type JenjangId,
   type ProfileData,
 } from "@/lib/sample/profil";
+import {
+  ADDRESS_MAX,
+  ADDRESS_MIN,
+  PERSON_NAME_MAX,
+  SCHOOL_MAX,
+  SCHOOL_MIN,
+  personNameSchema,
+} from "@/lib/registration-validation";
 
 /* ---------- Validasi (FSD C.3 M-03, sama dengan registrasi FC-02) ---------- */
 
@@ -24,20 +32,12 @@ function normalizeWhatsapp(raw: string) {
 }
 
 const schema = z.object({
-  fullName: z
-    .string()
-    .trim()
-    .min(2, "Nama minimal 2 karakter.")
-    .max(100, "Nama maksimal 100 karakter.")
-    .regex(
-      /^[\p{L} '.\-]+$/u,
-      "Nama hanya boleh berisi huruf, spasi, tanda petik, titik, atau tanda hubung.",
-    ),
+  fullName: personNameSchema,
   address: z
     .string()
     .trim()
-    .min(10, "Alamat minimal 10 karakter. Sertakan jalan, kota, dan provinsi.")
-    .max(500, "Alamat maksimal 500 karakter."),
+    .min(ADDRESS_MIN, `Alamat minimal ${ADDRESS_MIN} karakter. Sertakan jalan, kota, dan provinsi.`)
+    .max(ADDRESS_MAX, `Alamat maksimal ${ADDRESS_MAX} karakter.`),
   whatsapp: z
     .string()
     .trim()
@@ -48,8 +48,8 @@ const schema = z.object({
   school: z
     .string()
     .trim()
-    .min(2, "Nama sekolah/kampus minimal 2 karakter.")
-    .max(150, "Nama sekolah/kampus maksimal 150 karakter."),
+    .min(SCHOOL_MIN, `Nama sekolah/kampus minimal ${SCHOOL_MIN} karakter.`)
+    .max(SCHOOL_MAX, `Nama sekolah/kampus maksimal ${SCHOOL_MAX} karakter.`),
   jenjang: z.enum(["SD", "SMP", "SMA", "PT"], { message: "Pilih jenjang." }),
   grade: z.string(),
 });
@@ -359,7 +359,7 @@ export function ProfileForm({
                 aria-invalid={!!errors.fullName}
                 aria-describedby={describedBy}
                 aria-required="true"
-                maxLength={100}
+                maxLength={PERSON_NAME_MAX}
                 className={cx(inputClass, errors.fullName && errorRing)}
               />
             )}
@@ -419,7 +419,7 @@ export function ProfileForm({
                   aria-invalid={!!errors.school}
                   aria-describedby={describedBy}
                   aria-required="true"
-                  maxLength={150}
+                  maxLength={SCHOOL_MAX}
                   className={cx(inputClass, errors.school && errorRing)}
                 />
               )}
