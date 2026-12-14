@@ -8,6 +8,7 @@ import { formatRupiah, type LevelKey } from "@/lib/sample/event";
 import { db } from "@/server/db";
 import { getCurrentActor } from "@/server/auth/session";
 import { getSetting } from "@/server/lib/settings";
+import { WibClock } from "@/components/layout/wib-clock";
 import { GuideCard, SubjectsByLevel } from "./event-interactive";
 import { MySubjectsCard } from "./my-subjects-card";
 import { Breadcrumb, Steps } from "./steps";
@@ -65,12 +66,15 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
   ];
   return (
     <>
-      <header className="flex flex-col gap-1">
-        <Breadcrumb items={[{ label: "Beranda", href: "/beranda" }, { label: "Pilih Event" }]} />
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Pilih Event</h1>
-        <p className="text-sm text-ink-muted">
-          Pilih event, baca buku panduan, lalu lanjutkan ke pendaftaran.
-        </p>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-1">
+          <Breadcrumb items={[{ label: "Beranda", href: "/beranda" }, { label: "Pilih Event" }]} />
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-[28px]">Pilih Event</h1>
+          <p className="text-sm text-ink-muted">
+            Pilih event, baca buku panduan, lalu lanjutkan ke pendaftaran.
+          </p>
+        </div>
+        <WibClock />
       </header>
 
       <Steps

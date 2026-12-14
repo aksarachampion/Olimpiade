@@ -50,7 +50,7 @@ export async function GET(request: Request) {
       db.competition.findMany({ take: 500, select: { id: true, name: true, status: true, registrationOpenAt: true, registrationCloseAt: true, eventStartAt: true, eventEndAt: true, resultAnnounceAt: true } }),
       db.competitionSubject.findMany({ take: 2000, select: { id: true, competitionId: true, windowStartAt: true, windowEndAt: true, status: true, subject: { select: { name: true } }, competition: { select: { name: true, status: true } } } }),
     ]);
-    const derived = [...deriveEventAgendas(events, now), ...deriveSubjectAgendas(subjects, now)].filter((d) =>
+    const derived = [...deriveEventAgendas(events, now, true), ...deriveSubjectAgendas(subjects, now, true)].filter((d) =>
       overlapsRange(d.startAt, d.endAt, rangeStart, rangeEnd) &&
       (!parsedCategory?.success || d.category === parsedCategory.data) &&
       (!parsedStatus?.success || d.status === parsedStatus.data),

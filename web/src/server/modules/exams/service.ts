@@ -6,7 +6,6 @@ import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { getSetting } from "@/server/lib/settings";
-import { subjectDurationMinutes } from "@/lib/subject-catalog";
 import { awardPoints } from "@/server/modules/loyalty/service";
 import { notify } from "@/server/modules/notifications/service";
 import { scoreSession } from "@/server/modules/scoring/service";
@@ -78,7 +77,8 @@ export async function startExam(actor: Actor, raw: unknown) {
   if (now > cs.startCloseAt) throw new AppError("WINDOW_CLOSED", "Batas waktu untuk memulai ujian sudah lewat.");
 
   // Durasi mengikuti aturan mapel (120 menit; Penalaran Skolastik 90 menit), sama dengan yang ditampilkan peserta.
-  const durationMinutes = subjectDurationMinutes(rs.competitionSubject.subject.name);
+  // Durasi dari jadwal mapel (selisih mulai–selesai yang diatur admin), bukan dari nama mapel.
+  const durationMinutes = rs.competitionSubject.durationMinutes;
   const deadline = new Date(Math.min(now.getTime() + durationMinutes * 60_000, cs.windowEndAt.getTime()));
   try {
     return await db.examSession.create({
@@ -365,7 +365,7 @@ export async function getExamEntry(actor: Actor, registrationSubjectId: string, 
     windowStartAt: cs.windowStartAt.toISOString(),
     startCloseAt: cs.startCloseAt.toISOString(),
     windowEndAt: cs.windowEndAt.toISOString(),
-    durationMinutes: subjectDurationMinutes(cs.subject.name),
+    durationMinutes: cs.durationMinutes,
     packageReady: cs.packageStatus === "LOCKED",
     phase,
     session: session ? { id: session.id, status: session.status, deadlineAt: session.deadlineAt.toISOString() } : null,

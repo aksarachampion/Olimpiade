@@ -56,10 +56,11 @@ type SubjectRow = {
 };
 
 /** Agenda turunan dari jadwal event. Event DRAFT tidak ditampilkan. */
-export function deriveEventAgendas(events: EventRow[], now: Date): DerivedAgenda[] {
+/** includeDraft: kalender admin menampilkan jadwal event draf; kalender peserta tidak. */
+export function deriveEventAgendas(events: EventRow[], now: Date, includeDraft = false): DerivedAgenda[] {
   const out: DerivedAgenda[] = [];
   for (const e of events) {
-    if (e.status === "DRAFT") continue;
+    if (e.status === "DRAFT" && !includeDraft) continue;
     const cancelled = e.status === "ARCHIVED";
     const push = (key: string, category: AgendaCategory, title: string, start: Date | null, end: Date | null) => {
       if (!start) return;
@@ -87,9 +88,9 @@ export function deriveEventAgendas(events: EventRow[], now: Date): DerivedAgenda
 }
 
 /** Agenda turunan dari jadwal ujian per mapel. Mapel yang sudah dinilai/diumumkan dianggap selesai. */
-export function deriveSubjectAgendas(rows: SubjectRow[], now: Date): DerivedAgenda[] {
+export function deriveSubjectAgendas(rows: SubjectRow[], now: Date, includeDraft = false): DerivedAgenda[] {
   return rows
-    .filter((r) => r.competition.status !== "DRAFT")
+    .filter((r) => includeDraft || r.competition.status !== "DRAFT")
     .map((r) => {
       const done = ["CLOSED", "SCORED", "RANKED", "PUBLISHED"].includes(r.status);
       return {
