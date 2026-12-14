@@ -15,6 +15,7 @@ export const TEMPLATES = {
   RESULT_PUBLISHED: { title: "Hasil ujian sudah keluar", link: "/hasil" },
   CERTIFICATE_ISSUED: { title: "Sertifikat siap diunduh", link: "/sertifikat" },
   ANNOUNCEMENT: { title: "Pengumuman baru", link: "/pengumuman" },
+  VIP_MATERIAL_READY: { title: "Kisi-kisi VIP sudah tersedia", link: "/kompetisi#kisi-vip" },
 } as const;
 
 export type TemplateCode = keyof typeof TEMPLATES;

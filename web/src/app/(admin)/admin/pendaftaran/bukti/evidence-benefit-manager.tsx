@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AdminButton, AdminStat, SidePanel, StatusPill } from "@/components/admin/kit";
 import { PageHeader } from "@/components/layout/page-header";
+import { FilePicker } from "@/components/ui/file-picker";
 
 type EvidenceStatus = "SUBMITTED" | "APPROVED" | "REJECTED";
 type EvidenceRow = {
@@ -49,6 +50,7 @@ type EvidenceDetail = {
   }>;
 };
 type RequirementOption = { id: string; title: string; competitionId: string; competition: { name: string } };
+type MaterialEvent = { id: string; name: string; hasMaterial: boolean; granted: number; waiting: number };
 type CompetitionOption = { id: string; name: string; vipMaterialFileKey?: string | null };
 type VipBenefit = {
   id: string;
@@ -98,6 +100,24 @@ export function EvidenceBenefitManager() {
   const [materialCompetitionId, setMaterialCompetitionId] = useState("");
   const [materialFile, setMaterialFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [materialEvents, setMaterialEvents] = useState<MaterialEvent[]>([]);
+  const [materialMessage, setMaterialMessage] = useState("");
+  const [materialVersion, setMaterialVersion] = useState(0);
+  const [pickerKey, setPickerKey] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/admin/vip/material", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((body) => {
+        if (!alive || !body) return;
+        setMaterialEvents(body.competitions);
+        setMaterialCompetitionId((current) => current || (body.competitions.find((item: MaterialEvent) => item.granted + item.waiting > 0) ?? body.competitions[0])?.id || "");
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [materialVersion]);
+  const materialEvent = materialEvents.find((item) => item.id === materialCompetitionId);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -145,7 +165,7 @@ export function EvidenceBenefitManager() {
         setVipTotal(body.total);
         setVipCount({ total: body.totalVip, quota: body.quota, remaining: body.remaining });
         setCompetitions(body.competitions);
-        setMaterialCompetitionId((current) => current || body.competitions[0]?.id || "");
+        setMaterialCompetitionId((current) => current || (body.competitions.find((item: MaterialEvent) => item.granted + item.waiting > 0) ?? body.competitions[0])?.id || "");
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Daftar benefit VIP gagal dimuat."));
   }, [tab, vipView, vipPage, vipSearch, refresh]);
@@ -203,6 +223,7 @@ export function EvidenceBenefitManager() {
     }
     setUploading(true);
     setError("");
+    setMaterialMessage("");
     const form = new FormData();
     form.set("competitionId", materialCompetitionId);
     form.set("file", materialFile);
@@ -211,6 +232,9 @@ export function EvidenceBenefitManager() {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error?.message ?? "Materi gagal diunggah.");
       setMaterialFile(null);
+      setPickerKey((value) => value + 1);
+      setMaterialMessage(body.eligibleBenefitsUpdated > 0 ? `Kisi-kisi terkirim ke ${body.eligibleBenefitsUpdated} peserta VIP. Mereka dapat notifikasi dan bisa membukanya di menu Kompetisi Saya.` : "Materi tersimpan. Peserta VIP penerima benefit berikutnya otomatis mendapat akses.");
+      setMaterialVersion((value) => value + 1);
       setRefresh((value) => value + 1);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Materi gagal diunggah.");
@@ -291,18 +315,38 @@ export function EvidenceBenefitManager() {
               <input className={`${inputClass} max-w-sm`} value={vipSearch} onChange={(event) => { setVipSearch(event.target.value); setVipPage(1); }} placeholder="Cari nama atau email VIP" />
             </div>
 
-            <form onSubmit={uploadMaterial} className="grid gap-3 rounded-2xl bg-canvas p-4 md:grid-cols-[1fr_1fr_auto] md:items-end">
-              <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-muted">Event untuk materi
-                <select className={inputClass} value={materialCompetitionId} onChange={(event) => setMaterialCompetitionId(event.target.value)} required>
-                  <option value="">Pilih event</option>{competitions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
-              <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-muted">PDF kisi-kisi (maks. 20 MB)
-                <input className={`${inputClass} pt-2`} type="file" accept="application/pdf,.pdf" onChange={(event) => setMaterialFile(event.target.files?.[0] ?? null)} />
-              </label>
-              <AdminButton type="submit" variant="primary" disabled={uploading || !materialFile || !materialCompetitionId}>{uploading ? "Mengunggah…" : "Unggah materi privat"}</AdminButton>
+            <form onSubmit={uploadMaterial} className="flex flex-col gap-4 rounded-2xl border border-line-soft bg-canvas p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  <h3 className="text-base font-bold">Materi kisi-kisi VIP</h3>
+                  <p className="max-w-2xl text-[13px] leading-relaxed text-ink-muted">Unggah PDF kisi-kisi untuk satu event. Penerima benefit langsung mendapat notifikasi dan bisa membukanya di menu <b className="text-ink">Kompetisi Saya → Kisi-kisi VIP</b>. Mengunggah ulang akan mengganti materi lama.</p>
+                </div>
+                {materialEvent && (
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${materialEvent.hasMaterial ? "bg-success-soft text-success" : "bg-warning-soft text-warning"}`}>
+                    <span className="size-1.5 rounded-full bg-current" />
+                    {materialEvent.hasMaterial ? `Terkirim ke ${materialEvent.granted} peserta` : `Belum ada materi${materialEvent.waiting ? ` · ${materialEvent.waiting} menunggu` : ""}`}
+                  </span>
+                )}
+              </div>
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,280px)_1fr]">
+                <div className="flex flex-col gap-2">
+                  <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-muted">Event
+                    <select className={inputClass} value={materialCompetitionId} onChange={(event) => { setMaterialCompetitionId(event.target.value); setMaterialMessage(""); }} required>
+                      <option value="">Pilih event</option>{materialEvents.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </select>
+                  </label>
+                  {materialEvent?.hasMaterial && (
+                    <a href={`/api/admin/vip/material?competitionId=${materialEvent.id}&file=1`} target="_blank" rel="noopener" className="inline-flex items-center gap-1.5 self-start text-[13px] font-bold text-brand-blue-deep hover:underline dark:text-brand-blue">Lihat materi yang terpasang ↗</a>
+                  )}
+                </div>
+                <FilePicker key={pickerKey} label="File PDF kisi-kisi" hint="Format PDF, maksimal 20 MB." accept="application/pdf" file={materialFile ?? undefined} onChange={(file) => { setMaterialFile(file ?? null); setMaterialMessage(""); }} buttonLabel="Pilih PDF" disabled={uploading} />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-4">
+                <p className="text-xs text-ink-muted">File disimpan privat; hanya penerima benefit yang pembayarannya lunas yang bisa membukanya.</p>
+                <AdminButton type="submit" variant="primary" disabled={uploading || !materialFile || !materialCompetitionId}>{uploading ? "Mengirim…" : materialEvent?.hasMaterial ? "Ganti & kirim ulang" : "Kirim ke peserta VIP"}</AdminButton>
+              </div>
+              {materialMessage && <p role="status" className="rounded-xl bg-success-soft px-3 py-2 text-sm text-success">{materialMessage}</p>}
             </form>
-            <p className="text-xs text-ink-muted">Materi disimpan privat dan hanya dapat dibuka peserta VIP eligible melalui endpoint terotorisasi.</p>
 
             <div className="overflow-x-auto rounded-2xl border border-line-soft">
               <table className="w-full min-w-[680px] text-left text-sm">

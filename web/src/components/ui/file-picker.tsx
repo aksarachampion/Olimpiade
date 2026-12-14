@@ -192,7 +192,7 @@ export function FilePicker({
           )}
         >
           <div className="flex size-16 flex-none items-center justify-center overflow-hidden rounded-xl border border-line-soft bg-canvas text-ink-muted">
-            {file.type.startsWith("image/") ? <Thumbnail file={file} /> : <Icon name="image" size={22} />}
+            {file.type.startsWith("image/") ? <Thumbnail file={file} /> : <Icon name={file.type === "application/pdf" ? "book" : "image"} size={22} />}
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <p className="truncate text-sm font-semibold text-ink" title={file.name}>{file.name}</p>
@@ -234,12 +234,12 @@ export function FilePicker({
           )}
         >
           <span className="flex size-11 items-center justify-center rounded-full bg-brand-blue-soft text-brand-blue-deep transition-transform group-hover:scale-105 motion-reduce:transition-none">
-            <Icon name="image" size={20} />
+            <Icon name={accept.includes("pdf") ? "book" : "image"} size={20} />
           </span>
           <span className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-brand-blue px-4 text-sm font-bold text-white shadow-sm transition group-hover:bg-brand-blue-deep">
             <Icon name="plus" size={16} strokeWidth={2.5} />{buttonLabel}
           </span>
-          <span className="text-xs text-ink-muted">{dragging ? "Lepaskan untuk mengunggah" : "atau tarik & lepas gambar ke sini"}</span>
+          <span className="text-xs text-ink-muted">{dragging ? "Lepaskan untuk mengunggah" : `atau tarik & lepas ${accept.includes("pdf") ? "file" : "gambar"} ke sini`}</span>
         </label>
       )}
       {!file && statusLine && <p id={statusId} aria-live="polite" className="text-xs">{statusLine}</p>}

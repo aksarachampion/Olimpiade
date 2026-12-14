@@ -30,6 +30,10 @@ export default async function KompetisiPage() {
   const scoringRules = registration
     ? await db.scoringRule.findMany({ where: { competitionId: registration.competitionId }, orderBy: { numberFrom: "asc" } })
     : [];
+  // Benefit kisi-kisi VIP (akun VIP awal yang masuk kuota): tampil hanya bila pendaftaran VIP aktif.
+  const vipBenefit = registration?.registrationType === "VIP" && registration.status === "ACTIVE"
+    ? await db.vipEarlyBenefit.findUnique({ where: { registrationId: registration.id }, select: { eligible: true, accessStatus: true, grantedAt: true, ordinal: true } })
+    : null;
   const statusBadge = registration
     ? `${registrationTypeLabel[registration.registrationType]} · ${registrationStatusLabel[registration.status]}`
     : null;
@@ -175,6 +179,27 @@ export default async function KompetisiPage() {
         </section>
 
         <aside className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-1">
+          {registration && vipBenefit?.eligible && (
+            <Card id="kisi-vip" className="flex scroll-mt-24 flex-col gap-3 md:col-span-2 xl:col-span-1">
+              <span className="flex items-center gap-3">
+                <span className="grid size-11 flex-none place-items-center rounded-[14px] bg-brand-lime text-brand-navy"><Icon name="book" /></span>
+                <span className="flex flex-col">
+                  <h2 className="text-[17px] font-bold">Kisi-kisi VIP</h2>
+                  <span className="text-xs text-ink-muted">Benefit VIP awal · urutan #{vipBenefit.ordinal}</span>
+                </span>
+              </span>
+              {vipBenefit.accessStatus === "GRANTED" ? (
+                <>
+                  <p className="text-[13px] leading-relaxed text-ink-muted">Materi kisi-kisi {registration.competition.name} sudah tersedia. Gunakan untuk persiapan, jangan disebarkan.</p>
+                  <a href={`/api/vip/material?competitionId=${registration.competitionId}`} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-blue px-4 text-sm font-bold text-white hover:bg-brand-blue-deep">
+                    <Icon name="book" size={18} /> Buka kisi-kisi (PDF)
+                  </a>
+                </>
+              ) : (
+                <Note className="rounded-xl p-3 text-xs">Kamu termasuk penerima kisi-kisi. Materinya sedang disiapkan panitia; kamu akan dapat notifikasi saat sudah bisa dibuka.</Note>
+              )}
+            </Card>
+          )}
           <DeviceCheck />
 
           <Card id="panduan" className="flex scroll-mt-24 flex-col gap-3">
