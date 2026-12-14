@@ -403,7 +403,7 @@ export function LiveEventManager() {
                 <div className="flex flex-col gap-4 rounded-[28px] bg-surface p-5 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div><h3 className="font-semibold">Jadwal mapel</h3><p className="text-sm text-ink-muted">Peserta hanya melihat mapel sesuai jenjangnya. Jadwal dicek bentrok per jenjang.</p></div>
-                    {editable ? <AdminButton variant="primary" icon="plus" onClick={() => openSubjectPanel()}>Tambah mapel</AdminButton> : <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Jadikan draf dulu untuk mengubah mapel</span>}
+                    {editable || active.status === "PUBLISHED" ? <div className="flex flex-wrap items-center justify-end gap-2">{!editable && <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Event terbit: mapel baru bisa ditambah, ubah/hapus perlu Draf</span>}<AdminButton variant="primary" icon="plus" onClick={() => openSubjectPanel()}>Tambah mapel</AdminButton></div> : <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Jadikan draf dulu untuk mengubah mapel</span>}
                   </div>
                   {active.subjects.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-line p-8 text-center text-sm text-ink-muted">Belum ada mapel. Tambahkan minimal satu mapel agar event bisa diterbitkan.</div>

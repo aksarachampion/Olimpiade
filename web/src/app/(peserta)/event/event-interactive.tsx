@@ -90,8 +90,9 @@ export function GuideCard({ eventId, initialPackage, alreadyConsented, consented
       )}
       {!eventId && <p role="alert" className="text-xs text-danger">Tidak ada event aktif yang dapat dipilih saat ini.</p>}
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-      <button type="button" disabled={!eventId || !policyReady || !isAgreed || saving} onClick={() => void submitConsent()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-blue px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
-        {saving ? "Menyimpan persetujuan…" : "Lanjut pilih paket"} <Icon name="arrowRight" size={18} />
+      {!initialPackage && eventId && <p className="text-center text-xs text-ink-muted">Pilih jalur <b>Gratis</b> atau <b>VIP</b> di kartu event dulu.</p>}
+      <button type="button" disabled={!eventId || !initialPackage || !policyReady || !isAgreed || saving} onClick={() => void submitConsent()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-blue px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+        {saving ? "Menyimpan persetujuan…" : initialPackage ? `Lanjut daftar ${initialPackage === "FREE" ? "Gratis" : "VIP"} · pilih mapel` : "Lanjut pilih mapel"} <Icon name="arrowRight" size={18} />
       </button>
       {readPromptOpen && eventId && !readerOpen && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4">

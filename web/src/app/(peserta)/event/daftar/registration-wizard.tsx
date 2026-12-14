@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Icon } from "@/components/ui/icon";
 import { Badge, Button, ButtonLink, Card, cx } from "@/components/ui/primitives";
 import {
@@ -89,6 +90,7 @@ export function RegistrationWizard({
   initialType = "VIP",
   twibbonUrl = "",
   resume = false,
+  typeChosen = false,
 }: {
   competitionId: string;
   initialType?: RegType;
@@ -96,8 +98,11 @@ export function RegistrationWizard({
   twibbonUrl?: string;
   /** `lanjut=1`: peserta kembali dari halaman twibbon; pulihkan draf walau jenisnya berbeda dari URL. */
   resume?: boolean;
+  /** Jenis (Gratis/VIP) sudah dipilih di halaman Pilih Event: lewati langkah 1. */
+  typeChosen?: boolean;
 }) {
-  const [step, setStep] = useState<WizardStep>(1);
+  const router = useRouter();
+  const [step, setStep] = useState<WizardStep>(typeChosen ? 2 : 1);
   const [picked, setPicked] = useState<string[]>([]);
   const [type, setType] = useState<RegType>(initialType);
   const [freeConfig, setFreeConfig] = useState<FreeConfig | null>(null);
@@ -228,7 +233,8 @@ export function RegistrationWizard({
           if (restoredPicked.length) setPicked(restoredPicked);
           setTextValues(draft.textValues);
           setAgreeFreeTerms(draft.agreeFreeTerms);
-          setStep(draft.step === 3 && !hasValidSubjectCount(restoredPicked, limitFor) ? 2 : draft.step);
+          const restoredStep = draft.step === 3 && !hasValidSubjectCount(restoredPicked, limitFor) ? 2 : draft.step;
+          setStep(typeChosen && restoredStep === 1 ? 2 : restoredStep);
           setRestoredNotice(draft.step > 1);
         }
         const restoreFiles = config && config.requirements.length > 0 && editableFor("FREE", current)
@@ -253,7 +259,7 @@ export function RegistrationWizard({
         if (active) setFreeConfigError(error instanceof Error ? error.message : "Konfigurasi event pendaftaran gagal dimuat.");
       });
     return () => { active = false; };
-  }, [competitionId, initialType, resume]);
+  }, [competitionId, initialType, resume, typeChosen]);
 
   // Simpan draf setiap ada perubahan (setelah draf lama selesai dipulihkan).
   useEffect(() => {
@@ -585,6 +591,18 @@ export function RegistrationWizard({
           <div ref={headingRef} tabIndex={-1} className="scroll-mt-24 outline-none">
             {step === 2 && (
               <div className="flex flex-col gap-5">
+                {typeChosen && (
+                  <>
+                    {effType === "FREE" && freeConfig && !freeConfig.freeEnabled && (
+                      <p role="alert" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">{freeConfigError || "Jalur Gratis belum dibuka untuk event ini."}</p>
+                    )}
+                    {effType === "VIP" && freeConfig && !freeConfig.vipEnabled && (
+                      <p role="alert" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">Jalur VIP belum dibuka untuk event ini.</p>
+                    )}
+                    {switchingTrack && <SwitchTrackNote type={type} />}
+                    {blockedOtherTrack && existing && <BlockedTrackNote existing={existing} />}
+                  </>
+                )}
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="flex flex-col gap-1">
                     <h2 className="text-xl font-bold">Pilih mata pelajaran</h2>
@@ -679,7 +697,10 @@ export function RegistrationWizard({
                     : "Pilihan mapel dapat diubah sampai pendaftaran aktif."}
                 </p>
                 <NavRow
-                  onBack={() => setStep(1)}
+                  onBack={() => {
+                    if (typeChosen) router.push(`/event?eventId=${encodeURIComponent(competitionId)}&jenis=${type === "FREE" ? "gratis" : "vip"}`);
+                    else setStep(1);
+                  }}
                   next={
                     <Button
                       variant="blue"

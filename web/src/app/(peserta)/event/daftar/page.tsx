@@ -79,6 +79,7 @@ export default async function DaftarPage({ searchParams }: PageProps<"/event/daf
         initialType={initialType}
         twibbonUrl={twibbonUrl}
         resume={params.lanjut === "1"}
+        typeChosen={!!requestedPackage}
       />
     </>
   );

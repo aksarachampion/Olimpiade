@@ -33,7 +33,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const subject = await db.$transaction(async (tx) => {
       const competition = await tx.competition.findUnique({ where: { id: competitionId }, select: { id: true, status: true } });
       if (!competition) throw new AppError("NOT_FOUND", "Event tidak ditemukan.");
-      if (competition.status !== "DRAFT") throw new AppError("INVALID_STATE", "Mapel hanya dapat diatur saat event masih berstatus Draf.");
+      // Event terbit: boleh MENAMBAH mapel baru (peserta bisa langsung memilihnya); ubah jadwal tetap hanya saat Draf.
+      if (competition.status !== "DRAFT" && competition.status !== "PUBLISHED") throw new AppError("INVALID_STATE", "Mapel hanya dapat ditambah saat event berstatus Draf atau Terbit.");
       const levelInfo = levelMap[input.levelCode];
       const level = await tx.educationLevel.upsert({
         where: { code: input.levelCode },
@@ -58,6 +59,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       });
       if (clash) throw new AppError("CONFLICT", `Jadwal bentrok dengan ${clash.subject.name} ${levelInfo.name} (${wib(clash.windowStartAt)} – ${wib(clash.windowEndAt)} WIB). Atur waktu mapel agar tidak tumpang tindih.`);
       const existing = await tx.competitionSubject.findUnique({ where: { competitionId_subjectId: { competitionId, subjectId: master.id } } });
+      if (existing && competition.status !== "DRAFT") throw new AppError("INVALID_STATE", `${input.name} ${levelInfo.name} sudah dijadwalkan. Jadwal mapel yang sudah ada hanya bisa diubah saat event berstatus Draf.`);
       // Durasi ujian selalu sama dengan selisih waktu mulai dan selesai (WIB) yang diatur admin.
       const durationMinutes = Math.round((input.windowEndAt.getTime() - input.windowStartAt.getTime()) / 60_000);
       if (durationMinutes < 1 || durationMinutes > 600) throw new AppError("VALIDATION", "Durasi jendela ujian harus 1–600 menit.");
