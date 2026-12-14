@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { get as blobGet, head as blobHead, put as blobPut } from "@vercel/blob";
+import { del as blobDel, get as blobGet, head as blobHead, put as blobPut } from "@vercel/blob";
 
 /**
  * Pembungkus Vercel Blob. Di produksi (atau bila BLOB_READ_WRITE_TOKEN ada) semua
@@ -79,3 +79,11 @@ export const get: typeof blobGet = (async (urlOrPathname, options) => {
     blob: { pathname, url, downloadUrl: url, contentType: meta.contentType, size: meta.size, uploadedAt: new Date(meta.uploadedAt), cacheControl: "private", contentDisposition: "inline", etag: meta.etag },
   };
 }) as typeof blobGet;
+
+/** Hapus blob (pathname/url). Lokal: hapus file + metadata; tidak error bila sudah tidak ada. */
+export async function del(urlOrPathname: string): Promise<void> {
+  if (!useLocal()) return blobDel(urlOrPathname);
+  const file = localPath(urlOrPathname.replace(/^local-blob:\/\//, ""));
+  await rm(file, { force: true });
+  await rm(file + ".meta.json", { force: true });
+}

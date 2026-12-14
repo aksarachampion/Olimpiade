@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Button, Card, cx } from "@/components/ui/primitives";
 import { SIZE, TWIBBON_TEXT, WINDOW, drawFrame, drawName } from "@/lib/twibbon";
@@ -21,7 +21,9 @@ ${TWIBBON_TEXT.hashtag} #OlimpiadeOnline #SiapJadiJuara`;
  * Pembuat twibbon: unggah foto → geser & zoom → (opsional) nama → unduh PNG 1080×1080.
  * Semua diproses di browser; foto tidak dikirim ke server.
  */
-export function TwibbonMaker({ defaultName, returnTo }: { defaultName: string; returnTo?: TwibbonReturn }) {
+export function TwibbonMaker({ defaultName, returnTo, frameUrl }: { defaultName: string; returnTo?: TwibbonReturn; frameUrl?: string }) {
+  // Bingkai khusus event (PNG dari admin) menutupi seluruh kanvas; foto mengisi seluruh area di bawahnya.
+  const photoWindow = useMemo(() => (frameUrl ? { x: 0, y: 0, w: SIZE, h: SIZE, r: 0 } : WINDOW), [frameUrl]);
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
@@ -49,19 +51,30 @@ export function TwibbonMaker({ defaultName, returnTo }: { defaultName: string; r
       fontRef.current = getComputedStyle(document.body).fontFamily || "sans-serif";
       const f = document.createElement("canvas");
       f.width = f.height = SIZE;
-      drawFrame(f.getContext("2d")!, fontRef.current);
+      let custom = false;
+      if (frameUrl) {
+        const frame = await new Promise<HTMLImageElement | null>((resolve) => {
+          const image = new Image();
+          image.onload = () => resolve(image);
+          image.onerror = () => resolve(null);
+          image.src = frameUrl;
+        });
+        if (!alive) return;
+        if (frame) { f.getContext("2d")!.drawImage(frame, 0, 0, SIZE, SIZE); custom = true; }
+      }
+      if (!custom) drawFrame(f.getContext("2d")!, fontRef.current);
       frameRef.current = f;
       setReady(true);
     })();
     return () => {
       alive = false;
     };
-  }, []);
+  }, [frameUrl]);
 
   const render = useCallback(
     (ctx: CanvasRenderingContext2D, forExport: boolean) => {
       ctx.clearRect(0, 0, SIZE, SIZE);
-      const { x, y, w, h, r } = WINDOW;
+      const { x, y, w, h, r } = photoWindow;
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, r);
@@ -84,9 +97,9 @@ export function TwibbonMaker({ defaultName, returnTo }: { defaultName: string; r
       }
       ctx.restore();
       if (frameRef.current) ctx.drawImage(frameRef.current, 0, 0);
-      if (showName && name.trim()) drawName(ctx, name, fontRef.current);
+      if (!frameUrl && showName && name.trim()) drawName(ctx, name, fontRef.current);
     },
-    [img, zoom, off, name, showName],
+    [img, zoom, off, name, showName, frameUrl, photoWindow],
   );
 
   useEffect(() => {
@@ -232,7 +245,7 @@ export function TwibbonMaker({ defaultName, returnTo }: { defaultName: string; r
             </button>
           </div>
 
-          <div className="flex flex-col gap-2">
+          {!frameUrl && <div className="flex flex-col gap-2">
             <label htmlFor="tw-name" className="text-[13px] font-semibold">
               Nama di twibbon (opsional)
             </label>
@@ -257,7 +270,7 @@ export function TwibbonMaker({ defaultName, returnTo }: { defaultName: string; r
                 Tampilkan nama
               </label>
             )}
-          </div>
+          </div>}
         </Card>
 
         {returnTo && canUseAsProof && (

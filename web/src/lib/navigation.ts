@@ -84,6 +84,7 @@ export const adminNavGroups: AdminNavGroup[] = [
       { href: "/admin/peserta", label: "Peserta", icon: "user", ui: "UI-ADM-02", staffOnly: true },
       { href: "/admin/pendaftaran", label: "Pendaftaran", icon: "clipboard", ui: "UI-ADM-07", staffOnly: true },
       { href: "/admin/pendaftaran/bukti", label: "Bukti & Benefit VIP", icon: "check", ui: "UI-ADM-07B", staffOnly: true },
+      { href: "/admin/jalur", label: "Jalur Gratis & VIP", icon: "layers", ui: "UI-ADM-07C", staffOnly: true },
       { href: "/admin/pembayaran", label: "Pembayaran", icon: "qr", ui: "UI-ADM-08", staffOnly: true },
     ],
   },
