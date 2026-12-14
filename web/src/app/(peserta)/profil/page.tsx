@@ -4,7 +4,7 @@ import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { getParticipantProfile } from "@/server/modules/profile/service";
 import type { JenjangId, ProfileData } from "@/lib/sample/profil";
-import { ProfileForm } from "./profile-form";
+import { ProfileForm, type Participation } from "./profile-form";
 
 export const metadata: Metadata = { title: "Profil" };
 
@@ -15,14 +15,32 @@ export default async function ProfilPage() {
   const user = await requireParticipant();
   const actor = await getCurrentActor();
   if (!actor) throw new Error("Sesi tidak ditemukan.");
-  const [profile, levels, account] = await Promise.all([
+  const [profile, levels, account, registrations] = await Promise.all([
     getParticipantProfile(actor.id),
     db.educationLevel.findMany({ where: { isActive: true }, select: { id: true, code: true } }),
     db.user.findUnique({ where: { id: actor.id }, select: { createdAt: true } }),
+    db.registration.findMany({
+      where: { userId: actor.id, status: { notIn: ["DRAFT", "CANCELLED"] } },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        registrationType: true,
+        status: true,
+        competition: { select: { name: true, eventStartAt: true } },
+        _count: { select: { subjects: true } },
+      },
+    }),
   ]);
-  const memberSince = account
-    ? new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(account.createdAt)
-    : "-";
+  const dateFormat = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" });
+  const memberSince = account ? dateFormat.format(account.createdAt) : "-";
+  const participations: Participation[] = registrations.map((r) => ({
+    id: r.id,
+    eventName: r.competition.name,
+    eventDate: r.competition.eventStartAt ? dateFormat.format(r.competition.eventStartAt) : null,
+    type: r.registrationType,
+    status: r.status,
+    subjects: r._count.subjects,
+  }));
 
   const levelIds: Partial<Record<JenjangId, string>> = {};
   for (const level of levels) {
@@ -52,6 +70,7 @@ export default async function ProfilPage() {
         email={user.email}
         role={user.role}
         memberSince={memberSince}
+        participations={participations}
         initial={initial}
         levelIds={levelIds}
         educationLockedUntil={profile?.educationChangeAvailableAt ?? null}

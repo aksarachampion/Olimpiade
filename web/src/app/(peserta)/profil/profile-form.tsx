@@ -93,6 +93,24 @@ function initialsOf(name: string) {
   );
 }
 
+/* ---------- Riwayat lomba ---------- */
+
+export type Participation = {
+  id: string;
+  eventName: string;
+  eventDate: string | null;
+  type: "FREE" | "VIP";
+  status: string;
+  subjects: number;
+};
+
+const participationStatus: Record<string, { label: string; tone: "green" | "amber" | "red" | "gray" }> = {
+  ACTIVE: { label: "Aktif", tone: "green" },
+  AWAITING_PAYMENT: { label: "Menunggu pembayaran", tone: "amber" },
+  PENDING_REVIEW: { label: "Sedang diverifikasi", tone: "amber" },
+  REJECTED: { label: "Perlu perbaikan", tone: "red" },
+};
+
 /* ---------- Komponen utama ---------- */
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -101,6 +119,7 @@ export function ProfileForm({
   email,
   role,
   memberSince,
+  participations = [],
   initial,
   levelIds,
   educationLockedUntil,
@@ -109,6 +128,8 @@ export function ProfileForm({
   email: string;
   role: SessionUser["role"];
   memberSince: string;
+  /** Event yang sudah didaftarkan peserta (tanpa draf/batal). */
+  participations?: Participation[];
   initial: ProfileData;
   /** ID jenjang di database untuk tiap pilihan jenjang form. */
   levelIds: Partial<Record<JenjangId, string>>;
@@ -231,31 +252,86 @@ export function ProfileForm({
     <div className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
       {/* Ringkasan: di atas pada mobile, di samping pada desktop. */}
       <aside className="flex flex-col gap-5 xl:sticky xl:top-4 xl:order-2">
-        <Card className="flex flex-col items-center gap-4 text-center">
-          <span className="flex size-20 items-center justify-center rounded-full bg-brand-blue-soft text-2xl font-semibold tracking-tight text-brand-blue-deep">
-            {initialsOf(saved.fullName)}
-          </span>
-          <div className="flex min-w-0 flex-col items-center gap-1.5">
-            <p className="max-w-full truncate text-lg font-semibold tracking-tight">
-              {saved.fullName}
-            </p>
-            <p className="max-w-full truncate text-[13px] text-ink-muted">{email}</p>
-            <Badge tone="lime" className="mt-1">
-              {roleLabel[role]}
-            </Badge>
+        <Card className="overflow-hidden p-0! sm:p-0!">
+          <div className="relative h-24 bg-[linear-gradient(120deg,var(--color-brand-blue)_0%,var(--color-brand-sky)_100%)]" aria-hidden="true">
+            <span className="absolute -right-6 -top-8 size-28 rounded-full bg-white/15" />
+            <span className="absolute right-16 top-10 size-14 rounded-full bg-brand-lime/40" />
+            <span className="absolute -left-4 bottom-[-28px] size-20 rounded-full bg-white/10" />
           </div>
-          <dl className="grid w-full grid-cols-2 gap-3 border-t border-line-soft pt-4 text-left">
-            <div className="flex flex-col gap-0.5">
-              <dt className="text-[13px] text-ink-muted">Anggota sejak</dt>
-              <dd className="text-sm font-semibold">{memberSince}</dd>
+          <div className="flex flex-col items-center gap-4 px-5 pb-5 text-center sm:px-6 sm:pb-6">
+            <span className="relative z-10 -mt-11 flex size-[88px] items-center justify-center rounded-full bg-brand-blue-soft text-3xl font-semibold tracking-tight text-brand-blue-deep ring-[5px] ring-surface">
+              {initialsOf(saved.fullName)}
+            </span>
+            <div className="flex min-w-0 flex-col items-center gap-1">
+              <p className="max-w-full truncate text-lg font-semibold tracking-tight">{saved.fullName}</p>
+              <p className="max-w-full truncate text-[13px] text-ink-muted">{email}</p>
+              <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+                <Badge tone="lime">{roleLabel[role]}</Badge>
+                {jenjangOptions.find((j) => j.id === saved.jenjang) && (
+                  <Badge tone="blue">
+                    {jenjangOptions.find((j) => j.id === saved.jenjang)?.label}
+                    {saved.grade ? ` · ${jenjangOptions.find((j) => j.id === saved.jenjang)?.gradeLabel} ${saved.grade}` : ""}
+                  </Badge>
+                )}
+              </div>
             </div>
+            <dl className="flex w-full flex-col gap-2.5 border-t border-line-soft pt-4 text-left">
+              <div className="flex items-center gap-3">
+                <span className="flex size-9 flex-none items-center justify-center rounded-xl bg-canvas text-ink-muted"><Icon name="book" size={16} /></span>
+                <div className="flex min-w-0 flex-col">
+                  <dt className="text-xs text-ink-muted">Asal sekolah/kampus</dt>
+                  <dd className="truncate text-sm font-semibold">{saved.school || "—"}</dd>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="flex size-9 flex-none items-center justify-center rounded-xl bg-canvas text-ink-muted"><Icon name="calendar" size={16} /></span>
+                <div className="flex min-w-0 flex-col">
+                  <dt className="text-xs text-ink-muted">Bergabung sejak</dt>
+                  <dd className="text-sm font-semibold">{memberSince}</dd>
+                </div>
+              </div>
+            </dl>
+          </div>
+        </Card>
+
+        <Card className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5">
-              <dt className="text-[13px] text-ink-muted">Jenjang</dt>
-              <dd className="text-sm font-semibold">
-                {jenjangOptions.find((j) => j.id === saved.jenjang)?.label ?? "—"}
-              </dd>
+              <h2 className="text-base font-semibold tracking-tight">Lomba yang diikuti</h2>
+              <p className="text-[13px] text-ink-muted">
+                {participations.length === 0
+                  ? "Belum ada event yang kamu ikuti."
+                  : `${participations.length} event · ${participations.reduce((n, p) => n + p.subjects, 0)} mapel`}
+              </p>
             </div>
-          </dl>
+            <span className="flex size-10 flex-none items-center justify-center rounded-2xl bg-brand-lime-soft text-brand-navy"><Icon name="medal" size={18} /></span>
+          </div>
+          {participations.length === 0 ? (
+            <Link href="/event" className="flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-dashed border-line px-4 text-sm font-semibold text-brand-blue transition hover:bg-brand-blue-tint">
+              <Icon name="plus" size={16} /> Lihat event yang dibuka
+            </Link>
+          ) : (
+            <ul className="flex flex-col gap-2.5">
+              {participations.map((p) => {
+                const st = participationStatus[p.status] ?? { label: p.status, tone: "gray" as const };
+                return (
+                  <li key={p.id}>
+                    <Link href="/kompetisi" className="flex flex-col gap-2 rounded-2xl border border-line-soft p-3.5 transition hover:border-brand-blue/40 hover:bg-brand-blue-tint">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 text-sm font-semibold leading-snug text-ink">{p.eventName}</span>
+                        <Badge tone={p.type === "VIP" ? "navy" : "gray"} className="flex-none">{p.type === "VIP" ? "VIP" : "Gratis"}</Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
+                        <Badge tone={st.tone}>{st.label}</Badge>
+                        <span>{p.subjects} mapel</span>
+                        {p.eventDate && <span>· Mulai {p.eventDate}</span>}
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </Card>
 
         <Card className="flex flex-col gap-4">
@@ -272,7 +348,7 @@ export function ProfileForm({
               </p>
             </div>
           </div>
-          <ul className="flex flex-col gap-2" aria-label="Daftar kelengkapan profil">
+          {pct < 100 && <ul className="flex flex-col gap-2" aria-label="Daftar kelengkapan profil">
             {completenessKeys.map((k) => {
               const ok = complete.includes(k);
               return (
@@ -299,7 +375,7 @@ export function ProfileForm({
                 </li>
               );
             })}
-          </ul>
+          </ul>}
         </Card>
       </aside>
 

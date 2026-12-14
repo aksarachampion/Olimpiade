@@ -21,13 +21,16 @@ export const personNameSchema = z.string().trim()
   .max(PERSON_NAME_MAX, `Nama maksimal ${PERSON_NAME_MAX} karakter.`)
   .regex(PERSON_NAME_PATTERN, PERSON_NAME_MESSAGE);
 
+/** Aturan password akun (daftar, reset lewat email). */
+export const passwordSchema = z.string().min(10, "Password minimal 10 karakter.").max(128)
+  .regex(/[A-Z]/, "Password harus mengandung huruf besar.")
+  .regex(/[a-z]/, "Password harus mengandung huruf kecil.")
+  .regex(/[0-9]/, "Password harus mengandung angka.");
+
 export const registerSchema = z.object({
   name: personNameSchema,
   email: z.string().trim().toLowerCase().email("Format email tidak valid.").max(254),
-  password: z.string().min(10, "Password minimal 10 karakter.").max(128)
-    .regex(/[A-Z]/, "Password harus mengandung huruf besar.")
-    .regex(/[a-z]/, "Password harus mengandung huruf kecil.")
-    .regex(/[0-9]/, "Password harus mengandung angka."),
+  password: passwordSchema,
   confirmPassword: z.string(),
   address: z.string().trim().min(ADDRESS_MIN, "Alamat wajib diisi.").max(ADDRESS_MAX),
   whatsappNumber: z.string().trim().max(30)
