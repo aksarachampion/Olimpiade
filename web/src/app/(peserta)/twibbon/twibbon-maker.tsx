@@ -1,10 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Button, Card, cx } from "@/components/ui/primitives";
 import { SIZE, TWIBBON_TEXT, WINDOW, drawFrame, drawName } from "@/lib/twibbon";
+import { saveDraftFiles } from "@/lib/wizard-draft";
+
+/** Jalur kembali ke wizard pendaftaran (sudah divalidasi di server: hanya /event/daftar…). */
+export type TwibbonReturn = { href: string; competitionId?: string; requirementId?: string };
 
 const CAPTION = `Aku ikut ${TWIBBON_TEXT.brand.replace(/\b\w+/g, (w) => w[0] + w.slice(1).toLowerCase())} 2026! 🏆
 Olimpiade online nasional untuk SD, SMP, SMA, dan Perguruan Tinggi — ${TWIBBON_TEXT.date.toLowerCase()}.
@@ -16,7 +21,8 @@ ${TWIBBON_TEXT.hashtag} #OlimpiadeOnline #SiapJadiJuara`;
  * Pembuat twibbon: unggah foto → geser & zoom → (opsional) nama → unduh PNG 1080×1080.
  * Semua diproses di browser; foto tidak dikirim ke server.
  */
-export function TwibbonMaker({ defaultName }: { defaultName: string }) {
+export function TwibbonMaker({ defaultName, returnTo }: { defaultName: string; returnTo?: TwibbonReturn }) {
+  const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
   const fontRef = useRef("sans-serif");
@@ -30,6 +36,9 @@ export function TwibbonMaker({ defaultName }: { defaultName: string }) {
   const [showName, setShowName] = useState(true);
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
+  const [usingAsProof, setUsingAsProof] = useState(false);
+  const [proofError, setProofError] = useState("");
+  const canUseAsProof = Boolean(returnTo?.competitionId && returnTo.requirementId);
 
   // Siapkan bingkai setelah font web termuat.
   useEffect(() => {
@@ -115,6 +124,26 @@ export function TwibbonMaker({ defaultName }: { defaultName: string }) {
     }, "image/png");
   }
 
+  /** Simpan twibbon jadi sebagai bukti syarat di draf pendaftaran (IndexedDB), lalu kembali ke wizard. */
+  async function applyAsProof() {
+    if (!returnTo?.competitionId || !returnTo.requirementId || usingAsProof) return;
+    setUsingAsProof(true);
+    setProofError("");
+    try {
+      const c = document.createElement("canvas");
+      c.width = c.height = SIZE;
+      render(c.getContext("2d")!, true);
+      const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, "image/jpeg", 0.9));
+      if (!blob) throw new Error("render");
+      const file = new File([blob], "twibbon-aksara-champion.jpg", { type: "image/jpeg", lastModified: Date.now() });
+      await saveDraftFiles(returnTo.competitionId, returnTo.requirementId, [file]);
+      router.push(returnTo.href);
+    } catch {
+      setProofError("Gambar gagal disimpan sebagai bukti. Unduh twibbon lalu unggah manual di halaman pendaftaran.");
+      setUsingAsProof(false);
+    }
+  }
+
   function downloadTwibbon() {
     const c = document.createElement("canvas");
     c.width = c.height = SIZE;
@@ -124,6 +153,18 @@ export function TwibbonMaker({ defaultName }: { defaultName: string }) {
   }
 
   return (
+    <>
+    {returnTo && (
+      <div className="sticky top-2 z-20 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-blue/30 bg-brand-blue-tint p-3 shadow-sm sm:p-4">
+        <span className="text-[13px] font-semibold text-brand-blue-deep">Isian pendaftaranmu tersimpan. Selesai membuat twibbon? Kembali dan lanjutkan.</span>
+        <Link
+          href={returnTo.href}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border-[1.5px] border-brand-blue bg-surface px-4 text-[13px] font-bold text-brand-blue-deep hover:bg-brand-blue-soft"
+        >
+          <Icon name="arrowRight" size={16} className="rotate-180" /> Kembali ke pendaftaran
+        </Link>
+      </div>
+    )}
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
       <Card className="flex flex-col gap-3 p-3 sm:p-4">
         <canvas
@@ -219,8 +260,22 @@ export function TwibbonMaker({ defaultName }: { defaultName: string }) {
           </div>
         </Card>
 
+        {returnTo && canUseAsProof && (
+          <Card className="flex flex-col gap-3 border-brand-blue/40">
+            <h2 className="text-[17px] font-bold">Pakai sebagai bukti syarat</h2>
+            <Button variant="blue" className="min-h-12 text-[15px]" disabled={!img || !ready || usingAsProof} onClick={() => void applyAsProof()}>
+              <Icon name="check" size={18} /> {usingAsProof ? "Menyimpan…" : "Pakai gambar ini sebagai bukti & kembali"}
+            </Button>
+            <p className="text-xs leading-relaxed text-ink-muted">
+              {img ? "Gambar twibbon dipasang di syarat \u201cUpload Twibbon\u201d. " : "Pasang fotomu dulu. "}
+              Jangan lupa tetap posting di Instagram; panitia bisa meminta tangkapan layar postinganmu.
+            </p>
+            {proofError && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger">{proofError}</p>}
+          </Card>
+        )}
+
         <Card className="flex flex-col gap-3">
-          <h2 className="text-[17px] font-bold">2. Unduh & posting</h2>
+          <h2 className="text-[17px] font-bold">{returnTo && canUseAsProof ? "Unduh & posting" : "2. Unduh & posting"}</h2>
           <Button variant="blue" className="min-h-12 text-[15px]" disabled={!img || !ready} onClick={downloadTwibbon}>
             <Icon name="download" size={18} /> Unduh twibbon (PNG)
           </Button>
@@ -257,12 +312,12 @@ export function TwibbonMaker({ defaultName }: { defaultName: string }) {
         </Card>
 
         <Card className="flex flex-col gap-3">
-          <h2 className="text-[17px] font-bold">3. Kembali ke pendaftaran</h2>
+          <h2 className="text-[17px] font-bold">{returnTo && canUseAsProof ? "Kembali ke pendaftaran" : "3. Kembali ke pendaftaran"}</h2>
           <p className="text-[13px] leading-relaxed text-ink-muted">
             Setelah twibbon diposting, ambil tangkapan layar postingannya lalu unggah di syarat &ldquo;Upload twibbon&rdquo;.
           </p>
           <Link
-            href="/event/daftar?jenis=gratis"
+            href={returnTo?.href ?? "/event/daftar?jenis=gratis"}
             className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-brand-blue px-4 text-[13px] font-bold text-brand-blue-deep hover:bg-brand-blue-soft"
           >
             Lanjut isi syarat Gratis <Icon name="arrowRight" size={16} />
@@ -270,5 +325,6 @@ export function TwibbonMaker({ defaultName }: { defaultName: string }) {
         </Card>
       </div>
     </div>
+    </>
   );
 }

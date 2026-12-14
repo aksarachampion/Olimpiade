@@ -1,5 +1,5 @@
 import "server-only";
-import { head } from "@vercel/blob";
+import { head } from "@/server/lib/blob";
 import { z } from "zod";
 import type { Prisma, RegistrationStatus } from "@/generated/prisma/client";
 import type { Actor } from "@/server/auth/session";
@@ -175,7 +175,13 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
       where: { userId_competitionId: { userId: actor.id, competitionId: c.id } },
     });
     if (existing && existing.status !== "CANCELLED") {
-      throw new AppError("CONFLICT", "Kamu sudah terdaftar di event ini.");
+      // Pindah jalur (VIP ↔ Gratis) boleh selama belum ada uang masuk/diperiksa dan pendaftaran belum aktif.
+      const switching = existing.registrationType !== input.registrationType && (existing.status === "AWAITING_PAYMENT" || existing.status === "PENDING_REVIEW" || existing.status === "REJECTED");
+      const moneyInFlight = switching
+        ? await tx.payment.count({ where: { registrationId: existing.id, OR: [{ status: { in: ["PAID", "PENDING_VERIFICATION"] } }, { expiryCase: { status: "AWAITING_REVIEW" } }] } })
+        : 0;
+      if (!switching) throw new AppError("CONFLICT", "Kamu sudah terdaftar di event ini.");
+      if (moneyInFlight > 0) throw new AppError("CONFLICT", "Jalur tidak bisa diganti karena pembayaranmu sedang diperiksa atau sudah lunas.");
     }
 
     // FREE evidence always waits for a human review, regardless of legacy event settings.

@@ -1,4 +1,4 @@
-import { get } from "@vercel/blob";
+import { get } from "@/server/lib/blob";
 import { getCurrentActor } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { imageKeysOf } from "@/server/modules/merchandise/view";

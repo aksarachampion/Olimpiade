@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { put } from "@vercel/blob";
+import { put } from "@/server/lib/blob";
 import { NextRequest } from "next/server";
 import { getCurrentActor } from "@/server/auth/session";
 import { db } from "@/server/db";

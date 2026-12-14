@@ -78,6 +78,7 @@ export default async function DaftarPage({ searchParams }: PageProps<"/event/daf
         competitionId={competition.id}
         initialType={initialType}
         twibbonUrl={twibbonUrl}
+        resume={params.lanjut === "1"}
       />
     </>
   );

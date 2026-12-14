@@ -1,4 +1,4 @@
-import { get } from "@vercel/blob";
+import { get } from "@/server/lib/blob";
 import { getCurrentActor } from "@/server/auth/session";
 import { errorResponse } from "@/server/lib/errors";
 import { getKisiDownload } from "@/server/modules/kisi/service";
