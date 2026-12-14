@@ -75,32 +75,32 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
       <PageHeader title="Leaderboard" subtitle="Predikat dan nilai peserta per event dan mata pelajaran" />
 
       <form method="get" action="/leaderboard" className="grid gap-3 rounded-3xl border border-line bg-surface p-5 sm:grid-cols-2 xl:grid-cols-5">
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Event
-          <select name="event" defaultValue={filters.eventId ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Event
+          <select name="event" defaultValue={filters.eventId ?? ""} className="h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
             <option value="">Semua event</option>
             {events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Jenjang
-          <select name="jenjang" defaultValue={filters.level ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Jenjang
+          <select name="jenjang" defaultValue={filters.level ?? ""} className="h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
             <option value="">Semua jenjang</option>
             {LEVELS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Mata pelajaran
-          <select name="mapel" defaultValue={filters.subjectId ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Mata pelajaran
+          <select name="mapel" defaultValue={filters.subjectId ?? ""} className="h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
             <option value="">Semua mapel</option>
             {subjects.map((s) => <option key={s.id} value={s.id}>{s.name} · {levelLabel(s.educationLevel.code, s.educationLevel.name)}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Kategori medal
-          <select name="medal" defaultValue={filters.medal ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Kategori medal
+          <select name="medal" defaultValue={filters.medal ?? ""} className="h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
             <option value="">Semua medal</option>
             {MEDAL_CATEGORIES.map((m) => <option key={m} value={m}>{MEDAL_INFO[m].label}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Cari nama / sekolah
-          <input name="q" defaultValue={filters.q ?? ""} maxLength={100} placeholder="Nama peserta" className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal" />
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Cari nama / sekolah
+          <input name="q" defaultValue={filters.q ?? ""} maxLength={100} placeholder="Nama peserta" className="h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-sm font-normal" />
         </label>
         <div className="flex flex-wrap items-center gap-2 sm:col-span-2 xl:col-span-5">
           <button type="submit" className="min-h-11 rounded-xl bg-brand-blue px-5 text-sm font-bold text-white">Terapkan filter</button>
@@ -126,6 +126,10 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         </section>
       )}
 
+      {board.rows.length === 0 ? (
+        // Di luar tabel: tabel min-w-[720px] membuat teks kosong terpotong di layar HP.
+        <Card className="px-4 py-8 text-center text-sm text-ink-muted">Belum ada hasil terpublikasi untuk filter ini.</Card>
+      ) : (
       <Card className="overflow-x-auto p-0">
         <table className="w-full min-w-[720px] text-left text-sm">
           <thead className="bg-canvas text-xs text-ink-muted">
@@ -149,12 +153,10 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
                 <td className="px-4 py-3 font-bold">{row.nilai}</td>
               </tr>
             ))}
-            {board.rows.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-ink-muted">Belum ada hasil terpublikasi untuk filter ini.</td></tr>
-            )}
           </tbody>
         </table>
       </Card>
+      )}
 
       {pages > 1 && (
         <nav aria-label="Halaman" className="flex items-center justify-between gap-3 text-sm">

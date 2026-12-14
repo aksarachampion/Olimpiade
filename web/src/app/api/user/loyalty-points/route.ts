@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentActor } from "@/server/auth/session";
 import { errorResponse } from "@/server/lib/errors";
+import { jsonSafe } from "@/server/lib/json-safe";
 import { getBalance, listHistory } from "@/server/modules/loyalty/service";
 
 export async function GET(request: NextRequest) {
@@ -12,7 +13,8 @@ export async function GET(request: NextRequest) {
   try {
     const take = z.coerce.number().int().min(1).max(100).default(50).parse(request.nextUrl.searchParams.get("take") ?? undefined);
     const [balance, transactions] = await Promise.all([getBalance(actor.id), listHistory(actor.id, take)]);
-    return Response.json({ balance, transactions });
+    // id transaksi bertipe BigInt: tanpa jsonSafe Response.json melempar error (500).
+    return Response.json(jsonSafe({ balance, transactions }));
   } catch (error) {
     return errorResponse(error);
   }

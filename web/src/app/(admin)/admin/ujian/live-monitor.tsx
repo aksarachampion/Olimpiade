@@ -72,12 +72,18 @@ export function LiveMonitor({
   const detail = sim.sessions.find((s) => s.id === detailId) ?? null;
 
   if (!w) {
+    const next = sim.windows
+      .filter((x) => x.windowStatus === "SCHEDULED")
+      .sort((x, y) => new Date(x.windowStart).getTime() - new Date(y.windowStart).getTime())[0];
     return (
       <Card className="flex flex-col items-center gap-3 py-14 text-center">
         <Icon name="clock" size={28} className="text-ink-muted" />
         <p className="font-semibold">Tidak ada ujian berlangsung</p>
         <p className="max-w-md text-sm text-ink-muted">
-          Monitor aktif saat jendela ujian dibuka. Jadwal terdekat: Aksara Champion Desember 2026, 27–29 Des 2026.
+          Monitor aktif saat jendela ujian dibuka.{" "}
+          {next
+            ? `Jadwal terdekat: ${next.subjectName} ${next.levelName} · ${next.eventName}, ${new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(next.windowStart))} WIB.`
+            : "Belum ada jadwal ujian berikutnya."}
         </p>
         <AdminButton icon="calendar" onClick={onShowWindows}>
           Lihat jendela ujian

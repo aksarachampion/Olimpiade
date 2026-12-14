@@ -7,6 +7,7 @@ import { Icon } from "@/components/ui/icon";
 import { ButtonLink, cx } from "@/components/ui/primitives";
 import PaperConfetti, { type PaperConfettiHandle } from "@/components/reactbits/PaperConfetti";
 import { levelOf } from "@/lib/sample/ujian";
+import { readJson } from "@/lib/read-json";
 import { formatClock, nextClientSeq, remainingSeconds, secondsUntil, serverOffsetMs } from "@/lib/exam-clock";
 
 /*
@@ -32,6 +33,12 @@ export type ExamEntry = {
 };
 
 type ExamQuestion = { text: string; options: string[]; optionIds: string[] };
+type PaperBody = {
+  subject: string;
+  session: { serverNow: string; deadlineAt: string };
+  questions: Array<{ number: number; content: string; options: Array<{ id: string; content: string }> }>;
+  answers: Array<{ questionNumber: number; selectedOptionId: string | null; isFlagged: boolean }>;
+};
 export type ExamView = { subject: string; level: string; eventName: string; questions: ExamQuestion[] };
 
 type PendingAnswer = { selectedOptionId: string | null; isFlagged: boolean; clientSeq: number };
@@ -90,15 +97,16 @@ export function ExamRoom({ entry }: { entry: ExamEntry }) {
     setStarting(true);
     setMessage("");
     try {
-      let sessionId = session?.id;
-      if (!sessionId) {
-        const res = await fetch("/api/exam/start", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ registrationSubjectId: entry.registrationSubjectId, clientId }) });
-        const body = await res.json();
-        if (!res.ok) throw new Error(body.error?.message ?? "Ujian belum dapat dimulai.");
-        sessionId = body.sessionId as string;
-      }
+      // Selalu lewat /api/exam/start, juga saat melanjutkan sesi: endpoint ini idempoten dan menjadikan
+      // tab/perangkat ini klien aktif (DEC-24). Tanpa itu, tab baru (clientId baru di sessionStorage)
+      // ditolak 409 saat menyimpan jawaban maupun mengumpulkan.
+      const res = await fetch("/api/exam/start", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ registrationSubjectId: entry.registrationSubjectId, clientId }) });
+      const body = await readJson<{ sessionId?: string }>(res);
+      if (!res.ok) throw new Error(body.error?.message ?? "Ujian belum dapat dimulai.");
+      const sessionId = body.sessionId ?? session?.id;
+      if (!sessionId) throw new Error("Ujian belum dapat dimulai.");
       const paperRes = await fetch(`/api/exam/sessions/${sessionId}/paper`, { cache: "no-store" });
-      const paper = await paperRes.json();
+      const paper = await readJson<PaperBody>(paperRes);
       if (!paperRes.ok) throw new Error(paper.error?.message ?? "Soal belum dapat dimuat.");
       const questions: ExamQuestion[] = paper.questions.map((q: { content: string; options: Array<{ id: string; content: string }> }) => ({
         text: q.content,
@@ -272,7 +280,7 @@ function ExamRunning({
           body: JSON.stringify({ clientId, questionNumber: qn, selectedOptionId: item.selectedOptionId, clientSeq: item.clientSeq, isFlagged: item.isFlagged }),
         });
         if (!res.ok) {
-          const body = await res.json().catch(() => null);
+          const body = await readJson(res);
           if (res.status === 409 || res.status === 403 || body?.error?.code === "WINDOW_CLOSED") {
             setServerEnded(body?.error?.message ?? "Ujian sudah tidak aktif.");
             return;
@@ -318,7 +326,7 @@ function ExamRunning({
     const poll = async () => {
       try {
         const res = await fetch(`/api/exam/sessions/${sessionId}/status`, { cache: "no-store" });
-        const body = await res.json();
+        const body = await readJson<{ serverNow: string; deadlineAt: string; status: string }>(res);
         if (!res.ok) throw new Error(body.error?.message ?? "Status ujian gagal dimuat.");
         setOffset(serverOffsetMs(body.serverNow, Date.now()));
         setServerDeadline(body.deadlineAt);
@@ -384,7 +392,7 @@ function ExamRunning({
       await flush();
       await flushEvents();
       const res = await fetch(`/api/exam/sessions/${sessionId}/submit`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ clientId }) });
-      const body = await res.json();
+      const body = await readJson(res);
       if (!res.ok) throw new Error(body.error?.message ?? "Ujian gagal dikirim.");
       setSubmitted(true);
       savePending(sessionId, {});

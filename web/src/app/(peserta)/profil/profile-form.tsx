@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { z } from "zod";
+import { readJson } from "@/lib/read-json";
 import { Icon } from "@/components/ui/icon";
 import { Badge, Button, Card, Note, cx } from "@/components/ui/primitives";
 import { roleLabel, type SessionUser } from "@/components/layout/session-user";
@@ -202,7 +203,7 @@ export function ProfileForm({
       }),
     })
       .then(async (response) => {
-        const body = await response.json();
+        const body = await readJson<{ profile?: { educationChangeAvailableAt?: string | null } }>(response);
         if (!response.ok) throw new Error(body.error?.message ?? "Profil gagal disimpan.");
         setValues(clean);
         setSaved(clean);

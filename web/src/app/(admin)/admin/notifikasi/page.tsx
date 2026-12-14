@@ -1,15 +1,11 @@
 import type { Metadata } from "next";
-import { NotConnected } from "@/components/admin/not-connected";
+import { requireStaff } from "@/server/auth/session";
+import { NotificationManager } from "./notification-manager";
 
 export const metadata: Metadata = { title: "Notifikasi" };
 
-/** Tampilan lama (notification-manager.tsx, data contoh) belum disambungkan ke modul notifications. */
-export default function AdminNotificationPage() {
-  return (
-    <NotConnected
-      title="Notifikasi"
-      what="Pengiriman notifikasi massal dari admin belum tersedia. Notifikasi in-app sudah terkirim otomatis saat pengumuman untuk peserta diterbitkan."
-      related={[{ href: "/admin/pengumuman", label: "Buka Pengumuman" }]}
-    />
-  );
+/** Broadcast notifikasi in-app dari admin. API memakai STAFF_ROLES (SUPER_ADMIN, ADMIN). */
+export default async function AdminNotificationPage() {
+  await requireStaff();
+  return <NotificationManager />;
 }

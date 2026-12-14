@@ -52,6 +52,8 @@ export const adjustSchema = z.object({
 export async function adjustPoints(actor: Actor, raw: unknown) {
   const input = adjustSchema.parse(raw);
   return db.$transaction(async (tx) => {
+    const owner = await tx.user.findUnique({ where: { id: input.userId }, select: { role: true } });
+    if (!owner || owner.role !== "PARTICIPANT") throw notFound("Peserta");
     if (input.delta < 0) {
       const balance = (await tx.loyaltyTransaction.aggregate({ where: { userId: input.userId }, _sum: { delta: true } }))._sum.delta ?? 0;
       if (balance + input.delta < 0) throw new AppError("VALIDATION", "Saldo poin peserta tidak mencukupi.");

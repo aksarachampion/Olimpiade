@@ -16,6 +16,8 @@ export const TEMPLATES = {
   CERTIFICATE_ISSUED: { title: "Sertifikat siap diunduh", link: "/sertifikat" },
   ANNOUNCEMENT: { title: "Pengumuman baru", link: "/pengumuman" },
   VIP_MATERIAL_READY: { title: "Kisi-kisi VIP sudah tersedia", link: "/kompetisi#kisi-vip" },
+  /** Broadcast manual dari admin (Admin → Notifikasi); judul diisi admin. */
+  ADMIN_BROADCAST: { title: "Info dari panitia", link: "/notifikasi" },
 } as const;
 
 export type TemplateCode = keyof typeof TEMPLATES;

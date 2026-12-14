@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AdminButton, StatusPill } from "@/components/admin/kit";
 import { PageHeader } from "@/components/layout/page-header";
+import { readJson } from "@/lib/read-json";
 
 type Category = "REGISTRATION_OPENING" | "REGISTRATION_CLOSING" | "PAYMENT_PERIOD" | "SUBJECT_SELECTION" | "PARTICIPANT_ANNOUNCEMENT" | "COMPETITION_EXAM" | "RESULT_ANNOUNCEMENT" | "CERTIFICATE_DISTRIBUTION" | "OTHER";
 type Agenda = { id: string; title: string; category: Category; startAt: string; endAt: string; description: string | null; status: "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED"; audience: "INTERNAL" | "PARTICIPANTS"; note: string | null; createdBy?: { name: string }; updatedBy?: { name: string }; source?: "MANUAL" | "EVENT" | "UJIAN"; readOnly?: boolean; };
@@ -73,7 +74,7 @@ export function CalendarManager() {
     const params = new URLSearchParams({ start: range.start, end: range.end });
     if (filter !== "ALL") params.set("category", filter);
     fetch(`/api/calendar?${params}`, { signal: controller.signal })
-      .then(async (response) => { const body = await response.json(); if (!response.ok) throw new Error(body.error?.message ?? "Kalender gagal dimuat."); return body; })
+      .then(async (response) => { const body = await readJson<{ agendas: Agenda[] }>(response); if (!response.ok) throw new Error(body.error?.message ?? "Kalender gagal dimuat."); return body; })
       .then((body) => { setAgendas(body.agendas); setError(""); })
       .catch((cause: unknown) => { if (cause instanceof Error && cause.name !== "AbortError") setError(cause.message); })
       .finally(() => setLoading(false));
@@ -97,7 +98,7 @@ export function CalendarManager() {
     const payload = { title: form.title, category: form.category, startAt: apiLocal(form.startDate, form.startTime), endAt: apiLocal(form.endDate, form.endTime), description: form.description || null, status: form.status, audience: form.audience, note: form.note || null };
     try {
       const response = await fetch(form.id ? `/api/calendar/${form.id}` : "/api/calendar", { method: form.id ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const body = await response.json(); if (!response.ok) throw new Error(body.error?.message ?? "Agenda gagal disimpan.");
+      const body = await readJson(response); if (!response.ok) throw new Error(body.error?.message ?? "Agenda gagal disimpan.");
       setForm(null); setMonth(new Date(`${form.startDate}T12:00:00`)); setSelectedDate(form.startDate);
       // Muat ulang lewat effect (rentang grid + filter yang sama), bukan fetch terpisah yang bisa menimpa.
       setReloadKey((k) => k + 1);
@@ -107,8 +108,9 @@ export function CalendarManager() {
 
   const removeAgenda = async (agenda: Agenda) => {
     if (!window.confirm(`Hapus agenda “${agenda.title}”?`)) return;
-    const response = await fetch(`/api/calendar/${agenda.id}`, { method: "DELETE" });
-    const body = await response.json();
+    const response = await fetch(`/api/calendar/${agenda.id}`, { method: "DELETE" }).catch(() => null);
+    if (!response) { setError("Agenda gagal dihapus. Periksa koneksi lalu coba lagi."); return; }
+    const body = await readJson(response);
     if (!response.ok) { setError(body.error?.message ?? "Agenda gagal dihapus."); return; }
     setAgendas((current) => current.filter((item) => item.id !== agenda.id)); setForm(null);
   };

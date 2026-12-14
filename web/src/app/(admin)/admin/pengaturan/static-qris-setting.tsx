@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { readJson } from "@/lib/read-json";
 
 export function StaticQrisSetting() {
   const [configured, setConfigured] = useState(false);
@@ -12,7 +13,7 @@ export function StaticQrisSetting() {
   useEffect(() => {
     let active = true;
     fetch("/api/admin/settings/payment-qris").then(async (response) => {
-      const body = await response.json();
+      const body = await readJson<{ configured?: boolean }>(response);
       if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Konfigurasi QRIS gagal dimuat.");
       if (active) setConfigured(Boolean(body.configured));
     }).catch((error: unknown) => active && setMessage(error instanceof Error ? error.message : "Konfigurasi QRIS gagal dimuat."));
@@ -28,7 +29,7 @@ export function StaticQrisSetting() {
       form.set("file", file);
       form.set("reason", reason.trim());
       const response = await fetch("/api/admin/settings/payment-qris", { method: "POST", body: form });
-      const body = await response.json();
+      const body = await readJson(response);
       if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Gambar QRIS gagal disimpan.");
       setConfigured(true);
       setFile(null);

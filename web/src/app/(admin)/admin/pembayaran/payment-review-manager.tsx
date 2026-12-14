@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AdminButton, AdminStat, ConfirmDialog, SidePanel, StatusPill } from "@/components/admin/kit";
+import { readJson } from "@/lib/read-json";
 
 type PaymentStatus = "PENDING" | "PROCESSING" | "PENDING_VERIFICATION" | "REJECTED" | "PAID" | "FAILED" | "EXPIRED" | "CANCELLED";
 type PaymentRow = { canBulkConfirm: boolean; purpose: "REGISTRATION" | "SUBJECT_ADDON"; itemNames: string[]; id: string; invoiceNumber: string; reference: string; amount: string; status: PaymentStatus; createdAt: string; expiresAt: string; paidAt: string | null; verificationMethod: string | null; proofUrl?: string | null; manualProofFileKey?: string | null; failureReason: string | null; registration: { id: string; fullNameSnapshot: string; schoolNameSnapshot: string; priceAmount: string; registrationType: "FREE" | "VIP"; educationLevel: { name: string; code: string } | null; user: { id: string; name: string; email: string }; competition: { name: string }; subjects: Array<{ competitionSubject: { subject: { name: string } } }> }; statusHistory: Array<{ status: PaymentStatus; previous: PaymentStatus | null; method: string | null; note: string | null; createdAt: string; actor: { name: string; email: string; role: string } | null }> };
@@ -49,7 +50,7 @@ export function PaymentReviewManager() {
   const load = async (signal?: AbortSignal) => {
     const params = new URLSearchParams({ tab, page: String(page), pageSize: "25" });
     if (q.trim()) params.set("q", q.trim()); if (from) params.set("from", from); if (to) params.set("to", to);
-    const response = await fetch(`/api/admin/payments?${params}`, { signal }); const body = await response.json();
+    const response = await fetch(`/api/admin/payments?${params}`, { signal }); const body = await readJson<{ rows: PaymentRow[]; total: number; summary: Array<{ status: string; _count: { _all: number } }> }>(response);
     if (!response.ok) throw new Error(body.error?.message ?? "Transaksi gagal dimuat.");
     setRows(body.rows); setTotal(body.total); setCounts(Object.fromEntries(body.summary.map((item: { status: string; _count: { _all: number } }) => [item.status, item._count._all]))); setError("");
   };
@@ -94,7 +95,7 @@ export function PaymentReviewManager() {
       let total = 0;
       for (const group of bulkGroups(mode)) {
         const response = await fetch("/api/admin/registrations/bulk-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...group, dryRun: true }) });
-        const body = await response.json();
+        const body = await readJson<{ eligible: number }>(response);
         if (!response.ok) throw new Error(body.error?.message ?? "Jumlah peserta gagal dihitung.");
         total += body.eligible;
       }
@@ -115,7 +116,7 @@ export function PaymentReviewManager() {
       let confirmed = 0; const failed: string[] = []; const skipped: string[] = [];
       for (const group of bulkGroups(bulk.mode)) {
         const response = await fetch("/api/admin/registrations/bulk-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(group) });
-        const body = await response.json();
+        const body = await readJson<{ confirmed: string[]; failed: Array<{ reason: string }>; skipped: Array<{ reason: string }> }>(response);
         if (!response.ok) throw new Error(body.error?.message ?? "Konfirmasi massal gagal.");
         confirmed += body.confirmed.length;
         failed.push(...body.failed.map((f: { reason: string }) => f.reason));
@@ -138,13 +139,13 @@ export function PaymentReviewManager() {
   };
 
   const open = async (row: PaymentRow) => {
-    try { const response = await fetch(`/api/admin/payments/${row.id}`); const body = await response.json(); if (!response.ok) throw new Error(body.error?.message ?? "Detail transaksi gagal dimuat."); setSelected(body.payment); setNote(""); }
+    try { const response = await fetch(`/api/admin/payments/${row.id}`); const body = await readJson<{ payment: PaymentRow }>(response); if (!response.ok) throw new Error(body.error?.message ?? "Detail transaksi gagal dimuat."); setSelected(body.payment); setNote(""); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Detail transaksi gagal dimuat."); }
   };
   const review = async (decision: "APPROVE" | "REJECT") => {
     if (!selected) return; if (decision === "REJECT" && note.trim().length < 5) { setError("Alasan penolakan minimal 5 karakter."); return; }
     setBusy(true); setError("");
-    try { const response = await fetch(`/api/admin/payments/${selected.id}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, ...(note.trim() ? { note: note.trim() } : {}) }) }); const body = await response.json(); if (!response.ok) throw new Error(body.error?.message ?? "Review gagal disimpan."); setSelected(null); await load(); if (body.status === "ANOMALY") setError(`Pembayaran tidak dilunasi: ${body.reason}`); }
+    try { const response = await fetch(`/api/admin/payments/${selected.id}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, ...(note.trim() ? { note: note.trim() } : {}) }) }); const body = await readJson<{ status?: string; reason?: string }>(response); if (!response.ok) throw new Error(body.error?.message ?? "Review gagal disimpan."); setSelected(null); await load(); if (body.status === "ANOMALY") setError(`Pembayaran tidak dilunasi: ${body.reason}`); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Review gagal disimpan."); } finally { setBusy(false); }
   };
 

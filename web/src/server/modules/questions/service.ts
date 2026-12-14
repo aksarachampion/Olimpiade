@@ -82,7 +82,7 @@ export async function saveQuestion(actor: Actor, raw: unknown, id?: string) {
   });
 }
 
-const STATUS_FLOW: Record<QuestionStatus, QuestionStatus[]> = {
+export const STATUS_FLOW: Record<QuestionStatus, QuestionStatus[]> = {
   DRAFT: ["REVIEW", "ARCHIVED"],
   REVIEW: ["APPROVED", "DRAFT", "ARCHIVED"],
   APPROVED: ["ARCHIVED", "REVIEW"],

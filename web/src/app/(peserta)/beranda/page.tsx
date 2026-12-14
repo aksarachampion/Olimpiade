@@ -24,7 +24,7 @@ import { listAnnouncementsForUser } from "@/server/modules/announcements/service
 import { summarize } from "../pengumuman/format";
 import {
   getCurrentRegistration,
-  registrationStatusLabel,
+  registrationStatusText,
   registrationTypeLabel,
   type CurrentRegistration,
 } from "@/server/modules/registrations/current-registration";
@@ -65,6 +65,7 @@ export default async function BerandaPage() {
         registrationType: registration.registrationType,
         registrationState:
           registration.status === "ACTIVE" ? "verified" : registration.status === "REJECTED" ? "rejected" : "pending",
+        paymentVerifying: registration.verifyingCount > 0,
         resultsAt: registration.competition.resultAnnounceAt?.toISOString() ?? null,
         opensBeforeMinutes,
         exams,
@@ -451,7 +452,7 @@ function RegistrationStatus({
           <span className="text-[17px] font-bold">{registration.competition.name}</span>
         </div>
         <Badge tone={active ? "green" : registration.status === "REJECTED" ? "red" : "amber"}>
-          {registrationStatusLabel[registration.status]} · {registrationTypeLabel[registration.registrationType]}
+          {registrationStatusText(registration)} · {registrationTypeLabel[registration.registrationType]}
         </Badge>
       </div>
       <div className="flex flex-col gap-2">
@@ -489,7 +490,8 @@ function RegistrationStatus({
 
 /** Ringkasan pembayaran dari tabel payments (bukan data contoh). */
 function PaymentLabel({ registration }: { registration: CurrentRegistration }) {
-  const { paidAmount, pendingCount, pendingAmount } = registration;
+  const { paidAmount, pendingCount, pendingAmount, verifyingCount, verifyingAmount } = registration;
+  const unpaidAmount = pendingAmount - verifyingAmount;
   return (
     <span className="flex flex-col items-end gap-0.5 text-right">
       {paidAmount > 0 ? (
@@ -505,9 +507,14 @@ function PaymentLabel({ registration }: { registration: CurrentRegistration }) {
           Belum dibayar
         </Link>
       ) : null}
-      {pendingCount > 0 && (
+      {pendingCount > verifyingCount && (
         <Link href="/pembayaran" className="text-xs font-bold text-warning hover:underline">
-          {formatRupiah(pendingAmount)} menunggu dibayar
+          {formatRupiah(unpaidAmount)} menunggu dibayar
+        </Link>
+      )}
+      {verifyingCount > 0 && (
+        <Link href="/pembayaran" className="text-xs font-bold text-warning hover:underline">
+          {formatRupiah(verifyingAmount)} sedang diverifikasi
         </Link>
       )}
     </span>

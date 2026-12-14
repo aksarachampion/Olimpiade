@@ -7,6 +7,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   if (!STAFF_ROLES.includes(actor.role)) return Response.json({ error: { code: "FORBIDDEN", message: "Akses khusus admin." } }, { status: 403 });
 
   const { id } = await context.params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return Response.json({ error: { code: "NOT_FOUND", message: "Bukti tidak ditemukan." } }, { status: 404 });
   const submission = await db.registrationRequirementSubmission.findUnique({
     where: { id },
     include: {

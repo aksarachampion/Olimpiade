@@ -529,14 +529,13 @@ export function RegistrationWizard({
     </div>
   );
   const headingRef = useRef<HTMLDivElement>(null);
-  const firstRender = useRef(true);
+  const shownStep = useRef(step);
 
   // Pindahkan fokus ke awal panel saat langkah berganti (pembaca layar & HP).
+  // Dibandingkan dengan langkah sebelumnya (bukan flag render pertama) agar aman di StrictMode.
   useEffect(() => {
-    if (firstRender.current) {
-      firstRender.current = false;
-      return;
-    }
+    if (shownStep.current === step) return;
+    shownStep.current = step;
     headingRef.current?.focus();
     headingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [step]);
@@ -593,7 +592,7 @@ export function RegistrationWizard({
                       Jenjang {levelLabel} · {isFree ? `Jalur Gratis · maks. ${MAX_FREE} mapel` : `Jalur VIP · maks. ${MAX} mapel`}
                     </span>
                   </div>
-                  <Badge tone={full ? "lime" : "blue"} className="px-3.5 py-2 text-sm text-brand-navy">
+                  <Badge tone={full ? "lime" : "blue"} className="px-3.5 py-2 text-sm">
                     <span aria-live="polite">
                       {picked.length} / {limit} dipilih
                     </span>
@@ -716,7 +715,7 @@ export function RegistrationWizard({
                     }}
                     disabled={!freeConfig}
                     title="Gratis"
-                    price={!freeConfig ? "—" : picked.length === 0 ? "Pilih mapel" : formatRupiah(freeAmount)}
+                    price={!freeConfig ? "—" : formatRupiah(freeAmount)}
                     desc={`${MAX_FREE} mapel. Syarat: follow Instagram, unggah twibbon, tag 5 teman di komentar, bagikan poster ke Story, dan share ke 3 grup. Aktif setelah ditinjau panitia.`}
                   />
                   <TypeOption
@@ -724,9 +723,9 @@ export function RegistrationWizard({
                     onSelect={() => setType("VIP")}
                     disabled={!freeConfig}
                     title="VIP"
-                    price={!freeConfig ? "—" : picked.length === 0 ? "Pilih mapel" : formatRupiah(vip.total)}
+                    price={!freeConfig ? "—" : picked.length === 0 ? `Mulai ${formatRupiah(PRICING.vipPrice)}` : formatRupiah(vip.total)}
                     badge="Aktif setelah lunas"
-                    desc={`Untuk ${picked.length} mapel. Bayar dengan QRIS, aktif otomatis setelah lunas.`}
+                    desc={`${picked.length > 0 ? `Untuk ${picked.length} mapel. ` : freeConfig ? `Hingga ${MAX} mapel. ` : ""}Bayar dengan QRIS, aktif setelah pembayaran diverifikasi panitia.`}
                   />
                 </div>
                 {effType === "FREE" && freeConfig && !freeConfig.freeEnabled && (

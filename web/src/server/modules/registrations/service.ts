@@ -256,6 +256,8 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
         : data.priceAmount > BigInt(0)
           ? `Syarat pendaftaran Gratis ${c.name} sedang diperiksa. Selesaikan juga pembayaran mapel tambahan agar pendaftaran aktif.`
           : `Syarat pendaftaran Gratis ${c.name} sedang diperiksa panitia.`,
+      // Ada tagihan (VIP / mapel tambahan): arahkan ke halaman Pembayaran, bukan Kompetisi Saya.
+      isVip || data.priceAmount > BigInt(0) ? { linkUrl: "/pembayaran" } : {},
     );
     return reg;
   });

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Card } from "@/components/ui/primitives";
 import { formatNumber } from "@/lib/sample-data";
+import { readJson } from "@/lib/read-json";
 
 type EventTotal = { id: string; name: string; eventStartAt: string | null; total: number };
 
@@ -20,7 +21,7 @@ export function EventRegistrationChart() {
 
   const load = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch("/api/admin/dashboard/event-registrations", { cache: "no-store", signal });
-    const body = await response.json();
+    const body = await readJson<{ events: EventTotal[] }>(response);
     if (!response.ok) throw new Error(body.error?.message ?? "Data pendaftar per event gagal dimuat.");
     setEvents(body.events);
     setError("");

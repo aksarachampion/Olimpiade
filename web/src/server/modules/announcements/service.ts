@@ -68,6 +68,8 @@ export async function publishAnnouncement(actor: Actor, id: string) {
 
 export async function archiveAnnouncement(actor: Actor, id: string, remove = false) {
   return db.$transaction(async (tx) => {
+    const current = await tx.announcement.findFirst({ where: { id, deletedAt: null }, select: { id: true } });
+    if (!current) throw notFound("Pengumuman");
     const row = await tx.announcement.update({ where: { id }, data: remove ? { deletedAt: new Date() } : { status: "ARCHIVED" } });
     await writeAudit(tx, { actor, action: remove ? "ANNOUNCEMENT.DELETE" : "ANNOUNCEMENT.ARCHIVE", entityType: "announcements", entityId: id });
     return row;

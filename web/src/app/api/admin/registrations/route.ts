@@ -4,6 +4,7 @@ import { getCurrentActor, STAFF_ROLES } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { errorResponse } from "@/server/lib/errors";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const querySchema = z.object({ type: z.enum(["FREE", "VIP"]), q: z.string().trim().max(100).optional() });
 
 export async function GET(request: NextRequest) {
@@ -25,7 +26,8 @@ export async function GET(request: NextRequest) {
         { fullNameSnapshot: { contains: filter.q, mode: "insensitive" as const } },
         { schoolNameSnapshot: { contains: filter.q, mode: "insensitive" as const } },
         { user: { email: { contains: filter.q, mode: "insensitive" as const } } },
-        { id: filter.q },
+        // Kolom id bertipe UUID: kata kunci biasa membuat query gagal (500), jadi hanya dicocokkan bila formatnya UUID.
+        ...(UUID.test(filter.q) ? [{ id: filter.q }] : []),
       ] } : {}),
     };
     const [total, pendingCount, registrations] = await db.$transaction([

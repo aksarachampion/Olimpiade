@@ -1,17 +1,18 @@
 import { pesertaNavFlat } from "./navigation";
-import { mySubjects } from "./sample-data";
 
-// DEMO: indeks pencarian statis (menu + mapel). Produksi: pencarian lewat API.
+// Indeks pencarian statis (menu + pintasan umum). Tanpa data contoh: nama event, mapel, dan jadwal
+// asli ada di halaman masing-masing (data contoh sebelumnya menampilkan jadwal yang tidak sesuai).
 export type SearchItem = { label: string; hint: string; href: string };
 
 export const searchIndex: SearchItem[] = [
   ...pesertaNavFlat.map((n) => ({ label: n.label, hint: "Menu", href: n.href })),
-  { label: "Aksara Champion Desember 2026", hint: "Event", href: "/event" },
+  { label: "Event yang sedang dibuka", hint: "Event", href: "/event" },
   { label: "Pendaftaran event", hint: "Event", href: "/event/daftar" },
   { label: "Buku panduan event", hint: "Event", href: "/event" },
   { label: "Aturan & panduan ujian", hint: "Kompetisi Saya", href: "/kompetisi#panduan" },
   { label: "Unduh sertifikat", hint: "Hasil", href: "/sertifikat" },
-  ...mySubjects.map((s) => ({ label: s.name, hint: `Mapel · ${s.when}`, href: "/kompetisi" })),
+  { label: "Jadwal ujian & mapel saya", hint: "Kompetisi Saya · mapel", href: "/kompetisi" },
+  { label: "Bayar tagihan / unggah bukti", hint: "Pembayaran · QRIS", href: "/pembayaran" },
 ];
 
 export function searchItems(query: string, limit = 6) {

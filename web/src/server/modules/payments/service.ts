@@ -592,7 +592,8 @@ export async function listPaymentsAdmin(raw: unknown) {
           OR: [
             { reference: { contains: f.q, mode: "insensitive" } },
             { invoiceNumber: { contains: f.q, mode: "insensitive" } },
-            { id: f.q },
+            // id bertipe UUID: hanya dicocokkan bila kata kunci berformat UUID (selain itu query gagal).
+            ...(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(f.q) ? [{ id: f.q }] : []),
             { registration: { fullNameSnapshot: { contains: f.q, mode: "insensitive" } } },
             { registration: { user: { email: { contains: f.q, mode: "insensitive" } } } },
           ],

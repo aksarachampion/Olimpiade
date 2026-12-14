@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AdminButton, AdminStat, SidePanel, StatusPill } from "@/components/admin/kit";
 import { PageHeader } from "@/components/layout/page-header";
 import { FilePicker } from "@/components/ui/file-picker";
+import { readJson } from "@/lib/read-json";
 
 type EvidenceStatus = "SUBMITTED" | "APPROVED" | "REJECTED";
 type EvidenceRow = {
@@ -108,7 +109,7 @@ export function EvidenceBenefitManager() {
   useEffect(() => {
     let alive = true;
     fetch("/api/admin/vip/material", { cache: "no-store" })
-      .then((response) => response.ok ? response.json() : null)
+      .then((response) => response.ok ? readJson<{ competitions: MaterialEvent[] }>(response) : null)
       .then((body) => {
         if (!alive || !body) return;
         setMaterialEvents(body.competitions);
@@ -129,7 +130,7 @@ export function EvidenceBenefitManager() {
     if (requirementId) params.set("requirementId", requirementId);
     fetch(`/api/admin/evidences?${params}`, { signal: controller.signal })
       .then(async (response) => {
-        const body = await response.json();
+        const body = await readJson<{ evidences: EvidenceRow[]; total: number; requirements: RequirementOption[]; competitions: CompetitionOption[] }>(response);
         if (!response.ok) throw new Error(body.error?.message ?? "Bukti gagal dimuat.");
         return body;
       })
@@ -156,7 +157,7 @@ export function EvidenceBenefitManager() {
     if (vipSearch.trim()) params.set("q", vipSearch.trim());
     fetch(`/api/admin/vip/early-registrants?${params}`)
       .then(async (response) => {
-        const body = await response.json();
+        const body = await readJson<{ rows: VipBenefit[]; total: number; totalVip: number; quota: number; remaining: number; competitions: MaterialEvent[] }>(response);
         if (!response.ok) throw new Error(body.error?.message ?? "Daftar benefit VIP gagal dimuat.");
         return body;
       })
@@ -174,7 +175,7 @@ export function EvidenceBenefitManager() {
     setError("");
     try {
       const response = await fetch(`/api/admin/evidences/${id}`);
-      const body = await response.json();
+      const body = await readJson<{ evidence: EvidenceDetail }>(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Detail bukti gagal dimuat.");
       setSelected(body.evidence);
       setDecisionNote(body.evidence.reviewNote ?? "");
@@ -203,7 +204,7 @@ export function EvidenceBenefitManager() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision, ...(decisionNote.trim() ? { note: decisionNote.trim() } : {}) }),
       });
-      const body = await response.json();
+      const body = await readJson(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Keputusan tidak tersimpan.");
       setReviewSuccess("Hasil verifikasi berhasil disimpan.");
       setSelected(null);
@@ -229,7 +230,7 @@ export function EvidenceBenefitManager() {
     form.set("file", materialFile);
     try {
       const response = await fetch("/api/admin/vip/material", { method: "POST", body: form });
-      const body = await response.json();
+      const body = await readJson<{ eligibleBenefitsUpdated: number }>(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Materi gagal diunggah.");
       setMaterialFile(null);
       setPickerKey((value) => value + 1);

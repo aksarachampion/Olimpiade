@@ -70,6 +70,7 @@ const draftError = (d: EventDraft) => {
   if (!d.registrationOpenAt || !d.registrationCloseAt || !d.eventStartAt || !d.eventEndAt) return "Lengkapi keempat tanggal.";
   if (d.registrationCloseAt <= d.registrationOpenAt) return "Pendaftaran ditutup harus setelah pendaftaran dibuka.";
   if (d.eventEndAt < d.eventStartAt) return "Event berakhir tidak boleh sebelum event dimulai.";
+  if (Number(d.maxSubjectsFree) < 5 || Number(d.maxSubjectsFree) > 20) return "Batas total mapel jalur Gratis harus 5–20.";
   return "";
 };
 
@@ -531,7 +532,7 @@ function EventFields({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
         <span className="text-[13px] font-semibold text-ink-muted uppercase tracking-wide">Harga & batas mapel</span>
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Harga VIP (Rp)" hint="Sudah termasuk 5 mapel">{(id) => <TextInput id={id} required type="number" min={0} step={1000} value={draft.vipPrice} onChange={(e) => set("vipPrice", e.target.value)} />}</Field>
-          <Field label="Batas total mapel jalur Gratis" hint="5 mapel pertama gratis; mapel ke-6 sampai batas ini +Rp10.000/mapel">{(id) => <TextInput id={id} required type="number" min={1} max={20} value={draft.maxSubjectsFree} onChange={(e) => set("maxSubjectsFree", Number(e.target.value))} />}</Field>
+          <Field label="Batas total mapel jalur Gratis" hint="5 mapel pertama gratis; mapel ke-6 sampai batas ini +Rp10.000/mapel">{(id) => <TextInput id={id} required type="number" min={5} max={20} value={draft.maxSubjectsFree} onChange={(e) => set("maxSubjectsFree", Number(e.target.value))} />}</Field>
           <Field label="Batas total mapel VIP" hint="Paket VIP sudah termasuk 5 mapel; tambahan +Rp10.000/mapel">{(id) => <TextInput id={id} required type="number" min={1} max={20} value={draft.maxSubjectsVip} onChange={(e) => set("maxSubjectsVip", Number(e.target.value))} />}</Field>
         </div>
       </div>

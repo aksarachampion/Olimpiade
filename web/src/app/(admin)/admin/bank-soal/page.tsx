@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { NotConnected } from "@/components/admin/not-connected";
+import { BankManager } from "./bank-manager";
 
 export const metadata: Metadata = { title: "Bank Soal" };
 
-/** UI-ADM-09 — Question Bank. Tampilan lama (bank-soal-client.tsx, data contoh) belum disambungkan ke modul questions. */
+/** UI-ADM-09 — Bank Soal: tulis, impor CSV, tinjau, setujui, anulir soal (data asli dari modul questions). */
 export default function BankSoalPage() {
-  return <NotConnected title="Bank Soal" what="Bank soal untuk penyusun belum disambungkan ke data soal di server." />;
+  return <BankManager />;
 }

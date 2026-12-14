@@ -1,640 +1,369 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import {
-  AdminButton,
-  AdminStat,
-  ConfirmDialog,
-  DataTable,
-  Field,
-  RowAction,
-  Segmented,
-  SelectInput,
-  SidePanel,
-  StatusPill,
-  TextInput,
-  fmtDate,
-  useToast,
-  type Column,
-} from "@/components/admin/kit";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { AdminButton, AdminStat, DataTable, SelectInput, StatusPill, fmtDate, rupiah, useToast, type Column } from "@/components/admin/kit";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
-import { Card, Note, cx } from "@/components/ui/primitives";
-import {
-  EVENTS,
-  EVENT_LABEL,
-  LEVELS,
-  LINK_TTL_HOURS,
-  REPORTS,
-  REPORT_LABEL,
-  buildReport,
-  exportJobs,
-  toCsv,
-  type ExportFormat,
-  type ExportJob,
-  type JobStatus,
-  type ReportType,
-} from "@/lib/sample/admin-data/laporan";
+import { Card, Note, ProgressBar } from "@/components/ui/primitives";
+import { readJson } from "@/lib/read-json";
 
-/** "Sekarang" demo untuk kolom kedaluwarsa (WIB). */
-const DEMO_NOW = "2026-12-10T09:30:00+07:00";
+/* ---------- Tipe data dari /api/admin/reports ---------- */
 
-const toWib = (ms: number) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 19) + "+07:00";
+type RegType = "FREE" | "VIP";
+type SubjectRow = {
+  id: string;
+  event: string;
+  subject: string;
+  level: string;
+  status: string;
+  windowStartAt: string;
+  active: number;
+  registered: number;
+};
+type Report = {
+  competition: { id: string; name: string; slug: string } | null;
+  competitions: { id: string; name: string; status: string }[];
+  participants: { accounts: number; registered: number; active: number };
+  registrations: { type: RegType; status: string; count: number }[];
+  perLevel: { level: string; free: number; vip: number }[];
+  revenue: { paidAmount: string; feeAmount: string; paidCount: number; byPurpose: { purpose: string; amount: string; count: number }[] };
+  pending: { paymentVerification: number; paymentVerificationAmount: string; paymentUnpaid: number; registrationReview: number; expiryCases: number };
+  subjects: SubjectRow[];
+  exports: { resultsAvailable: boolean; publishedRankings: number };
+};
 
-function downloadText(filename: string, content: string) {
-  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(a.href);
+type ExportKind = "peserta" | "pendaftaran" | "pembayaran" | "hasil";
+
+const REG_STATUS_ORDER = ["ACTIVE", "PENDING_REVIEW", "AWAITING_PAYMENT", "DRAFT", "REJECTED", "CANCELLED"] as const;
+const REG_STATUS_LABEL: Record<string, string> = {
+  ACTIVE: "Aktif",
+  PENDING_REVIEW: "Menunggu tinjauan",
+  AWAITING_PAYMENT: "Menunggu bayar",
+  DRAFT: "Draf",
+  REJECTED: "Ditolak",
+  CANCELLED: "Dibatalkan",
+};
+const SUBJECT_STATUS_LABEL: Record<string, string> = {
+  SCHEDULED: "Terjadwal",
+  ONGOING: "Berlangsung",
+  CLOSED: "Selesai",
+  SCORED: "Sudah dinilai",
+  RANKED: "Sudah diranking",
+  PUBLISHED: "Diumumkan",
+};
+const PURPOSE_LABEL: Record<string, string> = { REGISTRATION: "Pendaftaran VIP", SUBJECT_ADDON: "Tambah mapel" };
+
+const n = (v: number) => v.toLocaleString("id-ID");
+const money = (v: string | number) => rupiah(Number(v));
+
+/** Nama file dari header Content-Disposition (fallback: nama umum). */
+function fileNameFrom(res: Response, fallback: string) {
+  const m = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") ?? "");
+  return m?.[1] ?? fallback;
 }
-
-const fileName = (j: Pick<ExportJob, "type" | "eventId" | "id">) =>
-  `laporan-${j.type.toLowerCase()}-${j.eventId.toLowerCase()}-${j.id.toLowerCase()}.csv`;
-
-type Tab = "all" | "active" | "DONE" | "FAILED" | "EXPIRED";
-
-const levelLabel = (l: string) => l || "Semua jenjang";
 
 export function LaporanClient() {
   const toast = useToast();
-  const [jobs, setJobs] = useState<ExportJob[]>(exportJobs);
-  const [type, setType] = useState<ReportType>("REGISTRATIONS");
-  const [eventId, setEventId] = useState(EVENTS[0].id);
-  const [level, setLevel] = useState("");
-  const [from, setFrom] = useState("2026-11-01");
-  const [to, setTo] = useState("2026-12-31");
-  const [format, setFormat] = useState<ExportFormat>("XLSX");
-  const [tab, setTab] = useState<Tab>("all");
-  const [detailId, setDetailId] = useState<string | null>(null);
-  const [preview, setPreview] = useState(false);
-  const [cancelId, setCancelId] = useState<string | null>(null);
+  const [competitionId, setCompetitionId] = useState("");
+  const [report, setReport] = useState<Report | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState<ExportKind | null>(null);
 
-  const seq = useRef(261);
-  const timers = useRef<number[]>([]);
-  const formRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const list = timers.current;
-    return () => list.forEach((t) => window.clearTimeout(t));
+  const load = useCallback(async (id: string) => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/admin/reports${id ? `?competitionId=${encodeURIComponent(id)}` : ""}`, { cache: "no-store" });
+      const data = await readJson<Report>(res);
+      if (!res.ok || data.error) throw new Error(data.error?.message || `Permintaan gagal (HTTP ${res.status}).`);
+      setReport(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Terjadi kesalahan. Coba lagi.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const def = REPORTS.find((r) => r.type === type)!;
-  const detail = jobs.find((j) => j.id === detailId) ?? null;
-  const rangeInvalid = from > to;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- memuat laporan dari server saat filter berubah
+    void load(competitionId);
+  }, [load, competitionId]);
 
-  /** Pindahkan status hanya bila status saat ini sesuai (job bisa dibatalkan di tengah jalan). */
-  const transition = (id: string, expect: JobStatus, patch: (j: ExportJob) => Partial<ExportJob>) =>
-    setJobs((l) => l.map((j) => (j.id === id && j.status === expect ? { ...j, ...patch(j) } : j)));
-
-  const runJob = (job: ExportJob) => {
-    const t1 = window.setTimeout(() => transition(job.id, "QUEUED", () => ({ status: "RUNNING" })), 1200);
-    const t2 = window.setTimeout(() => {
-      const ev = EVENTS.find((e) => e.id === job.eventId);
-      const finishedAt = toWib(Date.now());
-      if (job.type === "RANKING" && ev && !ev.ranked) {
-        transition(job.id, "RUNNING", () => ({
-          status: "FAILED",
-          finishedAt,
-          error: "Ranking belum dihitung untuk event ini (ujian 27–29 Des 2026).",
-        }));
-        toast(`${job.id} gagal: ranking belum dihitung`, "danger");
-        return;
+  const download = async (kind: ExportKind) => {
+    setDownloading(kind);
+    try {
+      const res = await fetch(`/api/admin/reports/export/${kind}${competitionId ? `?competitionId=${encodeURIComponent(competitionId)}` : ""}`, { cache: "no-store" });
+      if (!res.ok) {
+        const data = await readJson(res);
+        throw new Error(data.error?.message || `Ekspor gagal (HTTP ${res.status}).`);
       }
-      const rows = buildReport(job.type, job.eventId, job.level).rows.length;
-      transition(job.id, "RUNNING", (j) => ({
-        status: "DONE",
-        rows,
-        sizeKb: Math.round(rows * (j.format === "XLSX" ? 0.09 : 0.14) * 10) / 10,
-        finishedAt,
-        expiresAt: toWib(Date.now() + LINK_TTL_HOURS * 3600_000),
-        error: undefined,
-      }));
-      toast(`Laporan ${REPORT_LABEL[job.type]} (${job.id}) siap diunduh`);
-    }, 3800);
-    timers.current.push(t1, t2);
-  };
-
-  const create = () => {
-    if (rangeInvalid) {
-      toast("Rentang tanggal tidak valid: tanggal awal melewati tanggal akhir", "danger");
-      return;
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fileNameFrom(res, `${kind}.csv`);
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast(`File ${a.download} diunduh`, "success");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Ekspor gagal. Coba lagi.", "danger");
+    } finally {
+      setDownloading(null);
     }
-    seq.current += 1;
-    const job: ExportJob = {
-      id: `EXP-${String(seq.current).padStart(4, "0")}`,
-      type,
-      format,
-      eventId,
-      level,
-      from,
-      to,
-      status: "QUEUED",
-      rows: 0,
-      sizeKb: 0,
-      requestedBy: "Artha Pratama",
-      createdAt: toWib(Date.now()),
-      finishedAt: null,
-      expiresAt: null,
-    };
-    setJobs((l) => [job, ...l]);
-    setTab("all");
-    runJob(job);
-    toast(
-      def.pii
-        ? `Job ${job.id} masuk antrean · ekspor berisi data pribadi, tercatat di audit log`
-        : `Job ${job.id} masuk antrean`,
-      "info",
-    );
   };
 
-  const retry = (j: ExportJob) => {
-    const fresh: ExportJob = { ...j, status: "QUEUED", error: undefined, createdAt: toWib(Date.now()), finishedAt: null, expiresAt: null };
-    setJobs((l) => l.map((x) => (x.id === j.id ? fresh : x)));
-    runJob(fresh);
-    toast(`${j.id} diulang dan masuk antrean`, "info");
-  };
+  const r = report;
+  const regCount = (type: RegType | null, status?: string) =>
+    (r?.registrations ?? []).filter((x) => (type ? x.type === type : true) && (status ? x.status === status : true)).reduce((s, x) => s + x.count, 0);
+  const totalReg = regCount(null);
+  const pendingTotal = r ? r.pending.paymentVerification + r.pending.registrationReview + r.pending.expiryCases : 0;
+  const levelMax = Math.max(1, ...(r?.perLevel ?? []).map((l) => l.free + l.vip));
+  const scope = r?.competition?.name ?? "Semua event";
 
-  const download = (j: ExportJob) => {
-    if (j.status === "EXPIRED") {
-      toast(`Tautan unduhan ${j.id} sudah kedaluwarsa (berlaku ${LINK_TTL_HOURS} jam). Buat ulang laporan.`, "warning");
-      return;
-    }
-    downloadText(fileName(j), toCsv(buildReport(j.type, j.eventId, j.level)));
-    toast(
-      j.format === "XLSX" ? `${j.id} diunduh (demo: format XLSX disajikan sebagai CSV)` : `${j.id} diunduh`,
-      j.format === "XLSX" ? "info" : "success",
-    );
-  };
-
-  const counts = {
-    active: jobs.filter((j) => j.status === "QUEUED" || j.status === "RUNNING").length,
-    DONE: jobs.filter((j) => j.status === "DONE").length,
-    FAILED: jobs.filter((j) => j.status === "FAILED").length,
-    EXPIRED: jobs.filter((j) => j.status === "EXPIRED").length,
-  };
-  const rowsExported = jobs.filter((j) => j.status === "DONE" || j.status === "EXPIRED").reduce((s, j) => s + j.rows, 0);
-
-  const visible = jobs.filter((j) =>
-    tab === "all" ? true : tab === "active" ? j.status === "QUEUED" || j.status === "RUNNING" : j.status === tab,
-  );
-
-  const columns: Column<ExportJob>[] = [
-    {
-      key: "type",
-      header: "Laporan",
-      sortable: true,
-      value: (j) => REPORT_LABEL[j.type],
-      render: (j) => (
-        <span className="flex flex-col">
-          <span className="font-medium">{REPORT_LABEL[j.type]}</span>
-          <span className="text-xs text-ink-muted">
-            {j.id} · {j.format}
-          </span>
-        </span>
-      ),
-    },
-    {
-      key: "event",
-      header: "Event & filter",
-      value: (j) => `${EVENT_LABEL[j.eventId]} · ${levelLabel(j.level)}`,
-      render: (j) => (
-        <span className="flex flex-col">
-          <span>{EVENT_LABEL[j.eventId]}</span>
-          <span className="text-xs text-ink-muted">
-            {levelLabel(j.level)} · {fmtDate(`${j.from}T00:00:00+07:00`)} – {fmtDate(`${j.to}T00:00:00+07:00`)}
-          </span>
-        </span>
-      ),
-    },
+  const subjectColumns: Column<SubjectRow>[] = [
+    ...(competitionId ? [] : [{ key: "event", header: "Event", sortable: true, value: (s: SubjectRow) => s.event, render: (s: SubjectRow) => <span className="text-ink-muted">{s.event}</span> }]),
+    { key: "subject", header: "Mapel", sortable: true, value: (s) => s.subject, render: (s) => <span className="font-medium">{s.subject}</span> },
+    { key: "level", header: "Jenjang", sortable: true, value: (s) => s.level },
+    { key: "active", header: "Pendaftar aktif", align: "right", sortable: true, value: (s) => s.active, render: (s) => <span className="tabular font-semibold">{n(s.active)}</span> },
+    { key: "registered", header: "Semua pendaftar", align: "right", sortable: true, secondary: true, value: (s) => s.registered, render: (s) => <span className="tabular text-ink-muted">{n(s.registered)}</span> },
     {
       key: "status",
       header: "Status",
-      sortable: true,
-      render: (j) => (
-        <span className="inline-flex items-center gap-2">
-          <StatusPill status={j.status} />
-          {j.status === "RUNNING" && <span className="size-3.5 animate-spin rounded-full border-2 border-brand-blue border-t-transparent" />}
-        </span>
-      ),
-    },
-    {
-      key: "rows",
-      header: "Baris",
-      align: "right",
-      sortable: true,
-      render: (j) => <span className="tabular">{j.rows ? j.rows.toLocaleString("id-ID") : "—"}</span>,
-    },
-    { key: "requestedBy", header: "Diminta oleh", secondary: true },
-    {
-      key: "createdAt",
-      header: "Dibuat",
-      sortable: true,
-      render: (j) => <span className="tabular text-ink-muted">{fmtDate(j.createdAt, true)}</span>,
-    },
-    {
-      key: "expiresAt",
-      header: "Tautan berlaku s.d.",
       secondary: true,
-      value: (j) => j.expiresAt ?? "",
-      render: (j) =>
-        j.expiresAt ? (
-          <span className={cx("tabular", j.status === "EXPIRED" ? "text-ink-muted line-through" : "text-ink")}>
-            {fmtDate(j.expiresAt, true)}
-          </span>
-        ) : (
-          <span className="text-ink-muted">—</span>
-        ),
+      value: (s) => SUBJECT_STATUS_LABEL[s.status] ?? s.status,
+      render: (s) => <StatusPill status={s.status} label={SUBJECT_STATUS_LABEL[s.status] ?? s.status} />,
+    },
+    {
+      key: "start",
+      header: "Mulai",
+      sortable: true,
+      secondary: true,
+      sortValue: (s) => Date.parse(s.windowStartAt),
+      value: (s) => fmtDate(s.windowStartAt, true),
+      render: (s) => <span className="text-ink-muted">{fmtDate(s.windowStartAt, true)}</span>,
     },
   ];
 
-  const rowActions = (j: ExportJob) => (
-    <>
-      {j.status === "DONE" && <RowAction icon="download" label={`Unduh ${j.id}`} onClick={() => download(j)} />}
-      {j.status === "FAILED" && <RowAction icon="refresh" label={`Ulangi ${j.id}`} onClick={() => retry(j)} />}
-      {j.status === "EXPIRED" && <RowAction icon="refresh" label={`Buat ulang ${j.id}`} onClick={() => retry(j)} />}
-      {(j.status === "QUEUED" || j.status === "RUNNING") && (
-        <RowAction icon="close" tone="danger" label={`Batalkan ${j.id}`} onClick={() => setCancelId(j.id)} />
-      )}
-      <RowAction icon="eye" label={`Detail ${j.id}`} onClick={() => setDetailId(j.id)} />
-    </>
-  );
-
-  const previewTable = buildReport(type, eventId, level);
-  const detailTable = detail?.status === "DONE" ? buildReport(detail.type, detail.eventId, detail.level) : null;
+  const exportsList: { kind: ExportKind; title: string; text: string; icon: "user" | "clipboard" | "card" | "medal"; disabled?: string }[] = [
+    { kind: "peserta", title: "Peserta", text: competitionId ? "Akun peserta yang mendaftar event ini, lengkap dengan profil & kontak." : "Semua akun peserta, lengkap dengan profil, kontak, dan ringkasan pendaftaran.", icon: "user" },
+    { kind: "pendaftaran", title: "Pendaftaran", text: "Satu baris per pendaftaran: jalur, status, jenjang, dan daftar mapel yang dipilih.", icon: "clipboard" },
+    { kind: "pembayaran", title: "Pembayaran", text: "Semua tagihan (invoice, jumlah, status, metode verifikasi, waktu bayar).", icon: "card" },
+    {
+      kind: "hasil",
+      title: "Hasil & peringkat",
+      text: "Peringkat dari ranking yang sudah diterbitkan, per mapel.",
+      icon: "medal",
+      disabled: r && !r.exports.resultsAvailable ? "Belum ada ranking yang diterbitkan untuk filter ini. Terbitkan ranking di menu Ranking terlebih dahulu." : undefined,
+    },
+  ];
 
   return (
     <>
-      <PageHeader
-        title="Laporan & Ekspor"
-        subtitle="Buat laporan XLSX/CSV secara asinkron, lalu unduh dari riwayat job sebelum tautan kedaluwarsa."
-        showBack={false}
-      >
-        <AdminButton
-          icon="refresh"
-          onClick={() => toast(`Status job diperbarui · ${counts.active} job sedang diproses`, "info")}
-        >
-          Segarkan status
-        </AdminButton>
-        <AdminButton
-          variant="primary"
-          icon="plus"
-          onClick={() => {
-            formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-            formRef.current?.querySelector<HTMLButtonElement>("button[aria-pressed='true']")?.focus();
-          }}
-        >
-          Laporan baru
+      <PageHeader title="Laporan & Ekspor" subtitle="Ringkasan pendaftaran, pendapatan, dan mapel per event, serta unduhan CSV." showBack={false}>
+        <label className="flex items-center gap-2">
+          <span className="sr-only">Pilih event</span>
+          <SelectInput
+            value={competitionId}
+            onChange={(e) => setCompetitionId(e.target.value)}
+            options={[{ value: "", label: "Semua event" }, ...(r?.competitions ?? []).map((c) => ({ value: c.id, label: c.name }))]}
+            className="h-11 w-[min(320px,80vw)]"
+          />
+        </label>
+        <AdminButton icon="refresh" onClick={() => void load(competitionId)} disabled={loading}>
+          Muat ulang
         </AdminButton>
       </PageHeader>
 
-      <section aria-label="Ringkasan ekspor" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <AdminStat label="Total job ekspor" value={jobs.length} hint="Riwayat 45 hari terakhir" icon="layers" tone="blue" />
-        <AdminStat label="Sedang diproses" value={counts.active} hint="Antre & berjalan" icon="clock" tone="amber" />
-        <AdminStat label="Siap diunduh" value={counts.DONE} hint={`Tautan berlaku ${LINK_TTL_HOURS} jam`} icon="download" tone="green" />
+      {error && (
+        <Note tone="warning">
+          Gagal memuat laporan: {error}{" "}
+          <button type="button" className="font-semibold underline" onClick={() => void load(competitionId)}>
+            Coba lagi
+          </button>
+        </Note>
+      )}
+
+      <section aria-label={`Ringkasan ${scope}`} aria-busy={loading} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <AdminStat
-          label="Baris diekspor"
-          value={rowsExported.toLocaleString("id-ID")}
-          hint={counts.FAILED ? `${counts.FAILED} job gagal perlu diulang` : "Tidak ada job gagal"}
+          label="Peserta terdaftar"
+          value={r ? n(r.participants.registered) : "…"}
+          hint={r ? `${n(r.participants.active)} aktif · ${n(r.participants.accounts)} akun peserta` : undefined}
+          icon="user"
+          tone="blue"
+        />
+        <AdminStat
+          label="Pendaftaran"
+          value={r ? n(totalReg) : "…"}
+          hint={r ? `VIP ${n(regCount("VIP"))} · Gratis ${n(regCount("FREE"))}` : undefined}
           icon="clipboard"
-          tone={counts.FAILED ? "red" : "navy"}
+          tone="lime"
+        />
+        <AdminStat label="Pendapatan (lunas)" value={r ? money(r.revenue.paidAmount) : "…"} hint={r ? `${n(r.revenue.paidCount)} pembayaran lunas` : undefined} icon="card" tone="green" />
+        <AdminStat
+          label="Menunggu tindakan"
+          value={r ? n(pendingTotal) : "…"}
+          hint="Verifikasi bayar & tinjauan"
+          icon="clock"
+          tone={pendingTotal ? "amber" : "green"}
+          href={r && r.pending.paymentVerification ? "/admin/pembayaran" : r && r.pending.registrationReview ? "/admin/pendaftaran" : undefined}
         />
       </section>
 
-      {/* ---------------- Formulir laporan ---------------- */}
-      <div ref={formRef} className="scroll-mt-24">
-        <Card className="flex flex-col gap-6">
-          <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-semibold tracking-tight">Buat laporan</h2>
-            <p className="text-sm text-ink-muted">Pilih jenis laporan, atur filter, lalu buat job ekspor.</p>
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <Card className="flex flex-col gap-4">
+          <h2 className="text-lg font-semibold tracking-tight">Pendaftaran per jalur & status</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[360px] text-sm">
+              <thead>
+                <tr className="text-left text-xs text-ink-muted">
+                  <th scope="col" className="py-2 font-medium">Status</th>
+                  <th scope="col" className="py-2 text-right font-medium">Gratis</th>
+                  <th scope="col" className="py-2 text-right font-medium">VIP</th>
+                  <th scope="col" className="py-2 text-right font-medium">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {REG_STATUS_ORDER.map((s) => (
+                  <tr key={s} className="border-t border-line-soft">
+                    <th scope="row" className="py-2.5 text-left font-normal">
+                      <StatusPill status={s} label={REG_STATUS_LABEL[s]} />
+                    </th>
+                    <td className="tabular py-2.5 text-right">{r ? n(regCount("FREE", s)) : "…"}</td>
+                    <td className="tabular py-2.5 text-right">{r ? n(regCount("VIP", s)) : "…"}</td>
+                    <td className="tabular py-2.5 text-right font-semibold">{r ? n(regCount(null, s)) : "…"}</td>
+                  </tr>
+                ))}
+                <tr className="border-t border-line">
+                  <th scope="row" className="py-2.5 text-left font-semibold">Total</th>
+                  <td className="tabular py-2.5 text-right font-semibold">{r ? n(regCount("FREE")) : "…"}</td>
+                  <td className="tabular py-2.5 text-right font-semibold">{r ? n(regCount("VIP")) : "…"}</td>
+                  <td className="tabular py-2.5 text-right font-semibold">{r ? n(totalReg) : "…"}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
+        </Card>
 
-          <div role="group" aria-label="Jenis laporan" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {REPORTS.map((r) => {
-              const on = r.type === type;
-              return (
-                <button
-                  key={r.type}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => setType(r.type)}
-                  className={cx(
-                    "flex min-h-11 items-start gap-3 rounded-2xl border p-4 text-left transition",
-                    on ? "border-brand-navy bg-brand-navy text-white" : "border-line-soft bg-surface hover:border-line hover:bg-canvas",
-                  )}
-                >
-                  <span
-                    className={cx(
-                      "flex size-10 flex-none items-center justify-center rounded-xl",
-                      on ? "bg-white/15 text-brand-lime" : "bg-brand-blue-soft text-brand-blue-deep",
-                    )}
-                  >
-                    <Icon name={r.icon} size={18} />
-                  </span>
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="flex items-center gap-2 text-sm font-semibold">
-                      {r.label}
-                      {r.pii && (
-                        <span className={cx("rounded-full px-1.5 py-0.5 text-[10px] font-semibold", on ? "bg-white/20" : "bg-warning-soft text-warning")}>
-                          PII
-                        </span>
-                      )}
+        <Card className="flex flex-col gap-4">
+          <h2 className="text-lg font-semibold tracking-tight">Peserta aktif per jenjang</h2>
+          {r && r.perLevel.length === 0 ? (
+            <p className="text-sm text-ink-muted">Belum ada pendaftaran aktif.</p>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {(r?.perLevel ?? []).map((l) => (
+                <li key={l.level} className="flex flex-col gap-1.5">
+                  <span className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="font-medium">{l.level}</span>
+                    <span className="tabular text-ink-muted">
+                      <strong className="text-ink">{n(l.free + l.vip)}</strong> · VIP {n(l.vip)} · Gratis {n(l.free)}
                     </span>
-                    <span className={cx("text-xs leading-snug", on ? "text-white/75" : "text-ink-muted")}>{r.desc}</span>
                   </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Field label="Event">
-              {(id) => (
-                <SelectInput
-                  id={id}
-                  value={eventId}
-                  onChange={(e) => {
-                    setEventId(e.target.value);
-                    const ev = EVENTS.find((x) => x.id === e.target.value)!;
-                    const year = ev.id === "EVT-2612" ? ["2026-11-01", "2026-12-31"] : ev.id === "EVT-2610" ? ["2026-09-01", "2026-10-31"] : ["2026-07-01", "2026-08-31"];
-                    setFrom(year[0]);
-                    setTo(year[1]);
-                  }}
-                  options={EVENTS.map((e) => ({ value: e.id, label: e.label }))}
-                />
-              )}
-            </Field>
-            <Field label="Jenjang">
-              {(id) => (
-                <SelectInput
-                  id={id}
-                  value={level}
-                  onChange={(e) => setLevel(e.target.value)}
-                  options={[{ value: "", label: "Semua jenjang" }, ...LEVELS.map((l) => ({ value: l, label: l }))]}
-                />
-              )}
-            </Field>
-            <Field label="Dari tanggal">
-              {(id) => <TextInput id={id} type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-invalid={rangeInvalid} />}
-            </Field>
-            <Field label="Sampai tanggal" hint={rangeInvalid ? <span className="text-danger">Tanggal akhir harus setelah tanggal awal.</span> : undefined}>
-              {(id) => <TextInput id={id} type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-invalid={rangeInvalid} />}
-            </Field>
-          </div>
-
-          {def.pii && (
-            <Note tone="warning">
-              Laporan <strong>{def.label}</strong> berisi data pribadi peserta. Pembuatan dan pengunduhannya tercatat di audit log;
-              simpan berkas hanya di perangkat panitia.
-            </Note>
+                  <ProgressBar value={l.free + l.vip} max={levelMax} label={`Peserta aktif ${l.level}`} />
+                </li>
+              ))}
+            </ul>
           )}
-          {type === "RANKING" && !EVENTS.find((e) => e.id === eventId)?.ranked && (
-            <Note>
-              Ranking {EVENT_LABEL[eventId]} belum dihitung (ujian 27–29 Des 2026). Job akan gagal sampai ranking dihitung; spreadsheet
-              fallback diumumkan H+1 (WV-25).
-            </Note>
-          )}
+        </Card>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-5">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-sm text-ink-muted">Format</span>
-              <Segmented
-                id="laporan-format"
-                label="Format berkas"
-                value={format}
-                onChange={setFormat}
-                options={[
-                  { value: "XLSX", label: "XLSX" },
-                  { value: "CSV", label: "CSV" },
-                ]}
-              />
+        <Card className="flex flex-col gap-4">
+          <h2 className="text-lg font-semibold tracking-tight">Pendapatan</h2>
+          <div className="grid grid-cols-2 gap-2 text-sm">
+            <div className="rounded-2xl bg-canvas p-3">
+              <span className="block text-xs text-ink-muted">Total lunas</span>
+              <span className="tabular text-lg font-semibold">{r ? money(r.revenue.paidAmount) : "…"}</span>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <AdminButton icon="eye" onClick={() => setPreview(true)}>
-                Pratinjau
-              </AdminButton>
-              <AdminButton variant="primary" icon="download" onClick={create} disabled={rangeInvalid}>
-                Buat laporan
-              </AdminButton>
+            <div className="rounded-2xl bg-canvas p-3">
+              <span className="block text-xs text-ink-muted">Biaya layanan tercatat</span>
+              <span className="tabular text-lg font-semibold">{r ? money(r.revenue.feeAmount) : "…"}</span>
             </div>
+            {(r?.revenue.byPurpose ?? []).map((p) => (
+              <div key={p.purpose} className="rounded-2xl bg-canvas p-3">
+                <span className="block text-xs text-ink-muted">
+                  {PURPOSE_LABEL[p.purpose] ?? p.purpose} · {n(p.count)}×
+                </span>
+                <span className="tabular font-semibold">{money(p.amount)}</span>
+              </div>
+            ))}
           </div>
+          <p className="text-xs text-ink-muted">Hanya pembayaran berstatus Lunas. Pembayaran menunggu verifikasi tidak dihitung.</p>
+        </Card>
+
+        <Card className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold tracking-tight">Menunggu tindakan</h2>
+          {[
+            { label: "Bukti bayar menunggu verifikasi", value: r?.pending.paymentVerification, extra: r && r.pending.paymentVerification ? money(r.pending.paymentVerificationAmount) : null, href: "/admin/pembayaran" },
+            { label: "Kasus tagihan kedaluwarsa", value: r?.pending.expiryCases, extra: null, href: "/admin/pembayaran" },
+            { label: "Pendaftaran Gratis menunggu tinjauan", value: r?.pending.registrationReview, extra: null, href: "/admin/pendaftaran" },
+            { label: "Tagihan belum dibayar", value: r?.pending.paymentUnpaid, extra: null, href: "/admin/pembayaran" },
+          ].map((row) => (
+            <Link key={row.label} href={row.href} className="flex min-h-12 items-center justify-between gap-3 rounded-2xl bg-canvas px-4 py-2.5 text-sm transition hover:bg-line-soft">
+              <span className="flex flex-col">
+                <span>{row.label}</span>
+                {row.extra && <span className="text-xs text-ink-muted">Senilai {row.extra}</span>}
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="tabular font-semibold">{row.value === undefined ? "…" : n(row.value)}</span>
+                <Icon name="chevronRight" size={16} className="text-ink-muted" />
+              </span>
+            </Link>
+          ))}
         </Card>
       </div>
 
-      {/* ---------------- Riwayat job ---------------- */}
-      <section aria-label="Riwayat job ekspor" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold tracking-tight">Riwayat job ekspor</h2>
-          <Segmented
-            id="laporan-status"
-            label="Filter status job"
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: "all", label: "Semua", count: jobs.length },
-              { value: "active", label: "Diproses", count: counts.active },
-              { value: "DONE", label: "Selesai", count: counts.DONE },
-              { value: "FAILED", label: "Gagal", count: counts.FAILED },
-              { value: "EXPIRED", label: "Kedaluwarsa", count: counts.EXPIRED },
-            ]}
-          />
+      <section aria-label="Mapel & pendaftar" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-lg font-semibold tracking-tight">Mapel & jumlah pendaftar</h2>
+          <span className="text-xs text-ink-muted">Pendaftar aktif = pendaftaran berstatus Aktif. Semua pendaftar = tanpa yang ditolak/dibatalkan.</span>
         </div>
         <DataTable
-          rows={visible}
-          columns={columns}
-          getKey={(j) => j.id}
-          searchText={(j) => `${j.id} ${REPORT_LABEL[j.type]} ${EVENT_LABEL[j.eventId]} ${j.requestedBy} ${j.level}`}
-          searchPlaceholder="Cari ID job, jenis laporan, peminta…"
+          rows={r?.subjects ?? []}
+          columns={subjectColumns}
+          getKey={(s) => s.id}
+          searchText={(s) => `${s.event} ${s.subject} ${s.level}`}
+          searchPlaceholder="Cari mapel atau jenjang…"
           filters={[
-            { key: "type", label: "Jenis", options: REPORTS.map((r) => ({ value: r.type, label: r.label })), get: (j) => j.type },
-            { key: "event", label: "Event", options: EVENTS.map((e) => ({ value: e.id, label: e.label })), get: (j) => j.eventId },
-            { key: "format", label: "Format", options: [{ value: "XLSX", label: "XLSX" }, { value: "CSV", label: "CSV" }], get: (j) => j.format },
+            {
+              key: "level",
+              label: "Jenjang",
+              options: [...new Set((r?.subjects ?? []).map((s) => s.level))].map((l) => ({ value: l, label: l })),
+              get: (s) => s.level,
+            },
           ]}
-          emptyText={jobs.length === 0 ? "Belum ada laporan" : "Tidak ada job sesuai filter"}
-          rowActions={rowActions}
-          onRowClick={(j) => setDetailId(j.id)}
-          exportName="riwayat-job-ekspor"
+          pageSize={12}
+          emptyText={loading ? "Memuat mapel…" : "Belum ada mapel untuk filter ini"}
+          exportName={`mapel-pendaftar-${r?.competition?.slug ?? "semua-event"}`}
         />
-        <p className="text-xs text-ink-muted">
-          Data contoh — hari ini dianggap {fmtDate(DEMO_NOW, true)} WIB. Berkas unduhan berisi baris contoh yang dibangkitkan di browser.
-        </p>
       </section>
 
-      {/* ---------------- Pratinjau ---------------- */}
-      <SidePanel
-        open={preview}
-        onClose={() => setPreview(false)}
-        wide
-        title={`Pratinjau: ${def.label}`}
-        subtitle={`${EVENT_LABEL[eventId]} · ${levelLabel(level)} · ${previewTable.rows.length} baris contoh`}
-        footer={
-          <>
-            <AdminButton onClick={() => setPreview(false)}>Tutup</AdminButton>
-            <AdminButton
-              variant="primary"
-              icon="download"
-              disabled={rangeInvalid}
-              onClick={() => {
-                setPreview(false);
-                create();
-              }}
-            >
-              Buat laporan {format}
-            </AdminButton>
-          </>
-        }
-      >
-        <PreviewTable headers={previewTable.headers} rows={previewTable.rows.slice(0, 10)} />
-        <p className="mt-3 text-xs text-ink-muted">Menampilkan 10 baris pertama. Kolom dan urutan sama dengan berkas ekspor.</p>
-      </SidePanel>
-
-      {/* ---------------- Detail job ---------------- */}
-      <SidePanel
-        open={!!detail}
-        onClose={() => setDetailId(null)}
-        wide
-        title={detail ? `${REPORT_LABEL[detail.type]} · ${detail.id}` : ""}
-        subtitle={detail ? `Diminta oleh ${detail.requestedBy} · ${fmtDate(detail.createdAt, true)}` : undefined}
-        footer={
-          detail && (
-            <>
-              <AdminButton onClick={() => setDetailId(null)}>Tutup</AdminButton>
-              {detail.status === "DONE" && (
-                <AdminButton variant="primary" icon="download" onClick={() => download(detail)}>
-                  Unduh {detail.format}
-                </AdminButton>
-              )}
-              {(detail.status === "FAILED" || detail.status === "EXPIRED" || detail.status === "CANCELLED") && (
-                <AdminButton variant="primary" icon="refresh" onClick={() => retry(detail)}>
-                  {detail.status === "FAILED" ? "Ulangi job" : "Buat ulang"}
-                </AdminButton>
-              )}
-              {(detail.status === "QUEUED" || detail.status === "RUNNING") && (
-                <AdminButton variant="danger" icon="close" onClick={() => setCancelId(detail.id)}>
-                  Batalkan job
-                </AdminButton>
-              )}
-            </>
-          )
-        }
-      >
-        {detail && (
-          <div className="flex flex-col gap-5">
-            <JobProgress status={detail.status} />
-            {detail.error && (
-              <div className="flex items-start gap-3 rounded-2xl bg-danger-soft p-4 text-sm text-danger">
-                <Icon name="warning" size={18} className="mt-0.5 flex-none" />
-                <span>{detail.error}</span>
-              </div>
-            )}
-            <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-              {[
-                ["Event", EVENT_LABEL[detail.eventId]],
-                ["Jenjang", levelLabel(detail.level)],
-                ["Periode", `${fmtDate(`${detail.from}T00:00:00+07:00`)} – ${fmtDate(`${detail.to}T00:00:00+07:00`)}`],
-                ["Format", detail.format],
-                ["Jumlah baris", detail.rows ? detail.rows.toLocaleString("id-ID") : "—"],
-                ["Ukuran", detail.sizeKb ? `${detail.sizeKb.toLocaleString("id-ID")} KB` : "—"],
-                ["Selesai", detail.finishedAt ? fmtDate(detail.finishedAt, true) : "—"],
-                ["Tautan berlaku s.d.", detail.expiresAt ? fmtDate(detail.expiresAt, true) : "—"],
-              ].map(([k, v]) => (
-                <div key={k} className="flex flex-col gap-0.5">
-                  <dt className="text-xs text-ink-muted">{k}</dt>
-                  <dd className="font-medium">{v}</dd>
-                </div>
-              ))}
-            </dl>
-            {detail.status === "DONE" && (
-              <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-semibold">Pratinjau isi</h3>
-                {detailTable && <PreviewTable headers={detailTable.headers} rows={detailTable.rows.slice(0, 6)} />}
-              </div>
-            )}
-          </div>
-        )}
-      </SidePanel>
-
-      <ConfirmDialog
-        open={!!cancelId}
-        onClose={() => setCancelId(null)}
-        title={`Batalkan job ${cancelId ?? ""}?`}
-        text="Job yang dibatalkan tidak menghasilkan berkas. Anda dapat membuatnya ulang kapan saja."
-        confirmLabel="Batalkan job"
-        danger
-        onConfirm={() => {
-          const id = cancelId!;
-          setJobs((l) =>
-            l.map((j) => (j.id === id && (j.status === "QUEUED" || j.status === "RUNNING") ? { ...j, status: "CANCELLED", finishedAt: toWib(Date.now()) } : j)),
-          );
-          toast(`Job ${id} dibatalkan`, "warning");
-        }}
-      />
-    </>
-  );
-}
-
-function JobProgress({ status }: { status: JobStatus }) {
-  const steps: { key: string; label: string }[] = [
-    { key: "QUEUED", label: "Antre" },
-    { key: "RUNNING", label: "Diproses" },
-    { key: "DONE", label: "Selesai" },
-  ];
-  const idx = status === "QUEUED" ? 0 : status === "RUNNING" ? 1 : 2;
-  const bad = status === "FAILED" || status === "CANCELLED";
-  return (
-    <div className="flex flex-col gap-3 rounded-2xl bg-canvas p-4">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-medium">Status job</span>
-        <StatusPill status={status} />
-      </div>
-      <ol className="grid grid-cols-3 gap-2">
-        {steps.map((s, i) => {
-          const done = !bad && i <= idx;
-          return (
-            <li key={s.key} className="flex flex-col gap-1.5">
-              <span
-                className={cx(
-                  "h-1.5 rounded-full",
-                  bad && i === 2 ? "bg-danger" : done ? (i === idx && status === "RUNNING" ? "animate-pulse bg-brand-blue" : "bg-success") : "bg-line",
-                )}
-              />
-              <span className={cx("text-xs", done ? "text-ink" : "text-ink-muted")}>
-                {bad && i === 2 ? (status === "FAILED" ? "Gagal" : "Dibatalkan") : s.label}
+      <section aria-label="Ekspor CSV" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-lg font-semibold tracking-tight">Ekspor CSV</h2>
+          <span className="text-xs text-ink-muted">Cakupan: {scope}. File UTF-8, siap dibuka di Excel/Google Sheets. Setiap ekspor tercatat di audit log.</span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {exportsList.map((x) => (
+            <Card key={x.kind} className="flex flex-col gap-3">
+              <span className="flex size-11 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue-deep">
+                <Icon name={x.icon} size={20} />
               </span>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
-}
-
-function PreviewTable({ headers, rows }: { headers: string[]; rows: (string | number)[][] }) {
-  return (
-    <div className="overflow-x-auto rounded-2xl border border-line-soft">
-      <table className="w-full min-w-[560px] border-separate border-spacing-0 text-xs">
-        <thead>
-          <tr className="bg-canvas text-left text-ink-muted">
-            {headers.map((h) => (
-              <th key={h} scope="col" className="px-3 py-2.5 font-medium whitespace-nowrap">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>
-              {r.map((c, j) => (
-                <td key={j} className="border-t border-line-soft px-3 py-2 whitespace-nowrap">
-                  {c}
-                </td>
-              ))}
-            </tr>
+              <div className="flex flex-col gap-1">
+                <h3 className="font-semibold">{x.title}</h3>
+                <p className="text-sm leading-relaxed text-ink-muted">{x.text}</p>
+              </div>
+              {x.disabled && <p className="text-xs leading-relaxed text-warning">{x.disabled}</p>}
+              <AdminButton
+                icon="download"
+                className="mt-auto"
+                disabled={!r || Boolean(x.disabled) || downloading !== null}
+                onClick={() => void download(x.kind)}
+              >
+                {downloading === x.kind ? "Menyiapkan…" : "Unduh CSV"}
+              </AdminButton>
+            </Card>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </div>
+      </section>
+    </>
   );
 }

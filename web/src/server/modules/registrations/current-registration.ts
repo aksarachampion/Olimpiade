@@ -36,6 +36,9 @@ export async function getCurrentRegistration(userId: string, now = new Date()) {
     paidAmount: paid,
     pendingCount: pending.length,
     pendingAmount: pending.reduce((sum, p) => sum + Number(p.amount), 0),
+    /** Tagihan yang buktinya sudah dikirim dan sedang diperiksa panitia (bukan "belum dibayar"). */
+    verifyingCount: pending.filter((p) => p.status === "PENDING_VERIFICATION").length,
+    verifyingAmount: pending.filter((p) => p.status === "PENDING_VERIFICATION").reduce((sum, p) => sum + Number(p.amount), 0),
   };
 }
 
@@ -49,5 +52,11 @@ export const registrationStatusLabel: Record<CurrentRegistration["status"], stri
   REJECTED: "Perlu diperbaiki",
   CANCELLED: "Dibatalkan",
 };
+
+/** Label status untuk peserta: "menunggu pembayaran" diganti bila buktinya sudah dikirim. */
+export function registrationStatusText(registration: Pick<CurrentRegistration, "status" | "verifyingCount">) {
+  if (registration.status === "AWAITING_PAYMENT" && registration.verifyingCount > 0) return "Pembayaran diverifikasi";
+  return registrationStatusLabel[registration.status];
+}
 
 export const registrationTypeLabel = { VIP: "VIP", FREE: "Gratis" } as const;
