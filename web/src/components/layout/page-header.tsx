@@ -356,9 +356,14 @@ export function AccountMenu({
           </div>
           <div className="flex flex-col pt-1.5">
             {variant === "admin" ? (
-              <MenuLink href="/admin" icon="home" onPick={() => setOpen(false)}>
-                Ringkasan
-              </MenuLink>
+              <>
+                <MenuLink href="/admin" icon="home" onPick={() => setOpen(false)}>
+                  Ringkasan
+                </MenuLink>
+                <MenuLink href="/admin/akun" icon="lock" onPick={() => setOpen(false)}>
+                  Akun saya
+                </MenuLink>
+              </>
             ) : (
               <>
                 <MenuLink

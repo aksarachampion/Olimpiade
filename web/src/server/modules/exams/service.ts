@@ -9,6 +9,7 @@ import { getSetting } from "@/server/lib/settings";
 import { awardPoints } from "@/server/modules/loyalty/service";
 import { notify } from "@/server/modules/notifications/service";
 import { scoreSession } from "@/server/modules/scoring/service";
+import { SESSION_REASON_MIN, planExtension, planReset } from "./session-policy";
 
 /**
  * M-09 Mesin ujian. Semua waktu memakai jam SERVER (WV-22), bukan jam browser.
@@ -280,24 +281,138 @@ export async function autoSubmitOverdue(now = new Date()) {
   return n;
 }
 
-/** UI-ADM-06 Perpanjang waktu satu sesi (DEC-34), wajib alasan. */
+function requireReason(reason: string) {
+  if (reason.trim().length < SESSION_REASON_MIN) throw new AppError("VALIDATION", `Alasan minimal ${SESSION_REASON_MIN} karakter.`);
+  return reason.trim();
+}
+
+/**
+ * UI-ADM-06 Perpanjang waktu satu sesi (DEC-34), wajib alasan.
+ * Batas: 1–60 menit per aksi, total 60 menit per sesi, dan deadline baru paling jauh
+ * 60 menit setelah akhir jendela (deadline normal tidak pernah melewati windowEndAt).
+ */
 export async function extendSession(actor: Actor, sessionId: string, minutes: number, reason: string) {
-  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) throw new AppError("VALIDATION", "Perpanjangan 1–60 menit.");
-  if (reason.trim().length < 10) throw new AppError("VALIDATION", "Alasan minimal 10 karakter.");
+  const why = requireReason(reason);
+  const grace = await getSetting("exam.grace_seconds");
+  return db.$transaction(async (tx) => {
+    const s = await tx.examSession.findUnique({ where: { id: sessionId }, include: { competitionSubject: { select: { windowEndAt: true } } } });
+    if (!s) throw notFound("Sesi ujian");
+    const plan = planExtension(s, s.competitionSubject.windowEndAt, minutes, new Date(), grace);
+    if (!plan.ok) throw new AppError(s.status === "IN_PROGRESS" ? "VALIDATION" : "INVALID_STATE", plan.message);
+    const deadlineAt = plan.value;
+    // Kondisi rowVersion mencegah dua perpanjangan bersamaan saling menimpa.
+    const res = await tx.examSession.updateMany({
+      where: { id: sessionId, status: "IN_PROGRESS", rowVersion: s.rowVersion },
+      data: { deadlineAt, extendedMinutes: { increment: minutes }, rowVersion: { increment: 1 } },
+    });
+    if (!res.count) throw new AppError("CONFLICT", "Sesi baru saja berubah. Muat ulang lalu coba lagi.");
+    await writeAudit(tx, {
+      actor,
+      action: "EXAM_SESSION.EXTEND",
+      entityType: "exam_sessions",
+      entityId: sessionId,
+      before: { deadlineAt: s.deadlineAt, extendedMinutes: s.extendedMinutes },
+      after: { deadlineAt, extendedMinutes: s.extendedMinutes + minutes, minutes },
+      reason: why,
+    });
+    return { id: sessionId, deadlineAt, extendedMinutes: s.extendedMinutes + minutes };
+  });
+}
+
+/**
+ * Buka kunci perangkat: kosongkan activeClientId agar peserta bisa melanjutkan dari perangkat baru.
+ * Jawaban & waktu tidak berubah. Perangkat yang pertama masuk lagi (startExam) menjadi perangkat aktif.
+ */
+export async function unlockSessionDevice(actor: Actor, sessionId: string, reason: string) {
+  const why = requireReason(reason);
   return db.$transaction(async (tx) => {
     const s = await tx.examSession.findUnique({ where: { id: sessionId } });
     if (!s) throw notFound("Sesi ujian");
-    if (s.status !== "IN_PROGRESS") throw invalidState("Sesi sudah selesai.");
-    const deadlineAt = new Date(s.deadlineAt.getTime() + minutes * 60_000);
-    const row = await tx.examSession.update({ where: { id: sessionId }, data: { deadlineAt, extendedMinutes: { increment: minutes }, rowVersion: { increment: 1 } } });
-    await writeAudit(tx, { actor, action: "EXAM.EXTEND", entityType: "exam_sessions", entityId: sessionId, before: { deadlineAt: s.deadlineAt }, after: { deadlineAt }, reason });
-    return row;
+    if (s.status !== "IN_PROGRESS") throw invalidState("Sesi sudah selesai; tidak ada perangkat yang perlu dibuka.");
+    if (!s.activeClientId) throw invalidState("Sesi ini tidak sedang terkunci ke perangkat mana pun.");
+    await tx.examSession.update({ where: { id: sessionId }, data: { activeClientId: null, rowVersion: { increment: 1 } } });
+    await writeAudit(tx, {
+      actor,
+      action: "EXAM_SESSION.UNLOCK",
+      entityType: "exam_sessions",
+      entityId: sessionId,
+      before: { activeClientId: s.activeClientId, clientMeta: s.clientMeta },
+      after: { activeClientId: null },
+      reason: why,
+    });
+    return { id: sessionId, unlocked: true };
+  });
+}
+
+/**
+ * Reset penuh sesi (aturan di planReset): jawaban dihapus, waktu dimulai ulang sekarang,
+ * perangkat dilepas. Baris sesi TIDAK dihapus (satu sesi per pendaftaran mapel; poin
+ * loyalitas & log aktivitas tetap terkait); hasil penilaian lama ditandai tidak berlaku
+ * (is_current=false) dan salinan jawaban lama disimpan di audit log.
+ */
+export async function resetSession(actor: Actor, sessionId: string, reason: string) {
+  const why = requireReason(reason);
+  return db.$transaction(async (tx) => {
+    const s = await tx.examSession.findUnique({
+      where: { id: sessionId },
+      include: {
+        competitionSubject: { select: { status: true, startCloseAt: true, windowEndAt: true, durationMinutes: true, packageStatus: true } },
+        answers: { select: { questionNumber: true, selectedOptionId: true, isFlagged: true, answeredAt: true }, orderBy: { questionNumber: "asc" } },
+        _count: { select: { rankings: true, results: true } },
+      },
+    });
+    if (!s) throw notFound("Sesi ujian");
+    const certificates = await tx.certificate.count({ where: { userId: s.userId, competitionSubjectId: s.competitionSubjectId } });
+    const now = new Date();
+    const plan = planReset(s, s.competitionSubject, { rankingResults: s._count.rankings, certificates }, now);
+    if (!plan.ok) throw invalidState(plan.message);
+
+    // Kunci baris sesi dulu (rowVersion) supaya autosave/submit yang bersamaan tidak lolos di tengah reset.
+    const res = await tx.examSession.updateMany({
+      where: { id: s.id, rowVersion: s.rowVersion },
+      data: {
+        status: "IN_PROGRESS",
+        startedAt: now,
+        deadlineAt: plan.value.deadlineAt,
+        extendedMinutes: 0,
+        submittedAt: null,
+        submitType: null,
+        activeClientId: null,
+        lastHeartbeatAt: null,
+        violationCount: 0,
+        rowVersion: { increment: 1 },
+      },
+    });
+    if (!res.count) throw new AppError("CONFLICT", "Sesi baru saja berubah. Muat ulang lalu coba lagi.");
+    await tx.examAnswer.deleteMany({ where: { examSessionId: s.id } });
+    await tx.examResult.updateMany({ where: { examSessionId: s.id, isCurrent: true }, data: { isCurrent: false } });
+    await writeAudit(tx, {
+      actor,
+      action: "EXAM_SESSION.RESET",
+      entityType: "exam_sessions",
+      entityId: s.id,
+      before: {
+        status: s.status,
+        startedAt: s.startedAt,
+        deadlineAt: s.deadlineAt,
+        extendedMinutes: s.extendedMinutes,
+        submittedAt: s.submittedAt,
+        submitType: s.submitType,
+        violationCount: s.violationCount,
+        activeClientId: s.activeClientId,
+        results: s._count.results,
+        answers: s.answers,
+      },
+      after: { status: "IN_PROGRESS", startedAt: now, deadlineAt: plan.value.deadlineAt, answers: 0 },
+      reason: why,
+    });
+    return { id: s.id, status: "IN_PROGRESS" as const, deadlineAt: plan.value.deadlineAt, clearedAnswers: s.answers.length };
   });
 }
 
 /** UI-ADM-06 Kirim paksa oleh panitia (mis. peserta melanggar), wajib alasan. */
 export async function forceSubmit(actor: Actor, sessionId: string, reason: string) {
-  if (reason.trim().length < 10) throw new AppError("VALIDATION", "Alasan minimal 10 karakter.");
+  requireReason(reason);
   const ok = await finalizeSubmission(sessionId, "ADMIN", new Date());
   if (!ok) throw invalidState("Sesi sudah selesai.");
   await db.$transaction((tx) => writeAudit(tx, { actor, action: "EXAM.FORCE_SUBMIT", entityType: "exam_sessions", entityId: sessionId, reason }));

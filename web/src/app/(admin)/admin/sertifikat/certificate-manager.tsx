@@ -5,11 +5,11 @@ import { useCallback, useEffect, useState } from "react";
 import { AdminButton, AdminStat, DataTable, RowAction, SidePanel, StatusPill, useToast, type Column } from "@/components/admin/kit";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
-import { Badge, Card, Note } from "@/components/ui/primitives";
+import { Badge, Note } from "@/components/ui/primitives";
 import type { MedalCategory } from "@/lib/medal";
 import { EventFilter, LoadError, MedalBadge, ReasonDialog, apiFetch, errorMessage, fmtDateTime, type Competition } from "../_hasil/shared";
+import { TemplateManager } from "./template-manager";
 
-type Template = { id: string; competitionId: string; type: "WINNER" | "PARTICIPATION"; name: string; backgroundFileKey: string; isActive: boolean; updatedAt: string };
 type SubjectRow = {
   id: string;
   eventId: string;
@@ -18,9 +18,8 @@ type SubjectRow = {
   level: string;
   publishedRun: null | { id: string; version: number; participantCount: number; publishedAt: string | null };
   counts: { eligible: number; issued: number; pending: number; revoked: number; missing: number; fromOldRun: number };
-  hasParticipationTemplate: boolean;
 };
-type Overview = { competitions: Competition[]; templates: Template[]; subjects: SubjectRow[] };
+type Overview = { competitions: Competition[]; subjects: SubjectRow[] };
 type CertRow = {
   id: string;
   number: string;
@@ -47,7 +46,6 @@ const verifyHref = (code: string) => `/verifikasi-sertifikat?kode=${encodeURICom
 
 function issueBlocker(s: SubjectRow) {
   if (!s.publishedRun) return "Ranking mapel ini belum dipublikasikan";
-  if (!s.hasParticipationTemplate) return "Event belum punya template sertifikat Partisipasi yang aktif";
   if (s.counts.missing === 0) return "Semua peserta sudah punya sertifikat aktif";
   return null;
 }
@@ -130,9 +128,6 @@ export function CertificateManager() {
     }
   }
 
-  const templatesFor = (competitionId: string) => (data?.templates ?? []).filter((t) => t.competitionId === competitionId);
-  const eventsShown = eventId ? (data?.competitions ?? []).filter((c) => c.id === eventId) : (data?.competitions ?? []).filter((c) => subjects.some((s) => s.eventId === c.id));
-
   const columns: Column<SubjectRow>[] = [
     {
       key: "subject",
@@ -182,7 +177,6 @@ export function CertificateManager() {
       render: (r) => (
         <span className="flex flex-wrap gap-1">
           {r.counts.fromOldRun > 0 && <Badge tone="amber">{r.counts.fromOldRun} dari ranking lama</Badge>}
-          {!r.hasParticipationTemplate && <Badge tone="red">Template belum ada</Badge>}
         </span>
       ),
     },
@@ -234,39 +228,7 @@ export function CertificateManager() {
         }}
       />
 
-      {data && eventsShown.length > 0 && (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold tracking-tight">Template sertifikat</h2>
-          <p className="-mt-2 text-sm text-ink-muted">Hanya dibaca. Template Pemenang dipakai untuk Gold/Silver/Bronze, Partisipasi untuk Peserta Aktif (dan cadangan bila template Pemenang tidak ada).</p>
-          <div className="grid gap-3 md:grid-cols-2">
-            {eventsShown.map((c) => {
-              const list = templatesFor(c.id);
-              return (
-                <Card key={c.id} className="flex flex-col gap-3">
-                  <span className="font-semibold">{c.name}</span>
-                  {list.length === 0 ? (
-                    <Note tone="warning">Belum ada template. Sertifikat tidak bisa diterbitkan sampai template Partisipasi dibuat.</Note>
-                  ) : (
-                    <ul className="flex flex-col gap-2">
-                      {list.map((t) => (
-                        <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-canvas px-4 py-2.5 text-sm">
-                          <span className="flex flex-col">
-                            <span className="font-medium">{t.name}</span>
-                            <span className="text-xs text-ink-muted">
-                              {typeLabel[t.type]} · {t.backgroundFileKey}
-                            </span>
-                          </span>
-                          <StatusPill status={t.isActive ? "ACTIVE" : "INACTIVE"} />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </Card>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      {data && <TemplateManager competitions={data.competitions} eventId={eventId} />}
 
       <SidePanel
         open={!!current}

@@ -86,6 +86,8 @@ export type AdminSessionDto = {
   connection: "ONLINE" | "UNSTABLE" | "OFFLINE";
   extraMinutes: number;
   device: string;
+  /** Sesi berjalan yang terikat ke satu perangkat (activeClientId terisi). */
+  deviceLocked: boolean;
   timeline: TimelineItem[];
 };
 
@@ -166,6 +168,7 @@ export async function getAdminExamOverview(now = new Date()) {
               lastHeartbeatAt: true,
               violationCount: true,
               extendedMinutes: true,
+              activeClientId: true,
               _count: { select: { answers: true } },
             },
           },
@@ -210,6 +213,7 @@ export async function getAdminExamOverview(now = new Date()) {
       city: "",
       device: "—",
       deviceChanges: 0,
+      deviceLocked: false,
       timeline: [] as TimelineItem[],
     };
     if (!s) {
@@ -248,6 +252,7 @@ export async function getAdminExamOverview(now = new Date()) {
       offline: offlineBy.get(s.id) ?? 0,
       connection,
       extraMinutes: s.extendedMinutes,
+      deviceLocked: s.status === "IN_PROGRESS" && !!s.activeClientId,
       timeline: [
         { at: hm(s.startedAt), text: "Mulai ujian", tone: "default" as Tone },
         ...(timelineBy.get(s.id) ?? []),

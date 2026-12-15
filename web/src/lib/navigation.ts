@@ -125,6 +125,8 @@ export const adminNavGroups: AdminNavGroup[] = [
       { href: "/admin/pengguna", label: "Pengguna Staf", icon: "shield", ui: "UI-ADM-03", superOnly: true },
       { href: "/admin/audit", label: "Audit Log", icon: "warning", ui: "UI-ADM-20", superOnly: true },
       { href: "/admin/pengaturan", label: "Pengaturan Sistem", icon: "settings", ui: "UI-ADM-21", superOnly: true },
+      // Semua staf (termasuk EXAMINER): ganti password sendiri.
+      { href: "/admin/akun", label: "Akun Saya", icon: "lock", ui: "UI-ADM-22" },
     ],
   },
 ];

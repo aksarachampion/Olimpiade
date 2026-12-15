@@ -27,6 +27,8 @@ export async function POST(request: Request, context: Ctx) {
 }
 
 /** Hapus (soft delete). */
-export async function DELETE(_request: Request, context: Ctx) {
+export async function DELETE(request: Request, context: Ctx) {
+  const origin = request.headers.get("origin");
+  if (!origin || origin !== new URL(request.url).origin) return Response.json({ error: { code: "FORBIDDEN", message: "Origin tidak valid." } }, { status: 403 });
   return adminRoute(STAFF_ROLES, async (actor) => ({ announcement: await archiveAnnouncement(actor, (await context.params).id, true) }));
 }

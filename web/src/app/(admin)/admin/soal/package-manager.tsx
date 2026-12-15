@@ -8,6 +8,7 @@ import { useSessionUser } from "@/components/layout/session-user";
 import { Icon } from "@/components/ui/icon";
 import { Note, ProgressBar, cx } from "@/components/ui/primitives";
 import { readJson } from "@/lib/read-json";
+import { adminQuestionMediaUrl } from "@/lib/question-media";
 import { DifficultyBadge } from "../bank-soal/bank-manager";
 import { DIFFICULTIES, DIFF_LABEL, DIFF_NEED, errorText, type ApiError, type Difficulty, type QuestionDto } from "../bank-soal/question-types";
 
@@ -70,6 +71,7 @@ export function PackageManager() {
   const toast = useToast();
   const me = useSessionUser();
   const canLock = me.role === "SUPER_ADMIN" || me.role === "ADMIN";
+  const canUnlock = me.role === "SUPER_ADMIN";
   const [events, setEvents] = useState<EventRow[]>([]);
   const [eventId, setEventId] = useState("");
   const [csId, setCsId] = useState("");
@@ -81,6 +83,7 @@ export function PackageManager() {
   const [pickFor, setPickFor] = useState<number | null>(null);
   const [pickQuery, setPickQuery] = useState("");
   const [lockOpen, setLockOpen] = useState(false);
+  const [unlockOpen, setUnlockOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
 
   const loadEvents = useCallback(async () => {
@@ -221,6 +224,20 @@ export function PackageManager() {
     }
   }
 
+  async function unlock(reason: string) {
+    if (!pkg) return;
+    setBusy("unlock");
+    try {
+      await send(`/api/admin/packages/${pkg.id}/unlock`, "POST", { reason });
+      toast("Kunci paket dibuka. Paket bisa diubah lagi; kunci kembali sebelum ujian dimulai.");
+      await Promise.all([loadPkg(pkg.id), loadEvents()]);
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : "Kunci paket gagal dibuka.", "danger");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function applyRules() {
     if (!pkg) return;
     setBusy("rules");
@@ -353,7 +370,16 @@ export function PackageManager() {
           </div>
 
           {locked ? (
-            <Note>Paket terkunci{pkg.lockedAt ? ` sejak ${fmtDate(pkg.lockedAt, true)}` : ""} dan hanya bisa dibaca. Perbaikan soal setelah ujian dilakukan lewat anulir di Bank Soal.</Note>
+            <Note>
+              <span className="flex flex-wrap items-center justify-between gap-3">
+                <span>Paket terkunci{pkg.lockedAt ? ` sejak ${fmtDate(pkg.lockedAt, true)}` : ""} dan hanya bisa dibaca. Perbaikan soal setelah ujian dilakukan lewat anulir di Bank Soal.</span>
+                {canUnlock && (
+                  <AdminButton icon="lock" disabled={busy !== ""} onClick={() => setUnlockOpen(true)}>
+                    {busy === "unlock" ? "Membuka…" : "Buka kunci"}
+                  </AdminButton>
+                )}
+              </span>
+            </Note>
           ) : pkg.rules.length === 0 ? (
             <Note tone="warning">
               <span className="flex flex-wrap items-center justify-between gap-3">
@@ -519,10 +545,22 @@ export function PackageManager() {
                 className={cx("flex flex-col gap-1.5 rounded-2xl border p-3 text-left transition hover:border-brand-blue", current ? "border-brand-blue bg-brand-blue-soft/40" : "border-line")}
               >
                 <span className="text-sm whitespace-pre-wrap">{q.content}</span>
+                {q.mediaFileKeys.length > 0 && (
+                  <span className="flex flex-wrap gap-2">
+                    {q.mediaFileKeys.map((key, i) => (
+                      // eslint-disable-next-line @next/next/no-img-element -- gambar privat dilayani route admin
+                      <img key={key} src={adminQuestionMediaUrl(key)} alt={`Gambar soal ${i + 1}`} loading="lazy" className="h-16 w-24 rounded-lg border border-line bg-canvas object-contain" />
+                    ))}
+                  </span>
+                )}
                 <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-muted">
                   {q.options.map((o) => (
-                    <span key={o.label} className={cx(o.isCorrect && "font-semibold text-success")}>
+                    <span key={o.label} className={cx("inline-flex items-center gap-1.5", o.isCorrect && "font-semibold text-success")}>
                       {o.label}. {o.content}
+                      {o.mediaFileKey && (
+                        // eslint-disable-next-line @next/next/no-img-element -- gambar privat dilayani route admin
+                        <img src={adminQuestionMediaUrl(o.mediaFileKey)} alt={`Gambar opsi ${o.label}`} loading="lazy" className="h-8 w-12 rounded border border-line bg-canvas object-contain" />
+                      )}
                     </span>
                   ))}
                 </span>
@@ -541,6 +579,16 @@ export function PackageManager() {
         confirmLabel="Kunci paket"
         requireReason
         onConfirm={(reason) => void lock(reason)}
+      />
+      <ConfirmDialog
+        open={unlockOpen}
+        onClose={() => setUnlockOpen(false)}
+        title="Buka kunci paket soal?"
+        text="Hanya bisa selama belum ada peserta yang memulai ujian mapel ini. Paket kembali bisa diubah dan peserta TIDAK bisa memulai ujian sampai paket dikunci lagi. Tindakan dicatat di audit log."
+        danger
+        confirmLabel="Buka kunci"
+        requireReason
+        onConfirm={(reason) => void unlock(reason)}
       />
       <ConfirmDialog
         open={clearOpen}

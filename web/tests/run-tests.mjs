@@ -15,3 +15,6 @@ import "./calendar-derive.test.mjs";
 import "./exam-clock.test.mjs";
 import "./question-csv.test.mjs";
 import "./temp-password.test.mjs";
+import "./question-media.test.mjs";
+import "./exam-admin-policy.test.mjs";
+import "./certificate-template.test.mjs";

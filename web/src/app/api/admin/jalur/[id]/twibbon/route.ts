@@ -43,7 +43,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 }
 
 /** Hapus bingkai event → peserta kembali memakai bingkai bawaan Aksara Champion. */
-export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const origin = request.headers.get("origin");
+  if (!origin || origin !== new URL(request.url).origin) return Response.json({ error: { code: "FORBIDDEN", message: "Origin tidak valid." } }, { status: 403 });
   const auth = await staff();
   if (auth.error) return auth.error;
   const { id } = await context.params;

@@ -4,6 +4,8 @@
  *
  * Kolom template: tingkat, soal, opsi_a … opsi_e, kunci, pembahasan.
  * Satu berkas = satu mapel-jenjang (dipilih di layar impor).
+ * CSV hanya memuat teks: gambar soal/opsi ditambahkan setelah impor lewat editor
+ * Bank Soal (lihat @/lib/question-media).
  */
 
 export type CsvDifficulty = "EASY" | "MEDIUM" | "HARD" | "VERY_HARD";

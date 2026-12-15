@@ -13,8 +13,10 @@ export type QuestionDto = {
   status: QuestionStatus;
   version: number;
   content: string;
+  /** Kunci gambar batang soal (lihat @/lib/question-media). */
+  mediaFileKeys: string[];
   explanation: string | null;
-  options: { label: string; content: string; isCorrect: boolean }[];
+  options: { label: string; content: string; isCorrect: boolean; mediaFileKey: string | null }[];
   isAnnulled: boolean;
   annulledReason: string | null;
   createdAt: string;

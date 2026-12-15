@@ -8,6 +8,7 @@ import { ButtonLink, cx } from "@/components/ui/primitives";
 import PaperConfetti, { type PaperConfettiHandle } from "@/components/reactbits/PaperConfetti";
 import { levelOf } from "@/lib/sample/ujian";
 import { readJson } from "@/lib/read-json";
+import { examQuestionMediaUrl, isQuestionMediaKey, mediaKeysOf } from "@/lib/question-media";
 import { formatClock, nextClientSeq, remainingSeconds, secondsUntil, serverOffsetMs } from "@/lib/exam-clock";
 
 /*
@@ -32,11 +33,12 @@ export type ExamEntry = {
   serverNow: string;
 };
 
-type ExamQuestion = { text: string; options: string[]; optionIds: string[] };
+/** images/optionImages: URL gambar soal & opsi (route peserta yang memeriksa sesi). */
+type ExamQuestion = { text: string; options: string[]; optionIds: string[]; images?: string[]; optionImages?: (string | null)[] };
 type PaperBody = {
   subject: string;
   session: { serverNow: string; deadlineAt: string };
-  questions: Array<{ number: number; content: string; options: Array<{ id: string; content: string }> }>;
+  questions: Array<{ number: number; content: string; media?: unknown; options: Array<{ id: string; content: string; mediaFileKey?: string | null }> }>;
   answers: Array<{ questionNumber: number; selectedOptionId: string | null; isFlagged: boolean }>;
 };
 export type ExamView = { subject: string; level: string; eventName: string; questions: ExamQuestion[] };
@@ -108,10 +110,12 @@ export function ExamRoom({ entry }: { entry: ExamEntry }) {
       const paperRes = await fetch(`/api/exam/sessions/${sessionId}/paper`, { cache: "no-store" });
       const paper = await readJson<PaperBody>(paperRes);
       if (!paperRes.ok) throw new Error(paper.error?.message ?? "Soal belum dapat dimuat.");
-      const questions: ExamQuestion[] = paper.questions.map((q: { content: string; options: Array<{ id: string; content: string }> }) => ({
+      const questions: ExamQuestion[] = paper.questions.map((q) => ({
         text: q.content,
         options: q.options.map((o) => o.content),
         optionIds: q.options.map((o) => o.id),
+        images: mediaKeysOf(q.media).map((key) => examQuestionMediaUrl(sessionId, key)),
+        optionImages: q.options.map((o) => (isQuestionMediaKey(o.mediaFileKey) ? examQuestionMediaUrl(sessionId, o.mediaFileKey) : null)),
       }));
       const answers: Record<number, number> = {};
       const flags: Record<number, boolean> = {};
@@ -541,6 +545,22 @@ function ExamRunning({
             {question.text}
           </p>
 
+          {question.images && question.images.length > 0 && (
+            <div className="flex max-w-[720px] flex-col gap-3">
+              {question.images.map((src, i) => (
+                // eslint-disable-next-line @next/next/no-img-element -- gambar privat dari route sesi ujian
+                <img
+                  key={src}
+                  src={src}
+                  alt={`Gambar soal ${cur}${question.images!.length > 1 ? ` (${i + 1})` : ""}`}
+                  loading={i === 0 ? "eager" : "lazy"}
+                  draggable={false}
+                  className="h-auto max-h-[60vh] w-auto max-w-full rounded-2xl border border-line bg-surface object-contain"
+                />
+              ))}
+            </div>
+          )}
+
           <div
             role="radiogroup"
             aria-labelledby="teks-soal"
@@ -576,9 +596,20 @@ function ExamRunning({
                   >
                     {key}
                   </span>
-                  <span>
-                    <span className="sr-only">Opsi {key}: </span>
-                    {label}
+                  <span className="flex min-w-0 flex-col gap-2">
+                    <span>
+                      <span className="sr-only">Opsi {key}: </span>
+                      {label}
+                    </span>
+                    {question.optionImages?.[i] && (
+                      // eslint-disable-next-line @next/next/no-img-element -- gambar privat dari route sesi ujian
+                      <img
+                        src={question.optionImages[i]!}
+                        alt={`Gambar opsi ${key} soal ${cur}`}
+                        draggable={false}
+                        className="h-auto max-h-48 w-auto max-w-full rounded-xl border border-line bg-surface object-contain"
+                      />
+                    )}
                   </span>
                 </label>
               );

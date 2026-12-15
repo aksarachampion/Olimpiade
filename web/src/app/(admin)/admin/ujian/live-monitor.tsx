@@ -18,6 +18,7 @@ import {
   type Column,
 } from "@/components/admin/kit";
 import { useSessionUser } from "@/components/layout/session-user";
+import { readJson } from "@/lib/read-json";
 import type { ExamSession } from "./exam-types";
 import { deadline, remaining } from "./exam-utils";
 import type { Sim } from "./exam-manager";
@@ -36,6 +37,25 @@ function SessionPill({ s }: { s: ExamSession }) {
 }
 
 type Minutes = "5" | "10" | "15" | "30";
+type SessionAction = "unlock" | "reset";
+
+/** Sama dengan SESSION_REASON_MIN di server (session-policy.ts). */
+const REASON_MIN = 10;
+
+const ACTION_TEXT: Record<SessionAction, { title: string; confirm: string; done: string; text: string }> = {
+  unlock: {
+    title: "Buka kunci perangkat",
+    confirm: "Buka kunci",
+    done: "Kunci perangkat dibuka untuk",
+    text: "Sesi dilepas dari perangkat yang macet. Jawaban dan sisa waktu tidak berubah; perangkat pertama yang masuk lagi ke ruang ujian menjadi perangkat aktif.",
+  },
+  reset: {
+    title: "Reset sesi ujian",
+    confirm: "Reset sesi",
+    done: "Sesi direset untuk",
+    text: "Semua jawaban sesi ini dihapus, hasil penilaian lama tidak berlaku, dan waktu ujian dimulai ulang SEKARANG dengan durasi penuh (tetap dibatasi akhir jendela). Hanya bisa sebelum batas mulai ujian lewat dan sebelum hasil masuk ranking/sertifikat. Salinan jawaban lama disimpan di audit log.",
+  },
+};
 
 export function LiveMonitor({
   sim,
@@ -58,11 +78,14 @@ export function LiveMonitor({
 }) {
   const toast = useToast();
   const user = useSessionUser();
-  const isSuper = user.role === "SUPER_ADMIN";
+  const canManage = user.role === "SUPER_ADMIN" || user.role === "ADMIN";
   const [detailId, setDetailId] = useState<string | null>(null);
   const [extend, setExtend] = useState<ExamSession[] | null>(null);
   const [minutes, setMinutes] = useState<Minutes>("10");
   const [reason, setReason] = useState("");
+  const [action, setAction] = useState<{ kind: SessionAction; session: ExamSession } | null>(null);
+  const [actionReason, setActionReason] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const monitorable = sim.windows.filter(
     (w) => w.windowStatus === "OPEN" || sim.sessions.some((s) => s.windowId === w.id),
@@ -110,8 +133,8 @@ export function LiveMonitor({
   const totalErr = series.reduce((n, p) => n + p.errors, 0);
 
   const askExtend = (list: ExamSession[]) => {
-    if (!isSuper) {
-      toast("Perpanjangan waktu hanya dapat dilakukan Super Admin", "warning");
+    if (!canManage) {
+      toast("Perpanjangan waktu hanya dapat dilakukan Super Admin atau Admin", "warning");
       return;
     }
     const eligible = list.filter((s) => s.status === "IN_PROGRESS");
@@ -137,8 +160,8 @@ export function LiveMonitor({
       });
       if (!res.ok) {
         failed.push(s.name);
-        const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-        lastError = body?.error?.message ?? lastError;
+        const body = await readJson(res);
+        lastError = body.error?.message ?? lastError;
       }
     }
     const ok = extend.length - failed.length;
@@ -150,6 +173,45 @@ export function LiveMonitor({
     }
     if (failed.length) toast(`Gagal memperpanjang ${failed.join(", ")}: ${lastError}`, "danger");
     setExtend(null);
+  };
+
+  const askAction = (kind: SessionAction, s: ExamSession) => {
+    if (!canManage) {
+      toast("Aksi sesi hanya dapat dilakukan Super Admin atau Admin", "warning");
+      return;
+    }
+    if (kind === "unlock" && !s.deviceLocked) {
+      toast(`Sesi ${s.name} tidak sedang terkunci ke perangkat`, "warning");
+      return;
+    }
+    if (kind === "reset" && s.status !== "IN_PROGRESS" && s.status !== "SUBMITTED") {
+      toast("Reset hanya untuk sesi yang sudah dimulai", "warning");
+      return;
+    }
+    setActionReason("");
+    setAction({ kind, session: s });
+  };
+
+  const doAction = async () => {
+    if (!action || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/exams/sessions/${action.session.id}/${action.kind}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason: actionReason.trim() }),
+      });
+      const body = await readJson(res);
+      if (!res.ok) {
+        toast(body.error?.message ?? "Aksi gagal.", "danger");
+        return;
+      }
+      toast(`${ACTION_TEXT[action.kind].done} ${action.session.name} (tercatat di audit log)`);
+      setAction(null);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const askVoid = (s: ExamSession) => {
@@ -402,6 +464,10 @@ export function LiveMonitor({
         rowActions={(s) => (
           <>
             <RowAction icon="clock" label={`Perpanjang waktu ${s.name}`} onClick={() => askExtend([s])} />
+            {s.deviceLocked && <RowAction icon="lock" label={`Buka kunci perangkat ${s.name}`} onClick={() => askAction("unlock", s)} />}
+            {(s.status === "IN_PROGRESS" || s.status === "SUBMITTED") && (
+              <RowAction icon="refresh" tone="danger" label={`Reset sesi ${s.name}`} onClick={() => askAction("reset", s)} />
+            )}
             <RowAction icon="close" tone="danger" label={`Batalkan sesi ${s.name}`} onClick={() => askVoid(s)} />
           </>
         )}
@@ -419,6 +485,16 @@ export function LiveMonitor({
               <AdminButton variant="ghost" icon="close" onClick={() => askVoid(detail)}>
                 Batalkan sesi
               </AdminButton>
+              {detail.deviceLocked && (
+                <AdminButton icon="lock" onClick={() => askAction("unlock", detail)}>
+                  Buka kunci perangkat
+                </AdminButton>
+              )}
+              {(detail.status === "IN_PROGRESS" || detail.status === "SUBMITTED") && (
+                <AdminButton icon="refresh" onClick={() => askAction("reset", detail)}>
+                  Reset sesi
+                </AdminButton>
+              )}
               <AdminButton variant="primary" icon="clock" onClick={() => askExtend([detail])}>
                 Perpanjang waktu
               </AdminButton>
@@ -497,7 +573,7 @@ export function LiveMonitor({
         footer={
           <>
             <AdminButton onClick={() => setExtend(null)}>Batal</AdminButton>
-            <AdminButton variant="primary" icon="clock" disabled={reason.trim().length < 5} onClick={doExtend}>
+            <AdminButton variant="primary" icon="clock" disabled={reason.trim().length < REASON_MIN} onClick={doExtend}>
               Perpanjang {minutes} menit
             </AdminButton>
           </>
@@ -519,7 +595,7 @@ export function LiveMonitor({
               ]}
             />
           </div>
-          <Field label="Alasan (wajib, tercatat di audit log)" hint="Minimal 5 karakter, mis. gangguan listrik di sekolah.">
+          <Field label="Alasan (wajib, tercatat di audit log)" hint={`Minimal ${REASON_MIN} karakter, mis. gangguan listrik di sekolah.`}>
             {(id) => (
               <TextArea
                 id={id}
@@ -530,12 +606,50 @@ export function LiveMonitor({
             )}
           </Field>
           <p className="text-xs text-ink-muted">
-            Perpanjangan menggeser batas selesai sesi di server. Hanya Super Admin yang dapat melakukan aksi ini.
+            Perpanjangan menggeser batas selesai sesi di server. Maksimal 60 menit total per sesi dan paling lambat 60 menit setelah
+            jendela ujian berakhir. Hanya Super Admin dan Admin yang dapat melakukan aksi ini.
           </p>
         </div>
       </SidePanel>
 
-
+      {/* Buka kunci perangkat / reset sesi */}
+      <SidePanel
+        open={action !== null}
+        onClose={() => setAction(null)}
+        title={action ? ACTION_TEXT[action.kind].title : ""}
+        subtitle={action && `${action.session.name} · ${action.session.participantNo}`}
+        footer={
+          action && (
+            <>
+              <AdminButton onClick={() => setAction(null)}>Batal</AdminButton>
+              <AdminButton
+                variant="primary"
+                icon={action.kind === "unlock" ? "lock" : "refresh"}
+                disabled={busy || actionReason.trim().length < REASON_MIN}
+                onClick={() => void doAction()}
+              >
+                {busy ? "Memproses…" : ACTION_TEXT[action.kind].confirm}
+              </AdminButton>
+            </>
+          )
+        }
+      >
+        {action && (
+          <div className="flex flex-col gap-4">
+            <p className="text-sm">{ACTION_TEXT[action.kind].text}</p>
+            <Field label="Alasan (wajib, tercatat di audit log)" hint={`Minimal ${REASON_MIN} karakter.`}>
+              {(id) => (
+                <TextArea
+                  id={id}
+                  value={actionReason}
+                  onChange={(e) => setActionReason(e.target.value)}
+                  placeholder={action.kind === "unlock" ? "mis. laptop peserta mati, lanjut di HP" : "mis. soal tidak tampil sejak awal karena gangguan server"}
+                />
+              )}
+            </Field>
+          </div>
+        )}
+      </SidePanel>
     </div>
   );
 }

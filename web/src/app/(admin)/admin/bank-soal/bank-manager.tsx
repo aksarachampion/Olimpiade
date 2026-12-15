@@ -22,6 +22,7 @@ import { useSessionUser } from "@/components/layout/session-user";
 import { Icon } from "@/components/ui/icon";
 import { Note, cx } from "@/components/ui/primitives";
 import { csvToQuestions, questionCsvTemplate, type CsvQuestionRow, type CsvRowError } from "@/lib/question-csv";
+import { QUESTION_MEDIA_MAX_BYTES, QUESTION_MEDIA_MAX_STEM, QUESTION_MEDIA_TYPES, adminQuestionMediaUrl } from "@/lib/question-media";
 import { readJson } from "@/lib/read-json";
 import {
   DIFFICULTIES,
@@ -64,8 +65,27 @@ function download(filename: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
-type Draft = { subjectId: string; difficulty: Difficulty; content: string; explanation: string; options: string[]; correct: number };
-const emptyDraft = (subjectId: string): Draft => ({ subjectId, difficulty: "EASY", content: "", explanation: "", options: ["", "", "", "", ""], correct: 0 });
+type Draft = {
+  subjectId: string;
+  difficulty: Difficulty;
+  content: string;
+  explanation: string;
+  options: string[];
+  correct: number;
+  /** Kunci gambar batang soal (maks. 3) dan satu gambar per opsi. */
+  media: string[];
+  optionMedia: (string | null)[];
+};
+const emptyDraft = (subjectId: string): Draft => ({
+  subjectId,
+  difficulty: "EASY",
+  content: "",
+  explanation: "",
+  options: ["", "", "", "", ""],
+  correct: 0,
+  media: [],
+  optionMedia: [null, null, null, null, null],
+});
 const draftOf = (q: QuestionDto): Draft => ({
   subjectId: q.subjectId,
   difficulty: q.difficulty,
@@ -73,7 +93,63 @@ const draftOf = (q: QuestionDto): Draft => ({
   explanation: q.explanation ?? "",
   options: LABELS.map((l) => q.options.find((o) => o.label === l)?.content ?? ""),
   correct: Math.max(0, LABELS.findIndex((l) => q.options.find((o) => o.label === l)?.isCorrect)),
+  media: q.mediaFileKeys ?? [],
+  optionMedia: LABELS.map((l) => q.options.find((o) => o.label === l)?.mediaFileKey ?? null),
 });
+const draftMediaKeys = (d: Draft) => [...d.media, ...d.optionMedia.filter((k): k is string => Boolean(k))];
+const savedMediaKeys = (q: QuestionDto | null) => (q ? [...(q.mediaFileKeys ?? []), ...q.options.flatMap((o) => (o.mediaFileKey ? [o.mediaFileKey] : []))] : []);
+
+/** Gambar yang diunggah tapi belum tersimpan ke soal: hapus berkasnya (server menolak bila masih dipakai). */
+function discardUpload(key: string) {
+  void fetch(`/api/admin/questions/media?key=${encodeURIComponent(key)}`, { method: "DELETE" }).catch(() => undefined);
+}
+
+function MediaThumb({ mediaKey, alt, onRemove, disabled }: { mediaKey: string; alt: string; onRemove?: () => void; disabled?: boolean }) {
+  return (
+    <span className="relative inline-flex">
+      <a href={adminQuestionMediaUrl(mediaKey)} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border border-line bg-canvas">
+        {/* eslint-disable-next-line @next/next/no-img-element -- gambar privat dilayani route admin */}
+        <img src={adminQuestionMediaUrl(mediaKey)} alt={alt} className="h-20 w-28 object-contain" />
+      </a>
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={disabled}
+          aria-label={`Hapus ${alt.toLowerCase()}`}
+          className="absolute -top-2 -right-2 flex size-7 items-center justify-center rounded-full bg-danger text-white shadow disabled:opacity-50"
+        >
+          <Icon name="close" size={14} />
+        </button>
+      )}
+    </span>
+  );
+}
+
+function ImagePickButton({ label, onPick, disabled }: { label: string; onPick: (file: File) => void; disabled?: boolean }) {
+  return (
+    <label
+      className={cx(
+        "inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-line bg-surface px-4 text-sm font-medium hover:bg-canvas has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-blue",
+        disabled && "pointer-events-none opacity-50",
+      )}
+    >
+      <Icon name="image" size={18} />
+      {label}
+      <input
+        type="file"
+        accept={QUESTION_MEDIA_TYPES.join(",")}
+        className="sr-only"
+        disabled={disabled}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) onPick(file);
+        }}
+      />
+    </label>
+  );
+}
 
 type ImportResult = { subject: string; total: number; valid: number; imported: number; byDifficulty: Record<Difficulty, number>; errors: CsvRowError[] };
 
@@ -92,6 +168,7 @@ export function BankManager() {
   const [editing, setEditing] = useState<QuestionDto | "new" | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft(""));
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState<"stem" | number | null>(null);
   const [annulOpen, setAnnulOpen] = useState(false);
   const [annulReason, setAnnulReason] = useState("");
 
@@ -165,18 +242,76 @@ export function BankManager() {
   const lockedUse = editingQ?.packages.filter((p) => p.locked) ?? [];
   const filledOptions = draft.options.map((o) => o.trim()).filter(Boolean).length;
   const optionGap = draft.options.some((o, i) => !o.trim() && draft.options.slice(i + 1).some((x) => x.trim()));
+  const imageWithoutText = draft.optionMedia.some((k, i) => k && !draft.options[i].trim());
   const draftValid =
-    Boolean(draft.subjectId) && draft.content.trim().length >= 5 && filledOptions >= 4 && !optionGap && Boolean(draft.options[draft.correct]?.trim());
+    Boolean(draft.subjectId) &&
+    draft.content.trim().length >= 5 &&
+    filledOptions >= 4 &&
+    !optionGap &&
+    !imageWithoutText &&
+    Boolean(draft.options[draft.correct]?.trim());
+
+  /** Tutup editor; gambar yang diunggah tapi belum disimpan dibersihkan. */
+  function closeEditor() {
+    const saved = new Set(savedMediaKeys(editingQ));
+    for (const key of draftMediaKeys(draft)) if (!saved.has(key)) discardUpload(key);
+    setEditing(null);
+  }
+
+  async function uploadImage(target: "stem" | number, file: File) {
+    if (!(QUESTION_MEDIA_TYPES as readonly string[]).includes(file.type)) {
+      toast("Format gambar harus PNG, JPG, atau WebP.", "danger");
+      return;
+    }
+    if (file.size > QUESTION_MEDIA_MAX_BYTES) {
+      toast("Ukuran gambar maksimal 2 MB.", "danger");
+      return;
+    }
+    setUploading(target);
+    try {
+      const form = new FormData();
+      form.set("file", file);
+      if (editingQ) form.set("questionId", editingQ.id);
+      const res = await fetch("/api/admin/questions/media", { method: "POST", body: form });
+      const body = await readJson<{ key: string } & ApiError>(res);
+      if (!res.ok) throw new Error(errorText(body, "Gambar gagal diunggah."));
+      setDraft((d) =>
+        target === "stem"
+          ? { ...d, media: [...d.media, body.key].slice(0, QUESTION_MEDIA_MAX_STEM) }
+          : { ...d, optionMedia: d.optionMedia.map((k, j) => (j === target ? body.key : k)) },
+      );
+      // Gambar opsi yang diganti: buang berkas lama bila belum tersimpan.
+      if (target !== "stem") {
+        const old = draft.optionMedia[target];
+        if (old && !savedMediaKeys(editingQ).includes(old)) discardUpload(old);
+      }
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : "Gambar gagal diunggah.", "danger");
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  function removeImage(target: "stem" | number, key: string) {
+    setDraft((d) =>
+      target === "stem" ? { ...d, media: d.media.filter((k) => k !== key) } : { ...d, optionMedia: d.optionMedia.map((k, j) => (j === target ? null : k)) },
+    );
+    // Gambar yang sudah tersimpan di soal baru dibersihkan server setelah perubahan disimpan.
+    if (!savedMediaKeys(editingQ).includes(key)) discardUpload(key);
+  }
 
   async function saveDraft() {
-    if (!draftValid || saving) return;
+    if (!draftValid || saving || uploading !== null) return;
     setSaving(true);
     const payload = {
       subjectId: draft.subjectId,
       difficulty: draft.difficulty,
       content: draft.content.trim(),
       explanation: draft.explanation.trim() || undefined,
-      options: LABELS.flatMap((label, i) => (draft.options[i].trim() ? [{ label, content: draft.options[i].trim(), isCorrect: i === draft.correct }] : [])),
+      mediaFileKeys: draft.media,
+      options: LABELS.flatMap((label, i) =>
+        draft.options[i].trim() ? [{ label, content: draft.options[i].trim(), isCorrect: i === draft.correct, mediaFileKey: draft.optionMedia[i] ?? null }] : [],
+      ),
     };
     try {
       const saved = editingQ
@@ -279,6 +414,13 @@ export function BankManager() {
         <span className="flex max-w-[520px] flex-col gap-0.5">
           <span className="line-clamp-2 text-sm">{q.content}</span>
           <span className="text-xs text-ink-muted">
+            {savedMediaKeys(q).length > 0 && (
+              <span className="mr-1 inline-flex items-center gap-0.5 align-middle font-semibold text-brand-blue-deep" title={`${savedMediaKeys(q).length} gambar`}>
+                <Icon name="image" size={13} />
+                <span className="sr-only">Bergambar:</span>
+                {savedMediaKeys(q).length} ·
+              </span>
+            )}
             {q.subjectName} · {q.levelName}
             {q.version > 1 && ` · versi ${q.version}`}
             {q.isAnnulled && <span className="font-semibold text-danger"> · Dianulir</span>}
@@ -439,7 +581,7 @@ export function BankManager() {
       {/* ---------- Editor soal ---------- */}
       <SidePanel
         open={editing !== null}
-        onClose={() => setEditing(null)}
+        onClose={closeEditor}
         wide
         title={editingQ ? "Ubah soal" : "Soal baru"}
         subtitle={editingQ ? `${editingQ.subjectName} · ${editingQ.levelName} · versi ${editingQ.version}` : "Pilihan ganda, satu jawaban benar. Tersimpan sebagai Draf."}
@@ -457,7 +599,7 @@ export function BankManager() {
                 Anulir
               </AdminButton>
             )}
-            <AdminButton variant="primary" icon="check" disabled={!draftValid || saving} onClick={() => void saveDraft()}>
+            <AdminButton variant="primary" icon="check" disabled={!draftValid || saving || uploading !== null} onClick={() => void saveDraft()}>
               {saving ? "Menyimpan…" : "Simpan"}
             </AdminButton>
           </>
@@ -506,24 +648,77 @@ export function BankManager() {
             {(id) => <TextArea id={id} rows={5} value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} placeholder="Tulis pertanyaan…" />}
           </Field>
 
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-medium">
+                Gambar soal ({draft.media.length}/{QUESTION_MEDIA_MAX_STEM})
+              </span>
+              <ImagePickButton
+                label={uploading === "stem" ? "Mengunggah…" : "Tambah gambar"}
+                disabled={uploading !== null || saving || draft.media.length >= QUESTION_MEDIA_MAX_STEM}
+                onPick={(file) => void uploadImage("stem", file)}
+              />
+            </div>
+            {draft.media.length > 0 ? (
+              <div className="flex flex-wrap gap-3">
+                {draft.media.map((key, i) => (
+                  <MediaThumb key={key} mediaKey={key} alt={`Gambar soal ${i + 1}`} disabled={saving} onRemove={() => removeImage("stem", key)} />
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-ink-muted">Opsional. PNG, JPG, atau WebP, maksimal 2 MB per gambar. Ditampilkan di bawah teks soal.</p>
+            )}
+          </div>
+
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1 text-[13px] font-medium">Opsi jawaban (A–D wajib, E opsional) · pilih kunci</legend>
             {LABELS.map((label, i) => (
-              <div key={label} className="flex items-center gap-2">
-                <label className={cx("flex size-11 flex-none cursor-pointer items-center justify-center rounded-full text-sm font-semibold", draft.correct === i ? "bg-success text-white" : "bg-canvas text-ink-muted")}>
-                  <input type="radio" name="correct" className="sr-only" checked={draft.correct === i} onChange={() => setDraft({ ...draft, correct: i })} aria-label={`Kunci ${label}`} />
-                  {label}
-                </label>
-                <input
-                  value={draft.options[i]}
-                  onChange={(e) => setDraft({ ...draft, options: draft.options.map((o, j) => (j === i ? e.target.value : o)) })}
-                  placeholder={i < 4 ? `Opsi ${label}` : "Opsi E (opsional)"}
-                  aria-label={`Opsi ${label}`}
-                  className="h-11 w-full rounded-2xl border border-transparent bg-canvas px-4 text-sm text-ink outline-none focus:border-brand-blue focus:bg-surface"
-                />
+              <div key={label} className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-2">
+                  <label className={cx("flex size-11 flex-none cursor-pointer items-center justify-center rounded-full text-sm font-semibold", draft.correct === i ? "bg-success text-white" : "bg-canvas text-ink-muted")}>
+                    <input type="radio" name="correct" className="sr-only" checked={draft.correct === i} onChange={() => setDraft({ ...draft, correct: i })} aria-label={`Kunci ${label}`} />
+                    {label}
+                  </label>
+                  <input
+                    value={draft.options[i]}
+                    onChange={(e) => setDraft({ ...draft, options: draft.options.map((o, j) => (j === i ? e.target.value : o)) })}
+                    placeholder={i < 4 ? `Opsi ${label}` : "Opsi E (opsional)"}
+                    aria-label={`Opsi ${label}`}
+                    className="h-11 w-full rounded-2xl border border-transparent bg-canvas px-4 text-sm text-ink outline-none focus:border-brand-blue focus:bg-surface"
+                  />
+                  {!draft.optionMedia[i] && (
+                    <label
+                      title={`Tambah gambar opsi ${label}`}
+                      className={cx(
+                        "flex size-11 flex-none cursor-pointer items-center justify-center rounded-full border border-line bg-surface text-ink-muted hover:bg-canvas has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-blue",
+                        (uploading !== null || saving) && "pointer-events-none opacity-50",
+                      )}
+                    >
+                      <Icon name={uploading === i ? "clock" : "image"} size={18} />
+                      <input
+                        type="file"
+                        accept={QUESTION_MEDIA_TYPES.join(",")}
+                        className="sr-only"
+                        aria-label={`Tambah gambar opsi ${label}`}
+                        disabled={uploading !== null || saving}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (file) void uploadImage(i, file);
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+                {draft.optionMedia[i] && (
+                  <div className="pl-[52px]">
+                    <MediaThumb mediaKey={draft.optionMedia[i]!} alt={`Gambar opsi ${label}`} disabled={saving} onRemove={() => removeImage(i, draft.optionMedia[i]!)} />
+                  </div>
+                )}
               </div>
             ))}
             {optionGap && <span className="text-xs text-danger">Isi opsi berurutan tanpa celah.</span>}
+            {imageWithoutText && <span className="text-xs text-danger">Opsi bergambar tetap perlu teks singkat (mis. &quot;Gambar 1&quot;).</span>}
             {!draft.options[draft.correct]?.trim() && <span className="text-xs text-danger">Kunci menunjuk opsi yang masih kosong.</span>}
           </fieldset>
 
@@ -666,6 +861,7 @@ export function BankManager() {
             );
           })()}
           <Note>Soal yang isinya sama persis dengan soal di mapel yang sama dianggap duplikat dan dilewati, jadi berkas yang sudah diperbaiki aman diimpor ulang.</Note>
+          <Note>CSV hanya berisi teks. Gambar soal/opsi ditambahkan setelah impor: buka soal di tabel lalu pakai tombol &quot;Tambah gambar&quot;.</Note>
         </div>
       </SidePanel>
 

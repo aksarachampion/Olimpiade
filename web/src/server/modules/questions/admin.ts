@@ -5,6 +5,7 @@ import type { Actor } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
+import { mediaKeysOf } from "@/lib/question-media";
 import { saveScoringRules } from "@/server/modules/competitions/service";
 import { STATUS_FLOW, lockPackage, questionSchema, savePackage, validatePackage } from "./service";
 
@@ -70,7 +71,7 @@ const bankFilterSchema = z.object({
 
 const questionInclude = {
   subject: { select: { id: true, name: true, educationLevel: { select: { id: true, name: true, code: true } } } },
-  options: { orderBy: { sortOrder: "asc" as const }, select: { label: true, content: true, isCorrect: true } },
+  options: { orderBy: { sortOrder: "asc" as const }, select: { label: true, content: true, isCorrect: true, mediaFileKey: true } },
   packageEntries: {
     select: {
       questionNumber: true,
@@ -92,6 +93,7 @@ function toQuestionDto(q: QuestionRow) {
     status: q.status,
     version: q.version,
     content: q.content,
+    mediaFileKeys: mediaKeysOf(q.mediaFileKeys),
     explanation: q.explanation,
     options: q.options,
     isAnnulled: q.isAnnulled,
@@ -410,6 +412,48 @@ export async function lockPackageChecked(actor: Actor, competitionSubjectId: str
   if (!check.valid) throw new AppError("VALIDATION", `Paket belum valid: ${check.problems.slice(0, 3).join("; ")}${check.problems.length > 3 ? ` (+${check.problems.length - 3} lainnya)` : ""}`);
   const locked = await lockPackage(actor, competitionSubjectId, reason.trim());
   return { packageStatus: locked.packageStatus, alreadyLocked: false, maxPoints: check.maxPoints };
+}
+
+/** Buka kunci paket: khusus Super Admin. */
+export const PACKAGE_UNLOCK_ROLES: Role[] = ["SUPER_ADMIN"];
+
+/**
+ * Buka kunci paket (PACKAGE.UNLOCK), wajib alasan. Ditolak bila sudah ada sesi ujian,
+ * hasil, ranking, atau sertifikat untuk jadwal mapel ini. Aturan skor event ikut dibuka
+ * hanya bila tidak ada lagi paket lain yang terkunci di event yang sama.
+ */
+export async function unlockPackageChecked(actor: Actor, competitionSubjectId: string, reason: string) {
+  if (reason.trim().length < 5) throw new AppError("VALIDATION", "Alasan buka kunci minimal 5 karakter.");
+  await db.$transaction(async (tx) => {
+    // Kunci baris jadwal mapel selama pengecekan agar status tidak berubah di tengah jalan.
+    const [row] = await tx.$queryRaw<{ package_status: string; competition_id: string; locked_at: Date | null }[]>`
+      SELECT package_status::text, competition_id, locked_at FROM competition_subjects WHERE id = ${competitionSubjectId}::uuid FOR UPDATE`;
+    if (!row) throw notFound("Jadwal mapel");
+    if (row.package_status !== "LOCKED") throw invalidState("Paket ini tidak sedang terkunci.");
+    const [sessions, rankingRuns, certificates] = await Promise.all([
+      tx.examSession.count({ where: { competitionSubjectId } }),
+      tx.rankingRun.count({ where: { competitionSubjectId } }),
+      tx.certificate.count({ where: { competitionSubjectId } }),
+    ]);
+    if (sessions > 0) throw invalidState(`Paket tidak bisa dibuka: ${sessions} peserta sudah memulai ujian mapel ini.`);
+    if (rankingRuns > 0 || certificates > 0) throw invalidState("Paket tidak bisa dibuka: hasil, ranking, atau sertifikat mapel ini sudah ada.");
+
+    await tx.competitionSubject.update({ where: { id: competitionSubjectId }, data: { packageStatus: "VALIDATED", lockedAt: null } });
+    const otherLocked = await tx.competitionSubject.count({ where: { competitionId: row.competition_id, packageStatus: "LOCKED" } });
+    const rulesUnlocked = otherLocked === 0 ? (await tx.scoringRule.updateMany({ where: { competitionId: row.competition_id, lockedAt: { not: null } }, data: { lockedAt: null } })).count : 0;
+    await writeAudit(tx, {
+      actor,
+      action: "PACKAGE.UNLOCK",
+      entityType: "competition_subjects",
+      entityId: competitionSubjectId,
+      before: { packageStatus: "LOCKED", lockedAt: row.locked_at },
+      after: { packageStatus: "VALIDATED", scoringRulesUnlocked: rulesUnlocked > 0 },
+      reason: reason.trim(),
+    });
+  });
+  // Status akhir mengikuti validasi terbaru (mis. soal yang sudah dianulir → DRAFT).
+  const check = await validatePackageAndMark(competitionSubjectId);
+  return { packageStatus: check.packageStatus, valid: check.valid };
 }
 
 /** Pasang aturan skor standar untuk event yang belum punya aturan (event dibuat lewat panel admin). */

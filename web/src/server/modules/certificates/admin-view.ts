@@ -6,7 +6,7 @@ import { listCompetitionsForAdmin } from "@/server/modules/scoring/admin-view";
 /**
  * Read model sertifikat untuk panel admin (UI-ADM-14). Penerbitan lewat
  * POST /api/admin/ranking (action "issue"), pencabutan lewat certificates/service.ts.
- * Template hanya dibaca (backend belum menyediakan pengelolaan template).
+ * Template sertifikat dikelola lewat certificates/templates.ts.
  */
 
 export async function getCertificateOverview(competitionId?: string) {
@@ -28,29 +28,19 @@ export async function getCertificateOverview(competitionId?: string) {
     }),
   ]);
   const ids = subjects.map((s) => s.id);
-  const competitionIds = [...new Set(subjects.map((s) => s.competition.id).concat(competitionId ? [competitionId] : []))];
-  const [certs, templates] = await Promise.all([
-    db.certificate.findMany({
-      where: { competitionSubjectId: { in: ids } },
-      select: { competitionSubjectId: true, userId: true, status: true, rankingResult: { select: { rankingRunId: true } } },
-    }),
-    db.certificateTemplate.findMany({
-      where: { competitionId: { in: competitionIds } },
-      orderBy: [{ type: "asc" }, { createdAt: "asc" }],
-      select: { id: true, competitionId: true, type: true, name: true, backgroundFileKey: true, isActive: true, updatedAt: true },
-    }),
-  ]);
+  const certs = await db.certificate.findMany({
+    where: { competitionSubjectId: { in: ids } },
+    select: { competitionSubjectId: true, userId: true, status: true, rankingResult: { select: { rankingRunId: true } } },
+  });
 
   return {
     competitions,
-    templates,
     subjects: subjects.map((s) => {
       const run = s.rankingRuns[0] ?? null;
       const mine = certs.filter((c) => c.competitionSubjectId === s.id);
       const activeUsers = new Set(mine.filter((c) => c.status !== "REVOKED").map((c) => c.userId));
       const eligible = run?.results.length ?? 0;
       const missing = run ? run.results.filter((r) => !activeUsers.has(r.userId)).length : 0;
-      const hasParticipationTemplate = templates.some((t) => t.competitionId === s.competition.id && t.type === "PARTICIPATION" && t.isActive);
       return {
         id: s.id,
         eventId: s.competition.id,
@@ -67,7 +57,6 @@ export async function getCertificateOverview(competitionId?: string) {
           /** Sertifikat aktif yang berasal dari run lama (sebelum ranking dipublikasikan ulang). */
           fromOldRun: run ? mine.filter((c) => c.status !== "REVOKED" && c.rankingResult && c.rankingResult.rankingRunId !== run.id).length : 0,
         },
-        hasParticipationTemplate,
       };
     }),
   };

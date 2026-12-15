@@ -1,4 +1,5 @@
 import "server-only";
+import type { PdfImage } from "@/server/lib/pdf-image";
 
 /**
  * Pembuat PDF sederhana (1 halaman, font Helvetica bawaan PDF) untuk DEMO.
@@ -60,6 +61,15 @@ export class PdfPage {
     return this;
   }
 
+  /** Gambar (PNG/JPEG yang sudah diparse, lihat server/lib/pdf-image) dengan kiri-bawah di (x, y). */
+  image(img: PdfImage, x: number, y: number, w: number, h: number) {
+    this.images.push(img);
+    this.ops.push(`q ${w} 0 0 ${h} ${x} ${y} cm /Im${this.images.length - 1} Do Q`);
+    return this;
+  }
+
+  readonly images: PdfImage[] = [];
+
   toBuffer() {
     return pdfPagesBuffer([this]);
   }
@@ -73,17 +83,37 @@ export function pdfPagesBuffer(pages: PdfPage[]) {
   const fontRegular = pageStart + pages.length;
   const fontBold = fontRegular + 1;
   const streamStart = fontBold + 1;
+  // Objek gambar ditaruh setelah semua content stream, berurutan per halaman.
+  const imageStart = streamStart + pages.length;
+  const imageBase: number[] = [];
+  let imageCount = 0;
+  for (const page of pages) {
+    imageBase.push(imageStart + imageCount);
+    imageCount += page.images.length;
+  }
+  const xobjects = (index: number) => {
+    const page = pages[index];
+    if (!page.images.length) return "";
+    return ` /XObject << ${page.images.map((_, i) => `/Im${i} ${imageBase[index] + i} 0 R`).join(" ")} >>`;
+  };
   const kids = pages.map((_, index) => `${pageStart + index} 0 R`).join(" ");
   const objects = [
     `<< /Type /Catalog /Pages 2 0 R >>`,
     `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
-    ...pages.map((page, index) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.width} ${page.height}] /Resources << /Font << /F1 ${fontRegular} 0 R /F2 ${fontBold} 0 R >> >> /Contents ${streamStart + index} 0 R >>`),
+    ...pages.map((page, index) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${page.width} ${page.height}] /Resources << /Font << /F1 ${fontRegular} 0 R /F2 ${fontBold} 0 R >>${xobjects(index)} >> /Contents ${streamStart + index} 0 R >>`),
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
     ...pages.map((page) => {
       const stream = page.stream();
       return `<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`;
     }),
+    // Data biner gambar dibawa sebagai string latin1 (1 karakter = 1 byte, tanpa kehilangan data).
+    ...pages.flatMap((page) =>
+      page.images.map((img) => {
+        const parms = img.decodeParms ? ` /DecodeParms ${img.decodeParms}` : "";
+        return `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace ${img.colorSpace} /BitsPerComponent ${img.bitsPerComponent} /Filter ${img.filter}${parms} /Length ${img.data.length} >>\nstream\n${img.data.toString("latin1")}\nendstream`;
+      }),
+    ),
   ];
   let out = "%PDF-1.4\n";
   const offsets: number[] = [];

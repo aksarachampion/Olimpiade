@@ -8,6 +8,7 @@ import { FilePicker } from "@/components/ui/file-picker";
 import { vipAddonPrice, type VipPricing } from "@/lib/pricing";
 import { readJson } from "@/lib/read-json";
 import { formatRupiah } from "@/lib/sample/event";
+import { StaticQrisImage } from "@/components/payments/static-qris";
 
 type AddonPayment = { id: string; qrPayload: string | null; amount: string; status: string; hasUploadedProof?: boolean };
 type AddSubjectsProps = {
@@ -30,9 +31,11 @@ const STATIC_QRIS_URL = "/api/payments/qris";
 /** QRIS panitia (gambar dinamis dari server, atau payload teks). */
 function QrisBlock({ src, label }: { src: string | null; label: string }) {
   if (!src) return null;
+  // QRIS panitia: bila dihapus admin, tampil pesan "QRIS belum tersedia" (bukan gambar rusak).
+  if (src.startsWith(STATIC_QRIS_URL)) return <StaticQrisImage src={src} alt={label} imgClassName="size-56 object-contain" caption={false} className="w-full max-w-64" />;
   return (
     <div className="flex flex-none flex-col items-center gap-2 rounded-[20px] bg-white p-3 ring-1 ring-line">
-      {src.startsWith("https://") || src.startsWith(STATIC_QRIS_URL) ? (
+      {src.startsWith("https://") ? (
         <a href={src} target="_blank" rel="noopener noreferrer" aria-label="Buka QRIS ukuran penuh">
           {/* eslint-disable-next-line @next/next/no-img-element -- provider returns a dynamic QR image URL */}
           <img src={src} alt={label} className="size-56 object-contain" />

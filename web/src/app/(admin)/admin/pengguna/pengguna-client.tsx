@@ -164,11 +164,11 @@ export function PenggunaClient() {
         message:
           `Halo ${res.user.name}, akun staf Aksara Champion Anda (${ROLE_LABEL[res.user.role]}) sudah dibuat.\n\n` +
           `Masuk di halaman login dengan:\nEmail: ${res.user.email}\nPassword sementara: ${res.temporaryPassword}\n\n` +
-          "Simpan password ini dengan aman dan jangan bagikan kepada siapa pun.",
+          "Setelah masuk, segera ganti password ini lewat menu akun (pojok kanan atas) > Akun saya. Jangan bagikan password kepada siapa pun.",
         notice: (
           <Note>
-            Saat ini staf belum bisa mengganti password sendiri dari panel admin. Bila password ini bocor atau hilang, tangguhkan akunnya dan
-            hubungi tim teknis.
+            Minta staf segera mengganti password sementara ini setelah masuk, lewat menu akun (pojok kanan atas) atau menu samping{" "}
+            <strong>Akun Saya</strong> (/admin/akun). Bila password ini bocor atau hilang sebelum diganti, tangguhkan akunnya.
           </Note>
         ),
       });

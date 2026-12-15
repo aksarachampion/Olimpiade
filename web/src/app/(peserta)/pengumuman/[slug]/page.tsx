@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { cache } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
@@ -18,6 +18,31 @@ type Props = { params: Promise<{ slug: string }> };
  */
 const loadVisible = cache(async (userId: string) => listAnnouncementsForUser(userId));
 
+function AnnouncementUnavailable() {
+  return (
+    <>
+      <PageHeader title="Pengumuman" />
+      <Card as="section" className="flex max-w-xl flex-col items-start gap-4 sm:p-8" aria-labelledby="pengumuman-tidak-tersedia">
+        <span className="flex size-12 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue-deep">
+          <Icon name="info" size={22} />
+        </span>
+        <div className="flex flex-col gap-1.5">
+          <h2 id="pengumuman-tidak-tersedia" className="text-xl font-semibold tracking-tight">
+            Pengumuman sudah tidak tersedia
+          </h2>
+          <p className="text-sm leading-relaxed text-ink-muted">
+            Pengumuman ini sudah dihapus atau ditarik oleh panitia. Lihat daftar pengumuman untuk informasi terbaru.
+          </p>
+        </div>
+        <ButtonLink href="/pengumuman" variant="outline">
+          <Icon name="chevronLeft" size={18} />
+          Semua pengumuman
+        </ButtonLink>
+      </Card>
+    </>
+  );
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   await requireParticipant();
   const user = await getCurrentActor();
@@ -34,7 +59,9 @@ export default async function PengumumanDetailPage({ params }: Props) {
   const { slug } = await params;
   const visible = await loadVisible(user.id);
   const a = visible.find((x) => x.slug === slug);
-  if (!a) notFound();
+  // Pengumuman dihapus/diarsipkan/bukan untuk peserta ini (mis. dibuka dari notifikasi lama):
+  // tampilkan keadaan ramah dengan tautan kembali, bukan halaman 404.
+  if (!a) return <AnnouncementUnavailable />;
 
   const event = a.competitionId
     ? ((await db.competition.findUnique({ where: { id: a.competitionId }, select: { name: true } }))?.name ?? GENERAL_EVENT_LABEL)
