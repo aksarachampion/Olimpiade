@@ -93,6 +93,9 @@ async function storeBackground(competitionId: string, bytes: Buffer) {
     await put(key, bytes, { access: "private", addRandomSuffix: false, allowOverwrite: false, contentType: kind === "png" ? "image/png" : "image/jpeg", cacheControlMaxAge: 60 });
   } catch (err) {
     console.error("[certificate-template] gagal menyimpan latar", key, err);
+    const reason = err instanceof Error ? err.message : "";
+    if (/token/i.test(reason)) throw new AppError("PROVIDER_ERROR", "Penyimpanan file belum dikonfigurasi di server (BLOB_READ_WRITE_TOKEN). Hubungi pengelola server.");
+    if (/private/i.test(reason)) throw new AppError("PROVIDER_ERROR", "Penyimpanan file di server belum mendukung file privat. Hubungi pengelola server.");
     throw new AppError("PROVIDER_ERROR", "Gambar latar gagal disimpan. Coba lagi beberapa saat.");
   }
   return { key, width: size.width, height: size.height, orientation: (size.width >= size.height ? "landscape" : "portrait") as CertificateLayout["orientation"] };
