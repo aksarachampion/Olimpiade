@@ -12,6 +12,7 @@ const schema = z.object({
   registrationCloseAt: z.string().datetime(),
   eventStartAt: z.string().datetime(),
   eventEndAt: z.string().datetime(),
+  groupLink: z.string().trim().max(2048).optional().default(""),
   vipPrice: z.coerce.bigint().min(BigInt(0)),
   maxSubjectsFree: z.number().int().min(5).max(20),
   maxSubjectsVip: z.number().int().min(1).max(20),

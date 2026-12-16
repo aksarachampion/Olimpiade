@@ -86,6 +86,11 @@ enum RegistrationType {
   VIP
 }
 
+enum Gender {
+  MALE
+  FEMALE
+}
+
 enum RegistrationStatus {
   DRAFT
   AWAITING_PAYMENT
@@ -188,7 +193,12 @@ enum ExamEventType {
   RESUME
   MULTI_TAB_DETECTED
   COPY_ATTEMPT
+  CUT_ATTEMPT
   PASTE_ATTEMPT
+  CONTEXT_MENU_ATTEMPT
+  DRAG_ATTEMPT
+  PRINT_ATTEMPT
+  PAGE_LEAVE
 }
 
 enum RankingRunStatus {
@@ -346,6 +356,7 @@ model ParticipantProfile {
   address              String
   whatsappNumber       String          @map("whatsapp_number")
   schoolName           String          @map("school_name")
+  gender               Gender?
   placeOfBirth         String?         @map("place_of_birth")
   educationLevelId     String?         @map("education_level_id") @db.Uuid
   educationLevel       EducationLevel? @relation(fields: [educationLevelId], references: [id], onDelete: SetNull)
@@ -432,6 +443,7 @@ model Competition {
   registrationCloseAt     DateTime?            @map("registration_close_at") @db.Timestamptz
   eventStartAt            DateTime?            @map("event_start_at") @db.Timestamptz
   eventEndAt              DateTime?            @map("event_end_at") @db.Timestamptz
+  groupLink               String?              @map("group_link")
   resultAnnounceAt        DateTime?            @map("result_announce_at") @db.Timestamptz
   /// Harga dasar VIP, sudah termasuk `vipIncludedSubjects` mapel.
   vipPrice                BigInt               @default(30000) @map("vip_price")
@@ -950,10 +962,12 @@ model ExamEvent {
   examSessionId    String        @map("exam_session_id") @db.Uuid
   examSession      ExamSession   @relation(fields: [examSessionId], references: [id], onDelete: Restrict)
   eventType        ExamEventType @map("event_type")
+  dedupeKey        String?       @map("dedupe_key") @db.VarChar(150)
   clientOccurredAt DateTime?     @map("client_occurred_at") @db.Timestamptz
   serverReceivedAt DateTime      @default(now()) @map("server_received_at") @db.Timestamptz
   payload          Json?
 
+  @@unique([examSessionId, dedupeKey])
   @@index([examSessionId, serverReceivedAt])
   @@map("exam_events")
 }

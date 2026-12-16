@@ -26,7 +26,10 @@ const EVENT_TONE: Record<string, Tone> = {
   MULTI_TAB_DETECTED: "warning",
   FULLSCREEN_EXIT: "warning",
   COPY_ATTEMPT: "warning",
+  CUT_ATTEMPT: "warning",
   PASTE_ATTEMPT: "warning",
+  CONTEXT_MENU_ATTEMPT: "warning",
+  DRAG_ATTEMPT: "warning",
   RECONNECT: "success",
   RESUME: "success",
   VISIBILITY_VISIBLE: "success",
@@ -42,9 +45,12 @@ const EVENT_TEXT: Record<string, string> = {
   RECONNECT: "Tersambung kembali",
   OFFLINE: "Koneksi terputus",
   RESUME: "Koneksi pulih",
-  MULTI_TAB_DETECTED: "Terdeteksi tab ganda",
+  MULTI_TAB_DETECTED: "Percobaan dari perangkat/tab lain",
   COPY_ATTEMPT: "Percobaan salin",
+  CUT_ATTEMPT: "Percobaan potong",
   PASTE_ATTEMPT: "Percobaan tempel",
+  CONTEXT_MENU_ATTEMPT: "Klik kanan pada konten soal",
+  DRAG_ATTEMPT: "Percobaan menyeret konten soal",
 };
 
 export type AdminWindowDto = {
@@ -88,11 +94,15 @@ export type AdminSessionDto = {
   device: string;
   /** Sesi berjalan yang terikat ke satu perangkat (activeClientId terisi). */
   deviceLocked: boolean;
+  reviewRequired: boolean;
   timeline: TimelineItem[];
 };
 
 export async function getAdminExamOverview(now = new Date()) {
-  const heartbeat = await getSetting("exam.heartbeat_seconds");
+  const [heartbeat, reviewThreshold] = await Promise.all([
+    getSetting("exam.heartbeat_seconds"),
+    getSetting("exam.violation_review_threshold"),
+  ]);
   const staleBefore = new Date(now.getTime() - heartbeat * 2000);
 
   const subjects = await db.competitionSubject.findMany({
@@ -188,7 +198,7 @@ export async function getAdminExamOverview(now = new Date()) {
         db.examEvent.findMany({
           where: { examSessionId: { in: sessionIds } },
           orderBy: { serverReceivedAt: "asc" },
-          select: { examSessionId: true, eventType: true, serverReceivedAt: true },
+          select: { examSessionId: true, eventType: true, serverReceivedAt: true, payload: true },
           take: 20000,
         }),
       ])
@@ -196,11 +206,24 @@ export async function getAdminExamOverview(now = new Date()) {
   const lastSaveBy = new Map(lastSaves.map((l) => [l.examSessionId, l._max.answeredAt]));
   const timelineBy = new Map<string, TimelineItem[]>();
   const offlineBy = new Map<string, number>();
+  const deviceChangesBy = new Map<string, number>();
   for (const e of events) {
     const list = timelineBy.get(e.examSessionId) ?? [];
-    list.push({ at: hm(e.serverReceivedAt), text: EVENT_TEXT[e.eventType] ?? e.eventType, tone: EVENT_TONE[e.eventType] ?? "default" });
+    const shortcut =
+      e.payload && typeof e.payload === "object" && !Array.isArray(e.payload) &&
+      "shortcut" in e.payload && typeof e.payload.shortcut === "string"
+        ? ` (${e.payload.shortcut})`
+        : "";
+    list.push({
+      at: hm(e.serverReceivedAt),
+      text: `${EVENT_TEXT[e.eventType] ?? e.eventType}${shortcut}`,
+      tone: EVENT_TONE[e.eventType] ?? "default",
+    });
     timelineBy.set(e.examSessionId, list);
     if (e.eventType === "OFFLINE") offlineBy.set(e.examSessionId, (offlineBy.get(e.examSessionId) ?? 0) + 1);
+    if (e.eventType === "MULTI_TAB_DETECTED") {
+      deviceChangesBy.set(e.examSessionId, (deviceChangesBy.get(e.examSessionId) ?? 0) + 1);
+    }
   }
 
   const sessions: AdminSessionDto[] = registrations.map((r, i) => {
@@ -214,6 +237,7 @@ export async function getAdminExamOverview(now = new Date()) {
       device: "—",
       deviceChanges: 0,
       deviceLocked: false,
+      reviewRequired: false,
       timeline: [] as TimelineItem[],
     };
     if (!s) {
@@ -250,9 +274,11 @@ export async function getAdminExamOverview(now = new Date()) {
       lastSave: lastSave ? hm(lastSave) : "",
       tabSwitches: s.violationCount,
       offline: offlineBy.get(s.id) ?? 0,
+      deviceChanges: deviceChangesBy.get(s.id) ?? 0,
       connection,
       extraMinutes: s.extendedMinutes,
       deviceLocked: s.status === "IN_PROGRESS" && !!s.activeClientId,
+      reviewRequired: s.violationCount >= reviewThreshold,
       timeline: [
         { at: hm(s.startedAt), text: "Mulai ujian", tone: "default" as Tone },
         ...(timelineBy.get(s.id) ?? []),
@@ -302,5 +328,5 @@ export async function getAdminExamOverview(now = new Date()) {
   }
   for (const w of windows) w.submitted = submittedBy.get(w.id) ?? 0;
 
-  return { serverNow: now.toISOString(), clock: hm(now), windows, sessions, series };
+  return { serverNow: now.toISOString(), clock: hm(now), violationReviewThreshold: reviewThreshold, windows, sessions, series };
 }

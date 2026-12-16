@@ -34,6 +34,7 @@ export const jenjangOptions: Array<{
 
 export type ProfileData = {
   fullName: string;
+  gender: "MALE" | "FEMALE" | "";
   address: string;
   whatsapp: string;
   school: string;
@@ -43,6 +44,7 @@ export type ProfileData = {
 
 /** Profil contoh: sengaja belum lengkap (kelas kosong) untuk memperlihatkan indikator. */
 export const sampleProfile: Omit<ProfileData, "fullName"> = {
+  gender: "",
   address: "Jl. Melati No. 12, RT 03/RW 05, Kel. Sukamaju, Kec. Cibeunying, Kota Bandung, Jawa Barat 40121",
   whatsapp: "081234567890",
   school: "SMAN 3 Bandung",

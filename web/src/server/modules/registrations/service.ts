@@ -301,14 +301,13 @@ export async function activateRegistration(tx: Tx, registrationId: string, now =
     select: { id: true, userId: true, competitionId: true, registrationType: true, competition: { select: { vipMaterialFileKey: true } } },
   });
   if (registration.registrationType === "VIP") {
-    const welcomePoints = await getIntegerSetting(tx, "vip.initial_loyalty_points", VIP_INITIAL_LOYALTY_POINTS);
     await awardPoints(tx, {
       userId: registration.userId,
-      delta: welcomePoints,
+      delta: VIP_INITIAL_LOYALTY_POINTS,
       sourceType: "VIP_REGISTRATION",
-      sourceRef: registration.userId,
+      sourceRef: registration.id,
       reason: "Pendaftaran VIP berhasil diaktifkan.",
-      idempotencyKey: `vip-initial:${registration.userId}`,
+      idempotencyKey: `vip-initial:${registration.id}`,
     });
 
     // Serialize all successful VIP activations so each registration receives

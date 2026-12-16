@@ -30,7 +30,7 @@ type WizardStep = 1 | 2 | 3 | 4;
 type RegType = "FREE" | "VIP";
 type LocalProof = { file: File; previewUrl: string };
 type FreeConfig = {
-  competition: { id: string; name: string };
+  competition: { id: string; name: string; groupLink?: string | null };
   educationLevel: string;
   freeEnabled: boolean;
   vipEnabled: boolean;
@@ -288,15 +288,23 @@ export function RegistrationWizard({
         const status = current?.status;
         if (status) {
           setPaymentState((p) => p && p.id === paymentId ? { ...p, status } : p);
-          if (status === "PAID" && type === "VIP") setStep(4);
+          if (status === "PAID" && type === "VIP") {
+            setStep(4);
+            const configResponse = await fetch(`/api/registrations/free-config?eventId=${encodeURIComponent(competitionId)}`, { cache: "no-store" });
+            const configBody = await readJson<{ config?: FreeConfig | null; error?: unknown }>(configResponse);
+            if (!configResponse.ok || !configBody.config) throw new Error(apiError(configBody, "Tautan grup event gagal dimuat."));
+            setFreeConfig(configBody.config);
+          }
           if (status === "REJECTED") setVipProofUploaded(false);
         }
-      } catch { /* polling berikutnya akan mencoba kembali */ }
+      } catch (cause) {
+        setFreeConfigError(cause instanceof Error ? cause.message : "Status pendaftaran gagal diperbarui.");
+      }
     };
     void poll();
     const timer = window.setInterval(() => void poll(), 5000);
     return () => window.clearInterval(timer);
-  }, [paymentId, step, type]);
+  }, [competitionId, paymentId, step, type]);
 
   const submitFreeRegistration = async () => {
     if (!freeConfig || !freeConfig.freeEnabled || !freeEditable || !allReqDone || !agreeFreeTerms || submittingFree) return;
@@ -587,6 +595,12 @@ export function RegistrationWizard({
   return (
     <>
       <Steps label="Tahapan" steps={steps} />
+      {existing?.status === "ACTIVE" && freeConfig?.competition.groupLink && (
+        <p role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-success/40 bg-success-soft p-4 text-sm">
+          <span className="font-semibold text-success">Pendaftaran event kamu sudah aktif.</span>
+          <a href={freeConfig.competition.groupLink} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-xl border border-brand-blue px-4 py-2 font-bold text-brand-blue-deep">Gabung grup event</a>
+        </p>
+      )}
 
       {loadingConfig && <WizardSkeleton />}
       <div className={cx("grid items-start gap-5 xl:grid-cols-[2fr_1fr]", loadingConfig && "hidden")}>

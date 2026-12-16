@@ -7,10 +7,18 @@ import { writeAudit } from "@/server/lib/audit";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { slugify } from "@/server/lib/codes";
 import { isCurrentFreeEvidenceConfiguration } from "@/server/modules/registrations/policies";
+import { isHttpGroupLink } from "@/lib/competition-policies";
 
 /** UI-ADM-05 Event & jadwal ujian per mapel. */
 
 const date = z.coerce.date();
+const groupLink = z
+  .union([
+    z.literal(""),
+    z.string().trim().max(2048).url().refine(isHttpGroupLink, "Tautan grup harus menggunakan HTTP atau HTTPS"),
+  ])
+  .optional()
+  .transform((value) => value || null);
 
 export const competitionSchema = z
   .object({
@@ -21,6 +29,7 @@ export const competitionSchema = z
     registrationCloseAt: date,
     eventStartAt: date,
     eventEndAt: date,
+    groupLink,
     resultAnnounceAt: date.optional(),
     vipPrice: z.coerce.bigint().min(BigInt(0)),
     vipIncludedSubjects: z.number().int().min(0).max(20).default(5),

@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { cx } from "@/components/ui/primitives";
 import { AdminButton, AdminStat, ConfirmDialog, Field, Segmented, SelectInput, SidePanel, StatusPill, TextArea, TextInput, rupiah, useToast } from "@/components/admin/kit";
+import { isHttpGroupLink } from "@/lib/competition-policies";
 
 /* ------------------------------------------------------------------ */
 /* Tipe data dari /api/admin/competitions                              */
@@ -16,13 +17,14 @@ type EventSubject = { id: string; windowStartAt: string; windowEndAt: string; du
 type Competition = {
   id: string; name: string; slug: string; description: string | null; status: string;
   registrationOpenAt: string | null; registrationCloseAt: string | null; eventStartAt: string | null; eventEndAt: string | null;
+  groupLink: string | null;
   vipPrice: string | number; vipIncludedSubjects: number; vipExtraSubjectPrice: string | number;
   maxSubjectsFree: number; maxSubjectsVip: number; freeRegistrationEnabled: boolean; vipRegistrationEnabled: boolean;
   _count: { registrations: number };
   subjects: EventSubject[];
   freeRequirements: Requirement[];
 };
-type EventDraft = { name: string; description: string; registrationOpenAt: string; registrationCloseAt: string; eventStartAt: string; eventEndAt: string; vipPrice: string; maxSubjectsFree: number; maxSubjectsVip: number };
+type EventDraft = { name: string; description: string; groupLink: string; registrationOpenAt: string; registrationCloseAt: string; eventStartAt: string; eventEndAt: string; vipPrice: string; maxSubjectsFree: number; maxSubjectsVip: number };
 type Tab = "info" | "mapel" | "syarat";
 
 const LEVELS = [
@@ -52,9 +54,9 @@ const minutesBetween = (start: string, end: string) => {
   return eh * 60 + em - (sh * 60 + sm);
 };
 
-const emptyDraft = (): EventDraft => ({ name: "", description: "", registrationOpenAt: "", registrationCloseAt: "", eventStartAt: "", eventEndAt: "", vipPrice: "30000", maxSubjectsFree: 10, maxSubjectsVip: 10 });
+const emptyDraft = (): EventDraft => ({ name: "", description: "", groupLink: "", registrationOpenAt: "", registrationCloseAt: "", eventStartAt: "", eventEndAt: "", vipPrice: "30000", maxSubjectsFree: 10, maxSubjectsVip: 10 });
 const toDraft = (row: Competition): EventDraft => ({
-  name: row.name, description: row.description ?? "",
+  name: row.name, description: row.description ?? "", groupLink: row.groupLink ?? "",
   registrationOpenAt: toWibInput(row.registrationOpenAt), registrationCloseAt: toWibInput(row.registrationCloseAt),
   eventStartAt: toWibInput(row.eventStartAt), eventEndAt: toWibInput(row.eventEndAt),
   vipPrice: String(row.vipPrice), maxSubjectsFree: row.maxSubjectsFree, maxSubjectsVip: row.maxSubjectsVip,
@@ -71,6 +73,7 @@ const draftError = (d: EventDraft) => {
   if (d.registrationCloseAt <= d.registrationOpenAt) return "Pendaftaran ditutup harus setelah pendaftaran dibuka.";
   if (d.eventEndAt < d.eventStartAt) return "Event berakhir tidak boleh sebelum event dimulai.";
   if (Number(d.maxSubjectsFree) < 5 || Number(d.maxSubjectsFree) > 20) return "Batas total mapel jalur Gratis harus 5–20.";
+  if (d.groupLink.trim() && !isHttpGroupLink(d.groupLink.trim())) return "Tautan grup harus URL HTTP atau HTTPS yang valid.";
   return "";
 };
 
@@ -522,6 +525,7 @@ function EventFields({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
         <Field label="Nama event">{(id) => <TextInput id={id} required minLength={3} maxLength={150} placeholder="mis. NEO 2027" value={draft.name} onChange={(e) => set("name", e.target.value)} />}</Field>
         <Field label="Deskripsi singkat">{(id) => <TextInput id={id} maxLength={5000} placeholder="Tampil di kartu event peserta" value={draft.description} onChange={(e) => set("description", e.target.value)} />}</Field>
       </div>
+      <Field label="Tautan grup event" hint="Opsional. Hanya peserta dengan pendaftaran aktif yang dapat melihat tautan ini.">{(id) => <TextInput id={id} type="url" maxLength={2048} placeholder="https://chat.whatsapp.com/…" value={draft.groupLink} onChange={(e) => set("groupLink", e.target.value)} />}</Field>
       <div className="flex flex-col gap-2">
         <span className="text-[13px] font-semibold text-ink-muted uppercase tracking-wide">Jadwal (WIB)</span>
         <div className="grid gap-4 sm:grid-cols-2">

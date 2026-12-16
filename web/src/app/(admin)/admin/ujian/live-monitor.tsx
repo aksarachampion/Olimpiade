@@ -119,6 +119,7 @@ export function LiveMonitor({
   const manual = rows.filter((s) => s.status === "SUBMITTED" && s.submitMode !== "AUTO").length;
   const autoSub = rows.filter((s) => s.status === "SUBMITTED" && s.submitMode === "AUTO").length;
   const conn = rows.filter((s) => s.status === "IN_PROGRESS" && s.connection !== "ONLINE").length;
+  const needsReview = rows.filter((s) => s.reviewRequired).length;
 
   const counters = [
     { label: "Belum mulai", value: count("NOT_STARTED"), cls: "bg-canvas text-ink" },
@@ -126,6 +127,7 @@ export function LiveMonitor({
     { label: "Dikumpulkan", value: manual + autoSub, hint: `${manual} manual · ${autoSub} otomatis`, cls: "bg-success-soft text-success" },
     { label: "Tidak hadir", value: count("ABSENT"), cls: "bg-warning-soft text-warning" },
     { label: "Gangguan koneksi", value: conn, cls: conn ? "bg-danger-soft text-danger" : "bg-canvas text-ink" },
+    { label: "Perlu pemeriksaan", value: needsReview, hint: `Ambang ${sim.violationReviewThreshold} pelanggaran`, cls: needsReview ? "bg-warning-soft text-warning" : "bg-canvas text-ink" },
   ];
 
   const series = sim.series[w.id] ?? [];
@@ -284,15 +286,16 @@ export function LiveMonitor({
       sortable: true,
       render: (s) => (
         <span className="flex gap-3 text-xs text-ink-muted">
-          <span title="Pindah tab" className={cx(s.tabSwitches >= 3 && "font-semibold text-warning")}>
-            Tab {s.tabSwitches}
+          <span title="Jumlah pelanggaran tercatat" className={cx(s.reviewRequired && "font-semibold text-warning")}>
+            Pelanggaran {s.tabSwitches}
           </span>
           <span title="Offline" className={cx(s.offline >= 2 && "font-semibold text-danger")}>
             Off {s.offline}
           </span>
-          <span title="Ganti perangkat" className={cx(s.deviceChanges > 0 && "font-semibold text-warning")}>
-            Perangkat {s.deviceChanges}
+          <span title="Percobaan membuka sesi dari perangkat atau tab lain" className={cx(s.deviceChanges > 0 && "font-semibold text-warning")}>
+            Perangkat lain {s.deviceChanges}
           </span>
+          {s.reviewRequired && <span className="rounded-full bg-warning-soft px-2 py-0.5 font-semibold text-warning">Periksa</span>}
         </span>
       ),
     },
@@ -366,7 +369,7 @@ export function LiveMonitor({
       </div>
 
       {/* Penghitung */}
-      <section aria-label="Penghitung sesi" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <section aria-label="Penghitung sesi" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {counters.map((c) => (
           <div key={c.label} className={cx("flex flex-col gap-1 rounded-[24px] p-5", c.cls)}>
             <span className="text-[13px] opacity-80">{c.label}</span>
@@ -507,6 +510,8 @@ export function LiveMonitor({
             <dl className="grid grid-cols-2 gap-3">
               {[
                 ["Status", <SessionPill key="s" s={detail} />],
+                ["Pemeriksaan", detail.reviewRequired ? "Perlu ditinjau admin" : "Tidak ditandai"],
+                ["Pelanggaran tercatat", detail.tabSwitches],
                 ["Perangkat", detail.device],
                 ["Mulai", detail.startedAt ? `${detail.startedAt} WIB` : "—"],
                 ["Batas selesai", detail.startedAt ? `${deadline(detail)} WIB` : "—"],

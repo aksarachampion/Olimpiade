@@ -1,4 +1,5 @@
 import "./registration-policies.test.mjs";
+import "./event-engagement.test.mjs";
 import "./payment-calendar-policies.test.mjs";
 import "./free-requirements.test.mjs";
 import "./registration-levels.test.mjs";
@@ -13,6 +14,7 @@ import "./subject-catalog.test.mjs";
 import "./payment-proof-policy.test.mjs";
 import "./calendar-derive.test.mjs";
 import "./exam-clock.test.mjs";
+import "./exam-protection.test.mjs";
 import "./question-csv.test.mjs";
 import "./temp-password.test.mjs";
 import "./question-media.test.mjs";

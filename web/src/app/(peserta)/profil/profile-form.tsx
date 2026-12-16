@@ -35,6 +35,7 @@ function normalizeWhatsapp(raw: string) {
 
 const schema = z.object({
   fullName: personNameSchema,
+  gender: z.enum(["MALE", "FEMALE"]).or(z.literal("")),
   address: z
     .string()
     .trim()
@@ -66,6 +67,7 @@ function validateField(key: FieldKey, value: string): string | undefined {
 
 const fieldLabels: Record<FieldKey, string> = {
   fullName: "Nama lengkap",
+  gender: "Jenis kelamin",
   address: "Alamat lengkap",
   whatsapp: "Nomor WhatsApp",
   school: "Asal sekolah/kampus",
@@ -217,6 +219,7 @@ export function ProfileForm({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         fullName: clean.fullName,
+        ...(clean.gender ? { gender: clean.gender } : {}),
         address: clean.address,
         whatsappNumber: clean.whatsapp,
         schoolName: clean.school,
@@ -443,6 +446,24 @@ export function ProfileForm({
                 maxLength={PERSON_NAME_MAX}
                 className={cx(inputClass, errors.fullName && errorRing)}
               />
+            )}
+          </Field>
+
+          <Field label="Jenis kelamin" fieldId="profil-gender" hint="Opsional. Hanya digunakan untuk melengkapi profil peserta.">
+            {(id, describedBy) => (
+              <SelectBox>
+                <select
+                  id={id}
+                  value={values.gender}
+                  onChange={(e) => update("gender", e.target.value)}
+                  aria-describedby={describedBy}
+                  className={cx(inputClass, "appearance-none pr-11")}
+                >
+                  <option value="">Pilih jenis kelamin</option>
+                  <option value="MALE">Laki-laki</option>
+                  <option value="FEMALE">Perempuan</option>
+                </select>
+              </SelectBox>
             )}
           </Field>
 

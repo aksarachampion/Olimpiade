@@ -8,6 +8,7 @@ import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { getSetting } from "@/server/lib/settings";
 import { notify } from "@/server/modules/notifications/service";
 import { MEDAL_CATEGORIES, MEDAL_INFO, compareRankEntries, medalCutoffs, medalForPosition, resolveMedal, type MedalCategory } from "@/lib/medal";
+import { awardPoints } from "@/server/modules/loyalty/service";
 
 /**
  * M-11 Ranking per event-mapel.
@@ -72,11 +73,25 @@ export async function computeRanking(actor: Actor, competitionSubjectId: string)
  * sekaligus mempublikasikan, kecuali setting "ranking.four_eyes" dimatikan.
  */
 export async function publishRanking(actor: Actor, rankingRunId: string, reason?: string) {
-  const fourEyes = await getSetting("ranking.four_eyes");
+  const [fourEyes, goldPoints, silverPoints, bronzePoints] = await Promise.all([
+    getSetting("ranking.four_eyes"),
+    getSetting("loyalty.points_per_gold_medal"),
+    getSetting("loyalty.points_per_silver_medal"),
+    getSetting("loyalty.points_per_bronze_medal"),
+  ]);
+  const pointsByMedal: Record<MedalCategory, number> = {
+    GOLD: goldPoints,
+    SILVER: silverPoints,
+    BRONZE: bronzePoints,
+    PESERTA_AKTIF: 0,
+  };
   return db.$transaction(async (tx) => {
+    const preview = await tx.rankingRun.findUnique({ where: { id: rankingRunId }, select: { competitionSubjectId: true } });
+    if (!preview) throw notFound("Ranking");
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ranking-publish:${preview.competitionSubjectId}`}))`;
     const run = await tx.rankingRun.findUnique({
       where: { id: rankingRunId },
-      include: { competitionSubject: { include: { subject: true } }, results: { select: { userId: true } } },
+      include: { competitionSubject: { include: { subject: true } }, results: { select: { userId: true, rank: true, awardCategory: true } } },
     });
     if (!run) throw notFound("Ranking");
     if (run.status !== "DRAFT") throw invalidState("Ranking ini sudah dipublikasikan atau digantikan.");
@@ -84,9 +99,46 @@ export async function publishRanking(actor: Actor, rankingRunId: string, reason?
       throw new AppError("FORBIDDEN", "Ranking harus dipublikasikan oleh staf lain (prinsip empat mata).");
     }
     await tx.rankingRun.updateMany({ where: { competitionSubjectId: run.competitionSubjectId, status: "PUBLISHED" }, data: { status: "SUPERSEDED" } });
-    const published = await tx.rankingRun.update({ where: { id: run.id }, data: { status: "PUBLISHED", publishedAt: new Date(), publishedById: actor.id } });
+    const publishedAt = new Date();
+    const publishedCount = await tx.rankingRun.updateMany({
+      where: { id: run.id, status: "DRAFT" },
+      data: { status: "PUBLISHED", publishedAt, publishedById: actor.id },
+    });
+    if (publishedCount.count !== 1) throw invalidState("Ranking ini sudah dipublikasikan atau digantikan.");
+    const published = await tx.rankingRun.findUniqueOrThrow({ where: { id: run.id } });
     await tx.competitionSubject.update({ where: { id: run.competitionSubjectId }, data: { status: "PUBLISHED" } });
     await writeAudit(tx, { actor, action: "RANKING.PUBLISH", entityType: "ranking_runs", entityId: run.id, after: { version: run.version, checksum: run.checksum }, reason });
+
+    const sourcePrefix = `ranking:${run.competitionSubjectId}:`;
+    const previousAwards = await tx.loyaltyTransaction.findMany({
+      where: { sourceType: "RANKING_MEDAL", sourceRef: { startsWith: sourcePrefix } },
+      select: { sourceRef: true, delta: true },
+    });
+    const currentPoints = new Map<string, number>();
+    for (const transaction of previousAwards) {
+      if (transaction.sourceRef) currentPoints.set(transaction.sourceRef, (currentPoints.get(transaction.sourceRef) ?? 0) + transaction.delta);
+    }
+    const resultByUser = new Map(run.results.map((result) => [result.userId, result]));
+    const usersToReconcile = new Set([
+      ...run.results.map((result) => result.userId),
+      ...previousAwards.flatMap((transaction) => transaction.sourceRef?.startsWith(sourcePrefix) ? [transaction.sourceRef.slice(sourcePrefix.length)] : []),
+    ]);
+    for (const userId of usersToReconcile) {
+      const result = resultByUser.get(userId);
+      const medal = result ? resolveMedal(result.awardCategory, result.rank, run.participantCount) : null;
+      const sourceRef = `${sourcePrefix}${userId}`;
+      const delta = (medal ? pointsByMedal[medal] : 0) - (currentPoints.get(sourceRef) ?? 0);
+      if (delta === 0) continue;
+      await awardPoints(tx, {
+        userId,
+        delta,
+        sourceType: "RANKING_MEDAL",
+        sourceRef,
+        reason: `${delta > 0 ? "Bonus" : "Penyesuaian"} poin${medal ? ` ${MEDAL_INFO[medal].label}` : ""} pada ${run.competitionSubject.subject.name}.`,
+        idempotencyKey: `ranking-medal:${run.id}:${userId}`,
+        createdById: actor.id,
+      });
+    }
     for (const r of run.results) {
       await notify(tx, r.userId, "RESULT_PUBLISHED", `Nilai & peringkat ${run.competitionSubject.subject.name} sudah bisa dilihat.`, { email: true });
     }

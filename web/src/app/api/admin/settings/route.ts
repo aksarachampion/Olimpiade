@@ -3,9 +3,9 @@ import { getCurrentActor } from "@/server/auth/session";
 import { getSetting, setSetting, SETTING_DEFAULTS, type SettingKey } from "@/server/lib/settings";
 
 /** Pengaturan sistem yang benar-benar dipakai backend (twibbon punya route sendiri). */
-const EDITABLE = (Object.keys(SETTING_DEFAULTS) as SettingKey[]).filter((key) => key !== "registration.twibbon_url" && key !== "payment.static_qris_file_key");
+const EDITABLE = (Object.keys(SETTING_DEFAULTS) as SettingKey[]).filter((key) => key !== "registration.twibbon_url" && key !== "payment.static_qris_file_key" && key !== "vip.initial_loyalty_points");
 
-const MIN_ONE = new Set<SettingKey>(["exam.heartbeat_seconds", "exam.max_events_per_batch", "auth.otp_ttl_minutes", "auth.otp_max_attempts", "auth.max_failed_logins", "auth.lock_minutes", "ranking.winner_count", "vip.max_subjects"]);
+const MIN_ONE = new Set<SettingKey>(["exam.heartbeat_seconds", "exam.max_events_per_batch", "exam.violation_review_threshold", "auth.otp_ttl_minutes", "auth.otp_max_attempts", "auth.max_failed_logins", "auth.lock_minutes", "ranking.winner_count", "vip.max_subjects"]);
 
 const putSchema = z.object({
   key: z.enum(EDITABLE as [SettingKey, ...SettingKey[]]),
@@ -39,6 +39,9 @@ export async function PUT(request: Request) {
   }
   if (key === "vip.early_benefit_limit" && (typeof value !== "number" || value < 1 || value > 300)) {
     return Response.json({ error: "Batas benefit VIP harus 1–300." }, { status: 422 });
+  }
+  if (key === "exam.violation_review_threshold" && (typeof value !== "number" || value < 1 || value > 100)) {
+    return Response.json({ error: "Ambang pemeriksaan pelanggaran harus 1–100." }, { status: 422 });
   }
   // Nilai 0 pada pengaturan ini mematikan fitur (mis. heartbeat 0 detik, OTP 0 percobaan).
   if (MIN_ONE.has(key) && typeof value === "number" && value < 1) {

@@ -16,7 +16,19 @@ export async function GET(request: Request) {
     return Response.json({ config: null, code: "INVALID_EVENT_ID", error: "ID event yang dipilih tidak valid." }, { status: 400 });
   }
   const requestedEventId = rawEventId ?? undefined;
-  const competition = await db.competition.findFirst({
+  const competitionInclude = {
+    freeRequirements: {
+      where: { isActive: true, isRequired: true, inputType: "FILE_UPLOAD" as const },
+      orderBy: { sortOrder: "asc" as const },
+      select: { id: true, title: true, description: true, minFiles: true, sortOrder: true, actionUrl: true, actionLabel: true, inputType: true },
+    },
+    subjects: {
+      where: { status: "SCHEDULED" as const, subject: { isActive: true } },
+      orderBy: { windowStartAt: "asc" as const },
+      select: { id: true, subject: { select: { name: true, educationLevelId: true } } },
+    },
+  };
+  const openCompetition = await db.competition.findFirst({
     where: {
       ...(requestedEventId ? { id: requestedEventId } : excludeDemoCompetitions),
       status: "PUBLISHED",
@@ -24,24 +36,16 @@ export async function GET(request: Request) {
       registrationCloseAt: { gt: now },
     },
     orderBy: { registrationOpenAt: "desc" },
-    include: {
-      freeRequirements: {
-        where: { isActive: true, isRequired: true, inputType: "FILE_UPLOAD" },
-        orderBy: { sortOrder: "asc" },
-        select: { id: true, title: true, description: true, minFiles: true, sortOrder: true, actionUrl: true, actionLabel: true, inputType: true },
-      },
-      subjects: {
-        where: { status: "SCHEDULED", subject: { isActive: true } },
-        orderBy: { windowStartAt: "asc" },
-        select: {
-          id: true,
-          subject: { select: { name: true, educationLevelId: true } },
-        },
-      },
-    },
+    include: competitionInclude,
   });
+  const activeRegistration = openCompetition ? null : await db.registration.findFirst({
+    where: { userId: actor.id, status: "ACTIVE", ...(requestedEventId ? { competitionId: requestedEventId } : {}) },
+    orderBy: { activatedAt: "desc" },
+    select: { competition: { include: competitionInclude } },
+  });
+  const competition = openCompetition ?? activeRegistration?.competition ?? null;
   if (!competition) {
-    if (requestedEventId) console.error("[registration-config] selected event is not published/open for registration", { competitionId: requestedEventId });
+    if (requestedEventId) console.error("[registration-config] selected event is not open and participant has no active registration", { competitionId: requestedEventId });
     return Response.json({ config: null, code: requestedEventId ? "EVENT_UNAVAILABLE" : "NO_ACTIVE_EVENT", error: requestedEventId ? "Event yang dipilih sudah tidak aktif atau pendaftarannya ditutup." : "Belum ada event aktif yang bisa dipilih." }, { status: requestedEventId ? 404 : 200 });
   }
 
@@ -86,7 +90,7 @@ export async function GET(request: Request) {
   }
   return Response.json({
     config: {
-      competition: { id: competition.id, name: competition.name },
+      competition: { id: competition.id, name: competition.name, groupLink: existing?.status === "ACTIVE" ? competition.groupLink : null },
       educationLevel: profile?.educationLevel?.name ?? "Belum diatur",
       requirements: competition.freeRegistrationEnabled && freeConfigurationValid ? competition.freeRequirements : [],
       freeEnabled: competition.freeRegistrationEnabled && freeConfigurationValid,

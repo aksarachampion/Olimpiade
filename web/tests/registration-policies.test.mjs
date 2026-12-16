@@ -48,8 +48,8 @@ test("VIP ordinal advances from allocation history, including inactive registrat
   assert.equal(nextVipOrdinal(42), 43);
 });
 
-test("VIP welcome points are configured as two and required evidence honors file counts", () => {
-  assert.equal(VIP_INITIAL_LOYALTY_POINTS, 2);
+test("VIP welcome points are fixed at five and required evidence honors file counts", () => {
+  assert.equal(VIP_INITIAL_LOYALTY_POINTS, 5);
   assert.equal(hasRequiredEvidence(5, 5), true);
   assert.equal(hasRequiredEvidence(4, 5), false);
   assert.equal(hasRequiredEvidence(0, 1), false);

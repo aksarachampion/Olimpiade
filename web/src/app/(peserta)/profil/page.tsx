@@ -52,13 +52,14 @@ export default async function ProfilPage() {
   const initial: ProfileData = profile
     ? {
         fullName: profile.fullName,
+        gender: profile.gender ?? "",
         address: profile.address,
         whatsapp: profile.whatsappNumber,
         school: profile.schoolName,
         jenjang: profile.educationLevel ? (formJenjangByCode[profile.educationLevel.code] ?? "") : "",
         grade: profile.grade ?? "",
       }
-    : { fullName: user.name, address: "", whatsapp: "", school: "", jenjang: "", grade: "" };
+    : { fullName: user.name, gender: "", address: "", whatsapp: "", school: "", jenjang: "", grade: "" };
 
   return (
     <>

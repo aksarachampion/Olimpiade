@@ -1,5 +1,5 @@
 export const VIP_EARLY_BENEFIT_LIMIT = 300;
-export const VIP_INITIAL_LOYALTY_POINTS = 2;
+export const VIP_INITIAL_LOYALTY_POINTS = 5;
 
 export const FREE_EVIDENCE_RULES = [
   { title: "Follow Instagram", minFiles: 1 },

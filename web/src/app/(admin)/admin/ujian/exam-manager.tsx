@@ -25,12 +25,13 @@ type View = "jendela" | "monitor";
 export type Sim = {
   loaded: boolean;
   clock: string;
+  violationReviewThreshold: number;
   sessions: ExamSession[];
   windows: ExamWindow[];
   series: Record<string, SeriesPoint[]>;
 };
 
-const EMPTY: Sim = { loaded: false, clock: "--:--", sessions: [], windows: [], series: {} };
+const EMPTY: Sim = { loaded: false, clock: "--:--", violationReviewThreshold: 3, sessions: [], windows: [], series: {} };
 
 const pkgLabel = { DRAFT: "Draf", REVIEW: "Ditinjau", APPROVED: "Disetujui", LOCKED: "Terkunci" } as const;
 
@@ -51,7 +52,7 @@ export function ExamManager() {
       fetchExamOverview().then(
         (data) => {
           if (!alive) return;
-          setSim({ loaded: true, clock: data.clock, windows: data.windows, sessions: data.sessions, series: data.series });
+          setSim({ loaded: true, clock: data.clock, violationReviewThreshold: data.violationReviewThreshold, windows: data.windows, sessions: data.sessions, series: data.series });
           setError(null);
         },
         (err: unknown) => {
@@ -70,7 +71,7 @@ export function ExamManager() {
   const refresh = useCallback(async () => {
     try {
       const data = await fetchExamOverview();
-      setSim({ loaded: true, clock: data.clock, windows: data.windows, sessions: data.sessions, series: data.series });
+      setSim({ loaded: true, clock: data.clock, violationReviewThreshold: data.violationReviewThreshold, windows: data.windows, sessions: data.sessions, series: data.series });
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat data ujian.");

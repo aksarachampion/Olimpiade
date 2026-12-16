@@ -10,6 +10,7 @@ import { awardPoints } from "@/server/modules/loyalty/service";
 import { notify } from "@/server/modules/notifications/service";
 import { scoreSession } from "@/server/modules/scoring/service";
 import { SESSION_REASON_MIN, planExtension, planReset } from "./session-policy";
+import { EXAM_EVENT_TYPES, isExamViolation, type ExamEventName } from "@/lib/exam-protection";
 
 /**
  * M-09 Mesin ujian. Semua waktu memakai jam SERVER (WV-22), bukan jam browser.
@@ -17,8 +18,6 @@ import { SESSION_REASON_MIN, planExtension, planReset } from "./session-policy";
  * - Jawaban di-UPSERT per nomor dengan client_seq (jawaban lama tidak menimpa yang baru).
  * - Kunci jawaban (is_correct) TIDAK PERNAH dikirim ke browser.
  */
-
-const VIOLATIONS: ExamEventType[] = ["VISIBILITY_HIDDEN", "WINDOW_BLUR", "FULLSCREEN_EXIT", "MULTI_TAB_DETECTED", "COPY_ATTEMPT", "PASTE_ATTEMPT"];
 
 /** Daftar ujian peserta + status jendela waktu (Kompetisi Saya / Beranda). */
 export async function listMyExams(userId: string, now = new Date()) {
@@ -52,8 +51,59 @@ export async function listMyExams(userId: string, now = new Date()) {
 export const startSchema = z.object({
   registrationSubjectId: z.string().uuid(),
   clientId: z.string().min(8).max(100),
-  clientMeta: z.object({ userAgent: z.string().max(300).optional(), screen: z.string().max(30).optional() }).optional(),
+  attemptId: z.string().uuid(),
 });
+
+async function recordBlockedClientStart(sessionId: string, attemptId: string) {
+  await db.$transaction(async (tx) => {
+    const inserted = await tx.examEvent.createMany({
+      data: [{
+        examSessionId: sessionId,
+        eventType: "MULTI_TAB_DETECTED",
+        dedupeKey: `start:${attemptId}`,
+        payload: { source: "start" },
+      }],
+      skipDuplicates: true,
+    });
+    if (inserted.count) {
+      await tx.examSession.update({
+        where: { id: sessionId },
+        data: { violationCount: { increment: 1 } },
+      });
+    }
+  });
+}
+
+async function claimExistingSession(sessionId: string, clientId: string, attemptId: string) {
+  const singleActive = await getSetting("exam.single_active_session");
+  let session = await db.examSession.findUniqueOrThrow({ where: { id: sessionId } });
+  if (session.status !== "IN_PROGRESS") throw invalidState("Ujian ini sudah selesai.");
+
+  if (!singleActive || session.activeClientId === clientId) {
+    const updated = await db.examSession.updateMany({
+      where: { id: sessionId, status: "IN_PROGRESS", ...(singleActive ? { activeClientId: clientId } : {}) },
+      data: { activeClientId: clientId, lastHeartbeatAt: new Date() },
+    });
+    if (updated.count) return db.examSession.findUniqueOrThrow({ where: { id: sessionId } });
+    session = await db.examSession.findUniqueOrThrow({ where: { id: sessionId } });
+  }
+
+  if (singleActive && !session.activeClientId) {
+    const claimed = await db.examSession.updateMany({
+      where: { id: sessionId, status: "IN_PROGRESS", activeClientId: null },
+      data: { activeClientId: clientId, lastHeartbeatAt: new Date() },
+    });
+    if (claimed.count) return db.examSession.findUniqueOrThrow({ where: { id: sessionId } });
+    session = await db.examSession.findUniqueOrThrow({ where: { id: sessionId } });
+  }
+
+  if (session.status !== "IN_PROGRESS") throw invalidState("Ujian ini sudah selesai.");
+  if (singleActive && session.activeClientId !== clientId) {
+    await recordBlockedClientStart(sessionId, attemptId);
+    throw new AppError("CONFLICT", "Sesi ujian sedang aktif di tab atau perangkat lain. Minta panitia membuka kunci perangkat jika perlu.");
+  }
+  return session;
+}
 
 /** API-EXAM-03 Mulai ujian (idempoten). */
 export async function startExam(actor: Actor, raw: unknown) {
@@ -67,8 +117,7 @@ export async function startExam(actor: Actor, raw: unknown) {
 
   if (rs.examSession) {
     if (rs.examSession.status !== "IN_PROGRESS") throw invalidState("Ujian ini sudah selesai.");
-    // Satu perangkat aktif (DEC-24): perangkat yang baru masuk mengambil alih.
-    return db.examSession.update({ where: { id: rs.examSession.id }, data: { activeClientId: input.clientId } });
+    return claimExistingSession(rs.examSession.id, input.clientId, input.attemptId);
   }
 
   const cs = rs.competitionSubject;
@@ -90,13 +139,14 @@ export async function startExam(actor: Actor, raw: unknown) {
         startedAt: now,
         deadlineAt: deadline,
         activeClientId: input.clientId,
-        clientMeta: input.clientMeta,
+        lastHeartbeatAt: now,
       },
     });
   } catch (err) {
-    // Dua klik bersamaan: yang kalah cukup memakai sesi yang sudah dibuat.
+    // Dua klik bersamaan: yang kalah hanya boleh memakai sesi dari klien yang memenangi kunci.
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-      return db.examSession.findUniqueOrThrow({ where: { registrationSubjectId: rs.id } });
+      const existing = await db.examSession.findUniqueOrThrow({ where: { registrationSubjectId: rs.id } });
+      return claimExistingSession(existing.id, input.clientId, input.attemptId);
     }
     throw err;
   }
@@ -109,8 +159,10 @@ async function ownSession(actor: Actor, sessionId: string) {
 }
 
 /** Lembar soal untuk peserta — tanpa kunci jawaban. */
-export async function getExamPaper(actor: Actor, sessionId: string) {
+export async function getExamPaper(actor: Actor, sessionId: string, clientId: string) {
   const s = await ownSession(actor, sessionId);
+  if (s.status !== "IN_PROGRESS") throw invalidState("Ujian ini sudah selesai.");
+  await assertActiveClient(s, clientId);
   const [cs, answers] = await Promise.all([
     db.competitionSubject.findUniqueOrThrow({
       where: { id: s.competitionSubjectId },
@@ -157,7 +209,12 @@ async function assertWritable(s: { status: string; deadlineAt: Date; activeClien
   if (s.status !== "IN_PROGRESS") throw invalidState("Ujian sudah dikirim.");
   const grace = await getSetting("exam.grace_seconds");
   if (Date.now() > s.deadlineAt.getTime() + grace * 1000) throw new AppError("WINDOW_CLOSED", "Waktu ujian sudah habis.");
-  if ((await getSetting("exam.single_active_session")) && s.activeClientId && s.activeClientId !== clientId) {
+  await assertActiveClient(s, clientId);
+  return { grace, singleActive: await getSetting("exam.single_active_session") };
+}
+
+async function assertActiveClient(s: { id?: string; status: string; activeClientId: string | null }, clientId: string) {
+  if ((await getSetting("exam.single_active_session")) && s.activeClientId !== clientId) {
     throw new AppError("CONFLICT", "Ujian sedang dibuka di perangkat/tab lain.");
   }
 }
@@ -166,7 +223,7 @@ async function assertWritable(s: { status: string; deadlineAt: Date; activeClien
 export async function saveAnswer(actor: Actor, sessionId: string, raw: unknown) {
   const input = answerSchema.parse(raw);
   const s = await ownSession(actor, sessionId);
-  await assertWritable(s, input.clientId);
+  const writable = await assertWritable(s, input.clientId);
 
   const entry = await db.competitionSubjectQuestion.findUnique({
     where: { competitionSubjectId_questionNumber: { competitionSubjectId: s.competitionSubjectId, questionNumber: input.questionNumber } },
@@ -178,16 +235,28 @@ export async function saveAnswer(actor: Actor, sessionId: string, raw: unknown) 
   }
 
   // UPSERT bersyarat: hanya menimpa bila client_seq lebih baru (Database-Specification §11.1).
-  const affected = await db.$executeRaw`
-    INSERT INTO exam_answers (exam_session_id, question_number, question_id, selected_option_id, client_seq, is_flagged, answered_at)
-    VALUES (${s.id}::uuid, ${input.questionNumber}, ${entry.questionId}::uuid, ${input.selectedOptionId}::uuid, ${input.clientSeq}, ${input.isFlagged}, now())
-    ON CONFLICT (exam_session_id, question_number) DO UPDATE
-      SET selected_option_id = EXCLUDED.selected_option_id,
-          client_seq = EXCLUDED.client_seq,
-          is_flagged = EXCLUDED.is_flagged,
-          answered_at = now(),
-          updated_count = exam_answers.updated_count + 1
-      WHERE exam_answers.client_seq < EXCLUDED.client_seq`;
+  const affected = await db.$transaction(async (tx) => {
+    const touched = await tx.examSession.updateMany({
+      where: {
+        id: s.id,
+        status: "IN_PROGRESS",
+        deadlineAt: { gte: new Date(Date.now() - writable.grace * 1000) },
+        ...(writable.singleActive ? { activeClientId: input.clientId } : {}),
+      },
+      data: { lastHeartbeatAt: new Date() },
+    });
+    if (!touched.count) throw new AppError("CONFLICT", "Sesi ujian berubah. Muat ulang halaman sebelum melanjutkan.");
+    return tx.$executeRaw`
+      INSERT INTO exam_answers (exam_session_id, question_number, question_id, selected_option_id, client_seq, is_flagged, answered_at)
+      VALUES (${s.id}::uuid, ${input.questionNumber}, ${entry.questionId}::uuid, ${input.selectedOptionId}::uuid, ${input.clientSeq}, ${input.isFlagged}, now())
+      ON CONFLICT (exam_session_id, question_number) DO UPDATE
+        SET selected_option_id = EXCLUDED.selected_option_id,
+            client_seq = EXCLUDED.client_seq,
+            is_flagged = EXCLUDED.is_flagged,
+            answered_at = now(),
+            updated_count = exam_answers.updated_count + 1
+        WHERE exam_answers.client_seq < EXCLUDED.client_seq`;
+  });
   return { saved: affected > 0, serverNow: new Date() };
 }
 
@@ -196,32 +265,73 @@ export const eventsSchema = z.object({
   events: z
     .array(
       z.object({
-        type: z.enum(["VISIBILITY_HIDDEN", "VISIBILITY_VISIBLE", "WINDOW_BLUR", "WINDOW_FOCUS", "FULLSCREEN_EXIT", "RECONNECT", "OFFLINE", "RESUME", "MULTI_TAB_DETECTED", "COPY_ATTEMPT", "PASTE_ATTEMPT"]),
+        eventId: z.string().uuid(),
+        type: z.enum(EXAM_EVENT_TYPES),
         at: z.coerce.date().optional(),
-        payload: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+        payload: z.record(z.string().max(40), z.union([z.string().max(100), z.number().finite(), z.boolean()])).refine((value) => Object.keys(value).length <= 8).optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(100),
 });
 
-/** API-EXAM-06 Log aktivitas (batch). Sanksi pelanggaran menunggu DEC-07: saat ini hanya dicatat. */
+/** API-EXAM-06 Log aktivitas (batch) dengan deduplikasi retry. Tidak ada diskualifikasi otomatis. */
 export async function logExamEvents(actor: Actor, sessionId: string, raw: unknown) {
   const input = eventsSchema.parse(raw);
   const max = await getSetting("exam.max_events_per_batch");
   const events = input.events.slice(0, max);
   const s = await ownSession(actor, sessionId);
-  if (s.status !== "IN_PROGRESS") return { logged: 0 };
-  const violations = events.filter((e) => VIOLATIONS.includes(e.type)).length;
-  await db.$transaction([
-    db.examEvent.createMany({
-      data: events.map((e) => ({ examSessionId: s.id, eventType: e.type, clientOccurredAt: e.at, payload: e.payload })),
-    }),
-    db.examSession.update({
+  if (s.status !== "IN_PROGRESS") {
+    const reviewThreshold = await getSetting("exam.violation_review_threshold");
+    return {
+      logged: 0,
+      newViolations: 0,
+      violationCount: s.violationCount,
+      processedEventIds: events.map((event) => event.eventId),
+      reviewRequired: s.violationCount >= reviewThreshold,
+      reviewThreshold,
+    };
+  }
+  await assertActiveClient(s, input.clientId);
+  const singleActive = await getSetting("exam.single_active_session");
+  const grouped = new Map<ExamEventName, typeof events>();
+  for (const event of events) grouped.set(event.type, [...(grouped.get(event.type) ?? []), event]);
+  const result = await db.$transaction(async (tx) => {
+    const touched = await tx.examSession.updateMany({
+      where: { id: s.id, status: "IN_PROGRESS", ...(singleActive ? { activeClientId: input.clientId } : {}) },
+      data: { lastHeartbeatAt: new Date() },
+    });
+    if (!touched.count) throw new AppError("CONFLICT", "Sesi ujian tidak lagi aktif pada perangkat ini.");
+    let logged = 0;
+    let newViolations = 0;
+    for (const [type, group] of grouped) {
+      const inserted = await tx.examEvent.createMany({
+        data: group.map((event) => ({
+          examSessionId: s.id,
+          eventType: type as ExamEventType,
+          dedupeKey: `client:${event.eventId}`,
+          clientOccurredAt: event.at,
+          payload: event.payload,
+        })),
+        skipDuplicates: true,
+      });
+      logged += inserted.count;
+      if (isExamViolation(type)) newViolations += inserted.count;
+    }
+    const updated = await tx.examSession.update({
       where: { id: s.id },
-      data: { lastHeartbeatAt: new Date(), ...(violations ? { violationCount: { increment: violations } } : {}) },
-    }),
-  ]);
-  return { logged: events.length };
+      data: newViolations ? { violationCount: { increment: newViolations } } : {},
+      select: { violationCount: true },
+    });
+    return { logged, newViolations, violationCount: updated.violationCount };
+  });
+  const threshold = await getSetting("exam.violation_review_threshold");
+  return {
+    ...result,
+    processedEventIds: events.map((event) => event.eventId),
+    reviewRequired: result.violationCount >= threshold,
+    reviewThreshold: threshold,
+  };
 }
 
 async function finalizeSubmission(sessionId: string, submitType: "MANUAL" | "AUTO" | "ADMIN", submittedAt: Date) {
@@ -253,14 +363,12 @@ async function finalizeSubmission(sessionId: string, submitType: "MANUAL" | "AUT
 export async function submitExam(actor: Actor, sessionId: string, clientId: string) {
   const s = await ownSession(actor, sessionId);
   if (s.status !== "IN_PROGRESS") return { submitted: false, status: s.status };
+  await assertActiveClient(s, clientId);
   const grace = await getSetting("exam.grace_seconds");
   const now = new Date();
   if (now.getTime() > s.deadlineAt.getTime() + grace * 1000) {
     await finalizeSubmission(s.id, "AUTO", s.deadlineAt);
     return { submitted: true, status: "SUBMITTED" as const };
-  }
-  if ((await getSetting("exam.single_active_session")) && s.activeClientId && s.activeClientId !== clientId) {
-    throw new AppError("CONFLICT", "Ujian sedang dibuka di perangkat/tab lain.");
   }
   // Tepat pada/setelah deadline server dihitung pengumpulan otomatis (waktu submit = deadline, UP-04).
   const onTime = now < s.deadlineAt;
@@ -489,8 +597,17 @@ export async function getExamEntry(actor: Actor, registrationSubjectId: string, 
 }
 
 /** Status sesi untuk polling: waktu server, deadline (ikut perpanjangan), dan status. */
-export async function getSessionStatus(actor: Actor, sessionId: string) {
+export async function getSessionStatus(actor: Actor, sessionId: string, clientId: string) {
   const s = await ownSession(actor, sessionId);
+  if (s.status === "IN_PROGRESS") {
+    await assertActiveClient(s, clientId);
+    const singleActive = await getSetting("exam.single_active_session");
+    const touched = await db.examSession.updateMany({
+      where: { id: sessionId, status: "IN_PROGRESS", ...(singleActive ? { activeClientId: clientId } : {}) },
+      data: { lastHeartbeatAt: new Date() },
+    });
+    if (!touched.count) throw new AppError("CONFLICT", "Sesi ujian tidak lagi aktif pada perangkat ini.");
+  }
   return {
     status: s.status,
     submitType: s.submitType,
