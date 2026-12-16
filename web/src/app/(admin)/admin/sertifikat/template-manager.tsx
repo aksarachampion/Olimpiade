@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { AdminButton, ConfirmDialog, Field, RowAction, SelectInput, SidePanel, StatusPill, TextInput, Toggle, useToast } from "@/components/admin/kit";
+import { AdminButton, ConfirmDialog, Field, SelectInput, SidePanel, StatusPill, TextInput, Toggle, useToast } from "@/components/admin/kit";
 import { Badge, Card, Note, cx } from "@/components/ui/primitives";
 import {
   CERTIFICATE_FIELD_KEYS,
@@ -225,13 +225,15 @@ export function TemplateManager({ competitions, eventId }: { competitions: Compe
                         </span>
                         <span className="text-[11px] text-ink-muted">Diubah {fmtDateTime(t.updatedAt)}</span>
                       </span>
-                      <span className="flex flex-wrap justify-end gap-1">
-                        <RowAction icon="eye" label={`Pratinjau ${t.name}`} onClick={() => void openPreview(t)} />
-                        {!t.builtin && t.background === "ok" && <RowAction icon="edit" label={`Atur tata letak ${t.name}`} onClick={() => setEditing(t)} />}
-                        <RowAction icon="image" label={t.builtin ? `Unggah latar untuk ${t.name}` : `Ganti latar ${t.name}`} onClick={() => pickReplacement(t)} />
+                      <span className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto">
+                        <AdminButton variant="ghost" icon="eye" className="min-h-9 px-3 text-[13px]" aria-label={`Pratinjau ${t.name}`} onClick={() => void openPreview(t)}>Pratinjau</AdminButton>
+                        {!t.builtin && t.background === "ok" && <AdminButton variant="ghost" icon="edit" className="min-h-9 px-3 text-[13px]" aria-label={`Atur tata letak ${t.name}`} onClick={() => setEditing(t)}>Atur teks</AdminButton>}
+                        <AdminButton variant="ghost" icon="image" className="min-h-9 px-3 text-[13px]" aria-label={t.builtin ? `Unggah latar untuk ${t.name}` : `Ganti latar ${t.name}`} onClick={() => pickReplacement(t)}>{t.builtin ? "Unggah latar" : "Ganti latar"}</AdminButton>
                         {!t.builtin && (
                           <AdminButton
-                            variant={t.isActive ? "ghost" : "secondary"}
+                            variant={t.isActive ? "secondary" : "primary"}
+                            icon={t.isActive ? undefined : "check"}
+                            className="min-h-9 px-3.5 text-[13px]"
                             disabled={!!busy || (!t.isActive && t.background !== "ok")}
                             title={!t.isActive && t.background !== "ok" ? "Unggah gambar latar dulu" : undefined}
                             onClick={() =>
@@ -245,7 +247,7 @@ export function TemplateManager({ competitions, eventId }: { competitions: Compe
                             {t.isActive ? "Nonaktifkan" : "Aktifkan"}
                           </AdminButton>
                         )}
-                        {t.certificateCount === 0 && <RowAction icon="trash" tone="danger" label={`Hapus ${t.name}`} onClick={() => setDeleting(t)} />}
+                        {t.certificateCount === 0 && <AdminButton variant="ghost" icon="trash" className="min-h-9 px-3 text-[13px] text-danger hover:text-danger" aria-label={`Hapus ${t.name}`} onClick={() => setDeleting(t)}>Hapus</AdminButton>}
                       </span>
                     </li>
                   ))}
