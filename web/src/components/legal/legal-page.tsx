@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ThemeLogo } from "@/components/brand/theme-logo";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { Card, IconTile, cx } from "@/components/ui/primitives";
-import { getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
+import { getAdminWhatsAppDisplay, getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
 import { LEGAL_DRAFT_NOTICE, LEGAL_EFFECTIVE_DATE, LEGAL_PATHS } from "@/lib/legal";
 
 export type LegalSection = { id: string; title: string; body: ReactNode };
@@ -22,7 +22,7 @@ export function ContactLink() {
   const href = getAdminWhatsAppHref();
   return href ? (
     <a href={href} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-blue-deep underline underline-offset-2 hover:text-brand-blue">
-      WhatsApp panitia
+      WhatsApp panitia ({getAdminWhatsAppDisplay()})
     </a>
   ) : (
     <>
