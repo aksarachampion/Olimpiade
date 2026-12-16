@@ -91,7 +91,8 @@ async function storeBackground(competitionId: string, bytes: Buffer) {
   const key = `${TEMPLATE_BLOB_PREFIX}${competitionId}/${randomUUID()}.${kind === "png" ? "png" : "jpg"}`;
   try {
     await put(key, bytes, { access: "private", addRandomSuffix: false, allowOverwrite: false, contentType: kind === "png" ? "image/png" : "image/jpeg", cacheControlMaxAge: 60 });
-  } catch {
+  } catch (err) {
+    console.error("[certificate-template] gagal menyimpan latar", key, err);
     throw new AppError("PROVIDER_ERROR", "Gambar latar gagal disimpan. Coba lagi beberapa saat.");
   }
   return { key, width: size.width, height: size.height, orientation: (size.width >= size.height ? "landscape" : "portrait") as CertificateLayout["orientation"] };
