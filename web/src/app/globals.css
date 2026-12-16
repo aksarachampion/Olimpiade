@@ -96,12 +96,25 @@ body {
   font-family: var(--font-sans);
 }
 
-:focus-visible {
-  outline: 3px solid var(--color-brand-blue);
-  outline-offset: 2px;
+/* Di dalam @layer base supaya utilitas seperti `outline-none` (kolom yang sudah punya
+   bingkai fokus sendiri lewat focus-within) bisa menimpanya. */
+@layer base {
+  :focus-visible {
+    outline: 3px solid var(--color-brand-blue);
+    outline-offset: 2px;
+  }
+
+  /* Wadah yang hanya menerima fokus lewat skrip (tabIndex=-1, mis. panel langkah wizard) tidak perlu cincin fokus. */
+  [tabindex="-1"]:focus-visible {
+    outline: none;
+  }
 }
 
-/* Wadah yang hanya menerima fokus lewat skrip (tabIndex=-1, mis. panel langkah wizard) tidak perlu cincin fokus. */
-[tabindex="-1"]:focus-visible {
-  outline: none;
+/* Autofill Chrome/Edge: jangan beri latar biru muda kotak di dalam kolom berbingkai bulat. */
+input.bg-transparent:-webkit-autofill,
+input.bg-transparent:-webkit-autofill:hover,
+input.bg-transparent:-webkit-autofill:focus {
+  -webkit-text-fill-color: currentColor;
+  caret-color: currentColor;
+  transition: background-color 9999s ease-out 0s;
 }

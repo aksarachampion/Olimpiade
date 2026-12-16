@@ -94,7 +94,7 @@ async function storeBackground(competitionId: string, bytes: Buffer) {
   } catch (err) {
     console.error("[certificate-template] gagal menyimpan latar", key, err);
     const reason = err instanceof Error ? err.message : "";
-    if (/token/i.test(reason)) throw new AppError("PROVIDER_ERROR", "Penyimpanan file belum dikonfigurasi di server (BLOB_READ_WRITE_TOKEN). Hubungi pengelola server.");
+    if (/token|credential/i.test(reason)) throw new AppError("PROVIDER_ERROR", "Penyimpanan file (Vercel Blob) belum tersambung ke server. Sambungkan Blob store ke project lalu redeploy.");
     if (/private/i.test(reason)) throw new AppError("PROVIDER_ERROR", "Penyimpanan file di server belum mendukung file privat. Hubungi pengelola server.");
     throw new AppError("PROVIDER_ERROR", "Gambar latar gagal disimpan. Coba lagi beberapa saat.");
   }
@@ -120,6 +120,9 @@ export async function createTemplate(actor: Actor, raw: unknown, bytes: Buffer) 
   const bg = await storeBackground(competition.id, bytes);
   try {
     return await db.$transaction(async (tx) => {
+      // Template pertama untuk event + jenis ini langsung aktif, agar unggahan langsung terpakai.
+      const hasActive = await tx.certificateTemplate.count({ where: { competitionId: competition.id, type: input.type, isActive: true } });
+      const activate = hasActive === 0;
       const row = await tx.certificateTemplate.create({
         data: {
           competitionId: competition.id,
@@ -127,7 +130,7 @@ export async function createTemplate(actor: Actor, raw: unknown, bytes: Buffer) 
           name: input.name,
           backgroundFileKey: bg.key,
           layout: defaultCertificateLayout(bg.orientation) as unknown as Prisma.InputJsonValue,
-          isActive: false,
+          isActive: activate,
         },
       });
       await writeAudit(tx, {
@@ -135,9 +138,9 @@ export async function createTemplate(actor: Actor, raw: unknown, bytes: Buffer) 
         action: "CERTIFICATE_TEMPLATE.CREATE",
         entityType: "certificate_templates",
         entityId: row.id,
-        after: { competitionId: row.competitionId, type: row.type, name: row.name, backgroundFileKey: bg.key, width: bg.width, height: bg.height, bytes: bytes.length },
+        after: { competitionId: row.competitionId, type: row.type, name: row.name, isActive: row.isActive, backgroundFileKey: bg.key, width: bg.width, height: bg.height, bytes: bytes.length },
       });
-      return { id: row.id };
+      return { id: row.id, activated: activate };
     });
   } catch (err) {
     await removeBackground(bg.key);

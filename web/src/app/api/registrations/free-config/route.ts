@@ -46,9 +46,23 @@ export async function GET(request: Request) {
   }
 
   const freeConfigurationValid = !competition.freeRegistrationEnabled || isCurrentFreeEvidenceConfiguration(competition.freeRequirements);
-  const kisiGrantedCount = await db.registration.count({ where: { competitionId: competition.id, kisiGrantedAt: { not: null } } });
-
-  const profile = await getProfile(actor.id);
+  // Tiga query ini tidak saling bergantung: jalankan bersamaan agar halaman daftar cepat terbuka.
+  const [kisiGrantedCount, profile, existing] = await Promise.all([
+    db.registration.count({ where: { competitionId: competition.id, kisiGrantedAt: { not: null } } }),
+    getProfile(actor.id),
+    db.registration.findFirst({
+      where: { userId: actor.id, competitionId: competition.id, status: { not: "CANCELLED" } },
+      select: {
+        id: true,
+        status: true,
+        registrationType: true,
+        priceAmount: true,
+        submissions: { select: { freeRequirementId: true, status: true, reviewNote: true, valueText: true } },
+        payments: { where: { purpose: "REGISTRATION" }, orderBy: { createdAt: "desc" }, take: 1, select: { id: true, qrPayload: true, amount: true, status: true, expiresAt: true, manualProofFileKey: true, manualProofUploadedAt: true } },
+        subjects: { select: { competitionSubjectId: true, competitionSubject: { select: { subject: { select: { name: true } } } } } },
+      },
+    }),
+  ]);
   if (!profile || !isProfileComplete(profile) || !profile.educationLevelId) {
     return Response.json({ error: "Lengkapi profil dan pilih jenjang pendidikan sebelum mendaftar.", code: "PROFILE_INCOMPLETE", redirectTo: "/profil" }, { status: 409 });
   }
@@ -70,18 +84,6 @@ export async function GET(request: Request) {
       scheduledSubjects: competition.subjects.length,
     });
   }
-  const existing = await db.registration.findFirst({
-    where: { userId: actor.id, competitionId: competition.id, status: { not: "CANCELLED" } },
-    select: {
-      id: true,
-      status: true,
-      registrationType: true,
-      priceAmount: true,
-      submissions: { select: { freeRequirementId: true, status: true, reviewNote: true, valueText: true } },
-      payments: { where: { purpose: "REGISTRATION" }, orderBy: { createdAt: "desc" }, take: 1, select: { id: true, qrPayload: true, amount: true, status: true, expiresAt: true, manualProofFileKey: true, manualProofUploadedAt: true } },
-      subjects: { select: { competitionSubjectId: true, competitionSubject: { select: { subject: { select: { name: true } } } } } },
-    },
-  });
   return Response.json({
     config: {
       competition: { id: competition.id, name: competition.name },

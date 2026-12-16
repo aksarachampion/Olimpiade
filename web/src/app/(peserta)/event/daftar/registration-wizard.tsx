@@ -582,11 +582,14 @@ export function RegistrationWizard({
     ? null
     : effType === "VIP" ? vip.total : freeRegistrationAmount ?? freeAmount;
 
+  const loadingConfig = !draftReady && !freeConfigError;
+
   return (
     <>
       <Steps label="Tahapan" steps={steps} />
 
-      <div className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
+      {loadingConfig && <WizardSkeleton />}
+      <div className={cx("grid items-start gap-5 xl:grid-cols-[2fr_1fr]", loadingConfig && "hidden")}>
         <Card as="section" className="flex min-w-0 flex-col gap-5 sm:p-7">
           <div ref={headingRef} tabIndex={-1} className="scroll-mt-24 outline-none">
             {step === 2 && (
@@ -1207,6 +1210,47 @@ function FreeStatusCard({ existing }: { existing: ExistingRegistration }) {
         <Icon name="check" size={16} strokeWidth={2.5} /> {text}
       </span>
       <ButtonLink href="/beranda" variant="outline" className="min-h-11 px-4">Pantau di Beranda</ButtonLink>
+    </div>
+  );
+}
+
+/** Kerangka tampilan saat data event & mapel masih dimuat. */
+function WizardSkeleton() {
+  const bar = "animate-pulse rounded-lg bg-canvas";
+  return (
+    <div role="status" aria-label="Memuat pendaftaran" className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
+      <Card as="section" className="flex flex-col gap-5 sm:p-7">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col gap-2">
+            <span className={cx(bar, "h-6 w-48")} />
+            <span className={cx(bar, "h-4 w-64")} />
+          </div>
+          <span className={cx(bar, "h-8 w-24 rounded-full")} />
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => <span key={i} className={cx(bar, "h-12 rounded-[14px]")} />)}
+        </div>
+        <span className={cx(bar, "h-16 rounded-2xl")} />
+        <div className="flex justify-between gap-3">
+          <span className={cx(bar, "h-12 w-24 rounded-xl")} />
+          <span className={cx(bar, "h-12 w-44 rounded-xl")} />
+        </div>
+      </Card>
+      <Card className="flex flex-col gap-4">
+        <span className={cx(bar, "h-5 w-28")} />
+        {Array.from({ length: 3 }, (_, i) => (
+          <div key={i} className="flex justify-between gap-3">
+            <span className={cx(bar, "h-4 w-16")} />
+            <span className={cx(bar, "h-4 w-28")} />
+          </div>
+        ))}
+        <span className={cx(bar, "h-px w-full")} />
+        <div className="flex justify-between gap-3">
+          <span className={cx(bar, "h-5 w-14")} />
+          <span className={cx(bar, "h-7 w-32")} />
+        </div>
+      </Card>
+      <span className="sr-only">Memuat event dan pilihan mata pelajaran…</span>
     </div>
   );
 }
