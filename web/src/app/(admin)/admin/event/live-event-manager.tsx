@@ -29,7 +29,7 @@ const LEVELS = [
   { code: "SD", label: "SD/MI" },
   { code: "SMP", label: "SMP/MTs" },
   { code: "SMA", label: "SMA/MA/SMK" },
-  { code: "UNIVERSITAS", label: "Perguruan Tinggi" },
+  { code: "UNIVERSITAS", label: "Universitas" },
 ] as const;
 
 /* ------------------------------------------------------------------ */
@@ -240,7 +240,7 @@ export function LiveEventManager() {
     const ok = await run(async () => {
       const failed: string[] = [];
       for (const t of targets) {
-        try { await request(`/api/admin/competitions/${active.id}/subjects`, "POST", { levelCode: t.levelCode, code: t.item.code, name: t.item.name, ...times }); }
+        try { await request(`/api/admin/competitions/${active.id}/subjects`, "POST", { levelCode: t.levelCode, subjectId: t.item.id, ...times }); }
         catch (cause) { failed.push(`${levelLabel(t.levelCode)}: ${cause instanceof Error ? cause.message : "gagal"}`); }
       }
       if (failed.length === targets.length) throw new Error(failed.join(" "));

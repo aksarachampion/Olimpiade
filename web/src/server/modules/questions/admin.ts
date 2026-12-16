@@ -6,6 +6,13 @@ import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { mediaKeysOf } from "@/lib/question-media";
+import {
+  FIXED_PACKAGE_SLOTS,
+  FIXED_PACKAGE_TOTAL_QUESTIONS,
+  groupAndSortQuestionsByDifficulty,
+  pointsForDifficulty,
+  summarizeBankPackageQuota,
+} from "@/lib/question-package";
 import { saveScoringRules } from "@/server/modules/competitions/service";
 import { STATUS_FLOW, lockPackage, questionSchema, savePackage, validatePackage } from "./service";
 
@@ -23,13 +30,13 @@ export const PACKAGE_LOCK_ROLES: Role[] = ["SUPER_ADMIN", "ADMIN"];
 
 const emptyDiff = () => ({ EASY: 0, MEDIUM: 0, HARD: 0, VERY_HARD: 0 }) as Record<Difficulty, number>;
 
-/** Aturan skor standar (WV-18): 1–8 Mudah 2 poin, 9–16 Sedang 3, 17–24 Sulit 4, 25–30 Sangat sulit 5. */
-export const DEFAULT_SCORING = [
-  { difficulty: "EASY", numberFrom: 1, numberTo: 8, points: 2 },
-  { difficulty: "MEDIUM", numberFrom: 9, numberTo: 16, points: 3 },
-  { difficulty: "HARD", numberFrom: 17, numberTo: 24, points: 4 },
-  { difficulty: "VERY_HARD", numberFrom: 25, numberTo: 30, points: 5 },
-] as const;
+/** Aturan skor standar: 1–9 Mudah (2 poin), 10–17 Sedang (3), 18–24 Sulit (4), 25–30 Sangat Sulit (5) = 100 poin. */
+export const DEFAULT_SCORING = FIXED_PACKAGE_SLOTS.map((r) => ({
+  difficulty: r.difficulty,
+  numberFrom: r.numberFrom,
+  numberTo: r.numberTo,
+  points: r.points,
+}));
 
 const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -54,11 +61,16 @@ export async function getBankMeta() {
   return {
     levels: levels.map((l) => ({
       ...l,
-      subjects: l.subjects.map((s) => ({
-        ...s,
-        counts: bySubject.get(s.id)?.status ?? { DRAFT: 0, REVIEW: 0, APPROVED: 0, ARCHIVED: 0 },
-        approved: bySubject.get(s.id)?.approved ?? emptyDiff(),
-      })),
+      subjects: l.subjects.map((s) => {
+        const counts = bySubject.get(s.id)?.status ?? { DRAFT: 0, REVIEW: 0, APPROVED: 0, ARCHIVED: 0 };
+        const approved = bySubject.get(s.id)?.approved ?? emptyDiff();
+        return {
+          ...s,
+          counts,
+          approved,
+          quota: summarizeBankPackageQuota(approved),
+        };
+      }),
     })),
   };
 }
@@ -90,6 +102,7 @@ function toQuestionDto(q: QuestionRow) {
     levelId: q.subject.educationLevel.id,
     levelName: q.subject.educationLevel.name,
     difficulty: q.difficulty,
+    points: pointsForDifficulty(q.difficulty),
     status: q.status,
     version: q.version,
     content: q.content,
@@ -110,8 +123,8 @@ function toQuestionDto(q: QuestionRow) {
 }
 export type QuestionDto = ReturnType<typeof toQuestionDto>;
 
-/** Daftar soal untuk tabel bank (filter jenjang/mapel; status & tingkat difilter di klien). */
-export async function listBank(raw: unknown) {
+/** Daftar soal untuk tabel bank (filter jenjang/mapel; dikelompokkan & diurutkan berdasarkan tingkat kesulitan). */
+export async function listBank(raw: unknown = {}) {
   const f = bankFilterSchema.parse(raw);
   const where: Prisma.QuestionWhereInput = {
     ...(f.subjectId ? { subjectId: f.subjectId } : f.levelId ? { subject: { educationLevelId: f.levelId } } : {}),
@@ -122,7 +135,8 @@ export async function listBank(raw: unknown) {
     db.question.count({ where }),
     db.question.findMany({ where, orderBy: [{ updatedAt: "desc" }], take: LIMIT, include: questionInclude }),
   ]);
-  return { total, truncated: total > LIMIT, rows: rows.map(toQuestionDto) };
+  const sorted = groupAndSortQuestionsByDifficulty(rows.map(toQuestionDto));
+  return { total, truncated: total > LIMIT, rows: sorted };
 }
 
 export async function getQuestion(id: string) {
@@ -176,6 +190,7 @@ export async function bulkChangeStatus(actor: Actor, raw: unknown) {
 }
 
 const importSchema = z.object({
+  levelId: z.string().uuid().optional(),
   subjectId: z.string().uuid(),
   dryRun: z.boolean().default(true),
   status: z.enum(["DRAFT", "REVIEW", "APPROVED"]).default("DRAFT"),
@@ -190,8 +205,20 @@ const importSchema = z.object({
  */
 export async function importQuestions(actor: Actor, raw: unknown) {
   const input = importSchema.parse(raw);
-  const subject = await db.subject.findUnique({ where: { id: input.subjectId }, select: { id: true, name: true, educationLevel: { select: { name: true } } } });
+  const subject = await db.subject.findUnique({
+    where: { id: input.subjectId },
+    select: { id: true, name: true, isActive: true, educationLevelId: true, educationLevel: { select: { name: true, isActive: true } } },
+  });
   if (!subject) throw notFound("Mapel");
+  if (!subject.educationLevel.isActive) {
+    throw new AppError("VALIDATION", "Jenjang mata pelajaran sedang nonaktif dan tidak dapat dipilih.");
+  }
+  if (!subject.isActive) {
+    throw new AppError("VALIDATION", "Mata pelajaran sedang nonaktif dan tidak dapat dipilih.");
+  }
+  if (input.levelId && subject.educationLevelId !== input.levelId) {
+    throw new AppError("VALIDATION", "Mata pelajaran tidak sesuai dengan jenjang yang dipilih.");
+  }
 
   const existing = await db.question.findMany({ where: { subjectId: input.subjectId, status: { not: "ARCHIVED" } }, select: { content: true } });
   const seen = new Set(existing.map((q) => normalize(q.content)));
@@ -349,7 +376,16 @@ export async function getPackage(competitionSubjectId: string) {
     questionCount: cs.questionCount,
     packageStatus: cs.packageStatus,
     lockedAt: cs.lockedAt?.toISOString() ?? null,
-    rules: cs.competition.scoringRules.map((r) => ({ ...r, lockedAt: r.lockedAt?.toISOString() ?? null })),
+    rules:
+      cs.packageStatus === "LOCKED" && cs.competition.scoringRules.length > 0
+        ? cs.competition.scoringRules.map((r) => ({ ...r, lockedAt: r.lockedAt?.toISOString() ?? null }))
+        : FIXED_PACKAGE_SLOTS.map((r) => ({
+            difficulty: r.difficulty,
+            numberFrom: r.numberFrom,
+            numberTo: r.numberTo,
+            points: r.points,
+            lockedAt: null as string | null,
+          })),
     entries: cs.packageQuestions.map((p) => ({ number: p.questionNumber, questionId: p.questionId, points: p.pointsSnapshot, difficulty: p.difficultySnapshot })),
     questions: questions.map(toQuestionDto),
   };
@@ -456,17 +492,17 @@ export async function unlockPackageChecked(actor: Actor, competitionSubjectId: s
   return { packageStatus: check.packageStatus, valid: check.valid };
 }
 
-/** Pasang aturan skor standar untuk event yang belum punya aturan (event dibuat lewat panel admin). */
+/** Pasang atau selaraskan aturan skor standar 30 soal (100 poin) untuk event yang belum dikunci. */
 export async function applyDefaultScoring(actor: Actor, competitionSubjectId: string) {
   const cs = await db.competitionSubject.findUnique({ where: { id: competitionSubjectId }, select: { competitionId: true } });
   if (!cs) throw notFound("Jadwal mapel");
-  const [ruleCount, subjects] = await Promise.all([
-    db.scoringRule.count({ where: { competitionId: cs.competitionId } }),
+  const [lockedRules, subjects] = await Promise.all([
+    db.scoringRule.count({ where: { competitionId: cs.competitionId, lockedAt: { not: null } } }),
     db.competitionSubject.findMany({ where: { competitionId: cs.competitionId }, select: { questionCount: true } }),
   ]);
-  if (ruleCount) throw invalidState("Event ini sudah memiliki aturan skor.");
-  const odd = subjects.find((s) => s.questionCount !== 30);
-  if (odd) throw invalidState("Aturan standar hanya untuk paket 30 soal; ada jadwal mapel dengan jumlah soal berbeda.");
-  return saveScoringRules(actor, cs.competitionId, DEFAULT_SCORING.map((r) => ({ ...r })), 30);
+  if (lockedRules) throw invalidState("Aturan skor event ini sudah dikunci bersama paket soal.");
+  const odd = subjects.find((s) => s.questionCount !== FIXED_PACKAGE_TOTAL_QUESTIONS);
+  if (odd) throw invalidState(`Aturan standar hanya untuk paket ${FIXED_PACKAGE_TOTAL_QUESTIONS} soal; ada jadwal mapel dengan jumlah soal berbeda.`);
+  return saveScoringRules(actor, cs.competitionId, DEFAULT_SCORING.map((r) => ({ ...r })), FIXED_PACKAGE_TOTAL_QUESTIONS);
 }
 

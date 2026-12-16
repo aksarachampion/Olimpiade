@@ -27,13 +27,14 @@ export default async function KompetisiPage() {
     : [[], null];
   // Hanya mapel dari event yang sedang ditampilkan (pendaftaran lain tetap ada di riwayat).
   const exams = registration ? allExams.filter((e) => e.competitionSubject.competitionId === registration.competitionId) : allExams;
-  const scoringRules = registration
-    ? await db.scoringRule.findMany({ where: { competitionId: registration.competitionId }, orderBy: { numberFrom: "asc" } })
-    : [];
-  // Benefit kisi-kisi VIP (akun VIP awal yang masuk kuota): tampil hanya bila pendaftaran VIP aktif.
-  const vipBenefit = registration?.registrationType === "VIP" && registration.status === "ACTIVE"
-    ? await db.vipEarlyBenefit.findUnique({ where: { registrationId: registration.id }, select: { eligible: true, accessStatus: true, grantedAt: true, ordinal: true } })
-    : null;
+  const [scoringRules, vipBenefit] = registration
+    ? await Promise.all([
+        db.scoringRule.findMany({ where: { competitionId: registration.competitionId }, orderBy: { numberFrom: "asc" } }),
+        registration.registrationType === "VIP" && registration.status === "ACTIVE"
+          ? db.vipEarlyBenefit.findUnique({ where: { registrationId: registration.id }, select: { eligible: true, accessStatus: true, grantedAt: true, ordinal: true } })
+          : Promise.resolve(null),
+      ])
+    : [[], null];
   const statusBadge = registration
     ? `${registrationTypeLabel[registration.registrationType]} · ${registrationStatusText(registration)}`
     : null;

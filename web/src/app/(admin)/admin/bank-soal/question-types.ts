@@ -1,6 +1,22 @@
+import {
+  DIFFICULTY_LABEL,
+  DIFFICULTY_QUOTA,
+  DIFFICULTY_RANGE_LABEL,
+  DIFFICULTY_WEIGHTS,
+  FIXED_PACKAGE_MAX_POINTS,
+  FIXED_PACKAGE_SLOTS,
+  FIXED_PACKAGE_TOTAL_QUESTIONS,
+  PACKAGE_DIFFICULTIES,
+  difficultyOptionLabel,
+  pointsForDifficulty,
+  summarizeBankPackageQuota,
+  type BankPackageSummary,
+  type PackageDifficulty,
+} from "@/lib/question-package";
+
 /** Tipe data JSON dari /api/admin/questions & /api/admin/packages (dipakai Bank Soal dan Kelola Soal). */
 
-export type Difficulty = "EASY" | "MEDIUM" | "HARD" | "VERY_HARD";
+export type Difficulty = PackageDifficulty;
 export type QuestionStatus = "DRAFT" | "REVIEW" | "APPROVED" | "ARCHIVED";
 
 export type QuestionDto = {
@@ -10,6 +26,7 @@ export type QuestionDto = {
   levelId: string;
   levelName: string;
   difficulty: Difficulty;
+  points?: number;
   status: QuestionStatus;
   version: number;
   content: string;
@@ -31,20 +48,29 @@ export type SubjectMeta = {
   isActive: boolean;
   counts: Record<QuestionStatus, number>;
   approved: Record<Difficulty, number>;
+  quota?: BankPackageSummary;
 };
 export type LevelMeta = { id: string; code: string; name: string; isActive: boolean; subjects: SubjectMeta[] };
 
-export const DIFFICULTIES: Difficulty[] = ["EASY", "MEDIUM", "HARD", "VERY_HARD"];
+export const DIFFICULTIES: Difficulty[] = [...PACKAGE_DIFFICULTIES];
 
-export const DIFF_LABEL: Record<Difficulty, string> = {
-  EASY: "Mudah",
-  MEDIUM: "Sedang",
-  HARD: "Sulit",
-  VERY_HARD: "Sangat sulit",
+export const DIFF_LABEL: Record<Difficulty, string> = DIFFICULTY_LABEL;
+
+export const DIFF_POINTS: Record<Difficulty, number> = DIFFICULTY_WEIGHTS;
+
+export const DIFF_RANGE: Record<Difficulty, string> = DIFFICULTY_RANGE_LABEL;
+
+/** Kebutuhan soal per paket 30 nomor (9 Mudah, 8 Sedang, 7 Sulit, 6 Sangat Sulit = 100 poin). */
+export const DIFF_NEED: Record<Difficulty, number> = DIFFICULTY_QUOTA;
+
+export {
+  FIXED_PACKAGE_MAX_POINTS,
+  FIXED_PACKAGE_SLOTS,
+  FIXED_PACKAGE_TOTAL_QUESTIONS,
+  difficultyOptionLabel,
+  pointsForDifficulty,
+  summarizeBankPackageQuota,
 };
-
-/** Kebutuhan soal per paket 30 nomor (aturan skor standar). */
-export const DIFF_NEED: Record<Difficulty, number> = { EASY: 8, MEDIUM: 8, HARD: 8, VERY_HARD: 6 };
 
 export const DIFF_TONE: Record<Difficulty, string> = {
   EASY: "bg-success-soft text-success",

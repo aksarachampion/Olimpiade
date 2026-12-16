@@ -91,7 +91,7 @@ export function markAllNotificationsRead() {
 }
 
 const REFRESH_MS = 60_000;
-const STALE_MS = 10_000;
+const STALE_MS = 20_000;
 
 // Satu timer bersama untuk semua komponen yang memakai hook ini.
 let mounted = 0;

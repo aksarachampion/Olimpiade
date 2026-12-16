@@ -1,30 +1,15 @@
 "use client";
 
-import { type RefObject } from "react";
-import gsap from "gsap";
-import { useGSAP } from "@gsap/react";
+import { useEffect, type RefObject } from "react";
 
-gsap.registerPlugin(useGSAP);
-
-/** Animasi muncul untuk panel/dropdown saat `open` menjadi true. */
+/** Animasi muncul ringan berbasis CSS untuk panel/dropdown saat `open` menjadi true. */
 export function usePopIn(ref: RefObject<HTMLElement | null>, open: boolean) {
-  useGSAP(
-    () => {
-      if (!open || !ref.current) return;
-      const mm = gsap.matchMedia();
-      mm.add("(prefers-reduced-motion: no-preference)", () => {
-        gsap.from(ref.current, {
-          opacity: 0,
-          y: -8,
-          scale: 0.97,
-          transformOrigin: "top right",
-          duration: 0.22,
-          ease: "power2.out",
-          clearProps: "all",
-        });
-      });
-      return () => mm.revert();
-    },
-    { dependencies: [open] },
-  );
+  useEffect(() => {
+    const el = ref.current;
+    if (!open || !el) return;
+    el.classList.remove("ac-pop-in");
+    // Paksa reflow ringan hanya saat dropdown dibuka agar animasi diputar ulang.
+    void el.offsetWidth;
+    el.classList.add("ac-pop-in");
+  }, [ref, open]);
 }

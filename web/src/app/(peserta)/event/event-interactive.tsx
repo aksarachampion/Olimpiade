@@ -1,11 +1,24 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { ButtonLink, Card, IconTile, cx } from "@/components/ui/primitives";
 import { estimatedServerNowMs, formatClock, serverOffsetMs } from "@/lib/exam-clock";
-import { PolicyPdfReader } from "@/components/policy-pdf-reader";
+
+// pdfjs-dist cukup besar: muat hanya saat pengguna membuka buku panduan.
+const PolicyPdfReader = dynamic(
+  () => import("@/components/policy-pdf-reader").then((m) => m.PolicyPdfReader),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-4 text-sm font-semibold text-white">
+        Memuat pembaca buku panduan…
+      </div>
+    ),
+  },
+);
 import {
   levels,
   type LevelKey,

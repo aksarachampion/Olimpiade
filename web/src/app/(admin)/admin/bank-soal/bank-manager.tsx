@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AdminButton,
   AdminStat,
@@ -20,18 +20,23 @@ import {
 import { PageHeader } from "@/components/layout/page-header";
 import { useSessionUser } from "@/components/layout/session-user";
 import { Icon } from "@/components/ui/icon";
-import { Note, cx } from "@/components/ui/primitives";
+import { Note, ProgressBar, cx } from "@/components/ui/primitives";
 import { csvToQuestions, questionCsvTemplate, type CsvQuestionRow, type CsvRowError } from "@/lib/question-csv";
 import { QUESTION_MEDIA_MAX_BYTES, QUESTION_MEDIA_MAX_STEM, QUESTION_MEDIA_TYPES, adminQuestionMediaUrl } from "@/lib/question-media";
 import { readJson } from "@/lib/read-json";
 import {
   DIFFICULTIES,
   DIFF_LABEL,
-  DIFF_NEED,
+  DIFF_POINTS,
+  DIFF_RANGE,
   DIFF_TONE,
+  FIXED_PACKAGE_MAX_POINTS,
+  FIXED_PACKAGE_TOTAL_QUESTIONS,
   STATUS_ACTION,
   STATUS_NEXT,
+  difficultyOptionLabel,
   errorText,
+  summarizeBankPackageQuota,
   type ApiError,
   type Difficulty,
   type LevelMeta,
@@ -41,8 +46,13 @@ import {
 
 const LABELS = ["A", "B", "C", "D", "E"] as const;
 
-export function DifficultyBadge({ d }: { d: Difficulty }) {
-  return <span className={cx("inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap", DIFF_TONE[d])}>{DIFF_LABEL[d]}</span>;
+export function DifficultyBadge({ d, showPoints = false }: { d: Difficulty; showPoints?: boolean }) {
+  return (
+    <span className={cx("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap", DIFF_TONE[d])}>
+      {DIFF_LABEL[d]}
+      {showPoints && <span className="opacity-80">({DIFF_POINTS[d]} Poin)</span>}
+    </span>
+  );
 }
 
 async function send<T>(url: string, method: string, body?: unknown): Promise<T> {
@@ -66,6 +76,7 @@ function download(filename: string, text: string) {
 }
 
 type Draft = {
+  levelId: string;
   subjectId: string;
   difficulty: Difficulty;
   content: string;
@@ -76,7 +87,8 @@ type Draft = {
   media: string[];
   optionMedia: (string | null)[];
 };
-const emptyDraft = (subjectId: string): Draft => ({
+const emptyDraft = (levelId = "", subjectId = ""): Draft => ({
+  levelId,
   subjectId,
   difficulty: "EASY",
   content: "",
@@ -86,16 +98,21 @@ const emptyDraft = (subjectId: string): Draft => ({
   media: [],
   optionMedia: [null, null, null, null, null],
 });
-const draftOf = (q: QuestionDto): Draft => ({
-  subjectId: q.subjectId,
-  difficulty: q.difficulty,
-  content: q.content,
-  explanation: q.explanation ?? "",
-  options: LABELS.map((l) => q.options.find((o) => o.label === l)?.content ?? ""),
-  correct: Math.max(0, LABELS.findIndex((l) => q.options.find((o) => o.label === l)?.isCorrect)),
-  media: q.mediaFileKeys ?? [],
-  optionMedia: LABELS.map((l) => q.options.find((o) => o.label === l)?.mediaFileKey ?? null),
-});
+const draftOf = (q: QuestionDto, activeLevels: LevelMeta[]): Draft => {
+  const level = activeLevels.find((l) => l.id === q.levelId);
+  const subjectActive = level?.subjects.some((s) => s.id === q.subjectId) ?? false;
+  return {
+    levelId: level ? level.id : "",
+    subjectId: subjectActive ? q.subjectId : "",
+    difficulty: q.difficulty,
+    content: q.content,
+    explanation: q.explanation ?? "",
+    options: LABELS.map((l) => q.options.find((o) => o.label === l)?.content ?? ""),
+    correct: Math.max(0, LABELS.findIndex((l) => q.options.find((o) => o.label === l)?.isCorrect)),
+    media: q.mediaFileKeys ?? [],
+    optionMedia: LABELS.map((l) => q.options.find((o) => o.label === l)?.mediaFileKey ?? null),
+  };
+};
 const draftMediaKeys = (d: Draft) => [...d.media, ...d.optionMedia.filter((k): k is string => Boolean(k))];
 const savedMediaKeys = (q: QuestionDto | null) => (q ? [...(q.mediaFileKeys ?? []), ...q.options.flatMap((o) => (o.mediaFileKey ? [o.mediaFileKey] : []))] : []);
 
@@ -153,26 +170,34 @@ function ImagePickButton({ label, onPick, disabled }: { label: string; onPick: (
 
 type ImportResult = { subject: string; total: number; valid: number; imported: number; byDifficulty: Record<Difficulty, number>; errors: CsvRowError[] };
 
-export function BankManager() {
+export function BankManager({
+  initialMeta,
+  initialList,
+}: {
+  initialMeta?: { levels: LevelMeta[] };
+  initialList?: { rows: QuestionDto[]; truncated: boolean };
+} = {}) {
   const toast = useToast();
   const me = useSessionUser();
-  const [levels, setLevels] = useState<LevelMeta[]>([]);
+  const [levels, setLevels] = useState<LevelMeta[]>(() => initialMeta?.levels ?? []);
   const [levelId, setLevelId] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [showArchived, setShowArchived] = useState(false);
-  const [rows, setRows] = useState<QuestionDto[]>([]);
-  const [truncated, setTruncated] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<QuestionDto[]>(() => initialList?.rows ?? []);
+  const [truncated, setTruncated] = useState(() => initialList?.truncated ?? false);
+  const [loading, setLoading] = useState(() => !initialList);
   const [loadError, setLoadError] = useState("");
+  const skipInitialListFetch = useRef(Boolean(initialList));
 
   const [editing, setEditing] = useState<QuestionDto | "new" | null>(null);
-  const [draft, setDraft] = useState<Draft>(emptyDraft(""));
+  const [draft, setDraft] = useState<Draft>(() => emptyDraft());
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<"stem" | number | null>(null);
   const [annulOpen, setAnnulOpen] = useState(false);
   const [annulReason, setAnnulReason] = useState("");
 
   const [importOpen, setImportOpen] = useState(false);
+  const [importLevelId, setImportLevelId] = useState("");
   const [importSubject, setImportSubject] = useState("");
   const [importStatus, setImportStatus] = useState<"DRAFT" | "REVIEW" | "APPROVED">("DRAFT");
   const [fileName, setFileName] = useState("");
@@ -182,9 +207,28 @@ export function BankManager() {
 
   const [bulk, setBulk] = useState<{ ids: string[]; status: QuestionStatus; clear: () => void } | null>(null);
 
-  const allSubjects = useMemo(() => levels.flatMap((l) => l.subjects.map((s) => ({ ...s, levelId: l.id, levelName: l.name }))), [levels]);
-  const subjectsOfLevel = levels.find((l) => l.id === levelId)?.subjects ?? [];
-  const selectedSubject = allSubjects.find((s) => s.id === subjectId);
+  // Hanya jenjang dan mata pelajaran aktif yang boleh tampil di dropdown dan pilihan baru.
+  const activeLevels = useMemo(
+    () => levels.filter((l) => l.isActive).map((l) => ({ ...l, subjects: l.subjects.filter((s) => s.isActive) })),
+    [levels],
+  );
+  const allSubjects = useMemo(
+    () => activeLevels.flatMap((l) => l.subjects.map((s) => ({ ...s, levelId: l.id, levelName: l.name }))),
+    [activeLevels],
+  );
+  const subjectsOfLevel = useMemo(
+    () => activeLevels.find((l) => l.id === levelId)?.subjects ?? [],
+    [activeLevels, levelId],
+  );
+  const selectedSubject = useMemo(() => allSubjects.find((s) => s.id === subjectId), [allSubjects, subjectId]);
+  const draftSubjects = useMemo(
+    () => activeLevels.find((l) => l.id === draft.levelId)?.subjects ?? [],
+    [activeLevels, draft.levelId],
+  );
+  const importSubjects = useMemo(
+    () => activeLevels.find((l) => l.id === importLevelId)?.subjects ?? [],
+    [activeLevels, importLevelId],
+  );
 
   const loadMeta = useCallback(async () => {
     try {
@@ -213,10 +257,15 @@ export function BankManager() {
   }, [levelId, subjectId, showArchived]);
 
   useEffect(() => {
+    if (initialMeta) return;
     const t = window.setTimeout(() => void loadMeta(), 0);
     return () => window.clearTimeout(t);
-  }, [loadMeta]);
+  }, [initialMeta, loadMeta]);
   useEffect(() => {
+    if (skipInitialListFetch.current) {
+      skipInitialListFetch.current = false;
+      return;
+    }
     const t = window.setTimeout(() => void loadRows(), 0);
     return () => window.clearTimeout(t);
   }, [loadRows]);
@@ -225,26 +274,30 @@ export function BankManager() {
     await Promise.all([loadMeta(), loadRows()]);
   };
 
-  // Ringkasan: mapel terpilih, jenjang terpilih, atau semua.
+  // Ringkasan: mapel aktif terpilih, jenjang terpilih, atau semua mapel aktif.
   const scope = selectedSubject ? [selectedSubject] : levelId ? subjectsOfLevel : allSubjects;
   const sum = (s: QuestionStatus) => scope.reduce((t, x) => t + x.counts[s], 0);
 
   function openNew() {
-    setDraft(emptyDraft(subjectId || ""));
+    const validLevel = activeLevels.some((l) => l.id === levelId) ? levelId : "";
+    const validSubj = activeLevels.find((l) => l.id === validLevel)?.subjects.some((s) => s.id === subjectId) ? subjectId : "";
+    setDraft(emptyDraft(validLevel, validSubj));
     setEditing("new");
   }
   function openEdit(q: QuestionDto) {
-    setDraft(draftOf(q));
+    setDraft(draftOf(q, activeLevels));
     setEditing(q);
   }
 
   const editingQ = editing && editing !== "new" ? editing : null;
   const lockedUse = editingQ?.packages.filter((p) => p.locked) ?? [];
+  const editingSubjectInactive = Boolean(editingQ && !allSubjects.some((s) => s.id === editingQ.subjectId));
+  const draftSubjectValid = Boolean(draft.levelId && draft.subjectId && draftSubjects.some((s) => s.id === draft.subjectId));
   const filledOptions = draft.options.map((o) => o.trim()).filter(Boolean).length;
   const optionGap = draft.options.some((o, i) => !o.trim() && draft.options.slice(i + 1).some((x) => x.trim()));
   const imageWithoutText = draft.optionMedia.some((k, i) => k && !draft.options[i].trim());
   const draftValid =
-    Boolean(draft.subjectId) &&
+    draftSubjectValid &&
     draft.content.trim().length >= 5 &&
     filledOptions >= 4 &&
     !optionGap &&
@@ -304,6 +357,7 @@ export function BankManager() {
     if (!draftValid || saving || uploading !== null) return;
     setSaving(true);
     const payload = {
+      levelId: draft.levelId,
       subjectId: draft.subjectId,
       difficulty: draft.difficulty,
       content: draft.content.trim(),
@@ -319,7 +373,7 @@ export function BankManager() {
         : await send<QuestionDto>("/api/admin/questions", "POST", payload);
       toast(editingQ ? (saved.id !== editingQ.id ? "Soal dipakai paket terkunci: versi baru dibuat." : "Perubahan soal tersimpan.") : "Soal baru tersimpan sebagai draf.");
       setEditing(saved);
-      setDraft(draftOf(saved));
+      setDraft(draftOf(saved, activeLevels));
       await refresh();
     } catch (cause) {
       toast(cause instanceof Error ? cause.message : "Soal gagal disimpan.", "danger");
@@ -371,7 +425,10 @@ export function BankManager() {
   }
 
   function openImport() {
-    setImportSubject(subjectId);
+    const validLevel = activeLevels.some((l) => l.id === levelId) ? levelId : "";
+    const validSubj = activeLevels.find((l) => l.id === validLevel)?.subjects.some((s) => s.id === subjectId) ? subjectId : "";
+    setImportLevelId(validLevel);
+    setImportSubject(validSubj);
     setParsed(null);
     setFileName("");
     setImportResult(null);
@@ -390,10 +447,10 @@ export function BankManager() {
   }
 
   async function runImport(dryRun: boolean) {
-    if (!parsed?.rows.length || !importSubject) return;
+    if (!parsed?.rows.length || !importLevelId || !importSubject) return;
     setImportBusy(true);
     try {
-      const res = await send<ImportResult>("/api/admin/questions/import", "POST", { subjectId: importSubject, status: importStatus, dryRun, rows: parsed.rows });
+      const res = await send<ImportResult>("/api/admin/questions/import", "POST", { levelId: importLevelId, subjectId: importSubject, status: importStatus, dryRun, rows: parsed.rows });
       setImportResult(res);
       if (!dryRun) {
         toast(`${res.imported} soal berhasil diimpor${res.errors.length ? `, ${res.errors.length} baris dilewati` : ""}.`);
@@ -428,7 +485,7 @@ export function BankManager() {
         </span>
       ),
     },
-    { key: "difficulty", header: "Tingkat", sortable: true, sortValue: (q) => DIFFICULTIES.indexOf(q.difficulty), value: (q) => DIFF_LABEL[q.difficulty], render: (q) => <DifficultyBadge d={q.difficulty} /> },
+    { key: "difficulty", header: "Tingkat & Bobot", sortable: true, sortValue: (q) => DIFFICULTIES.indexOf(q.difficulty), value: (q) => difficultyOptionLabel(q.difficulty), render: (q) => <DifficultyBadge d={q.difficulty} showPoints /> },
     { key: "status", header: "Status", sortable: true, render: (q) => <StatusPill status={q.status} /> },
     {
       key: "key",
@@ -491,10 +548,12 @@ export function BankManager() {
                 id={id}
                 value={levelId}
                 onChange={(e) => {
-                  setLevelId(e.target.value);
-                  setSubjectId("");
+                  const nextLevel = e.target.value;
+                  const nextSubjects = activeLevels.find((l) => l.id === nextLevel)?.subjects ?? [];
+                  setLevelId(nextLevel);
+                  setSubjectId((cur) => (nextSubjects.some((s) => s.id === cur) ? cur : ""));
                 }}
-                options={[{ value: "", label: "Semua jenjang" }, ...levels.map((l) => ({ value: l.id, label: l.name }))]}
+                options={[{ value: "", label: "Semua jenjang" }, ...activeLevels.map((l) => ({ value: l.id, label: l.name }))]}
               />
             )}
           </Field>
@@ -508,8 +567,8 @@ export function BankManager() {
                 disabled={!levelId}
                 onChange={(e) => setSubjectId(e.target.value)}
                 options={[
-                  { value: "", label: levelId ? "Semua mapel" : "Pilih jenjang dulu" },
-                  ...subjectsOfLevel.map((s) => ({ value: s.id, label: `${s.name}${s.isActive ? "" : " (nonaktif)"} · ${s.counts.APPROVED} disetujui` })),
+                  { value: "", label: levelId ? "Semua mapel aktif" : "Pilih jenjang dulu" },
+                  ...subjectsOfLevel.map((s) => ({ value: s.id, label: `${s.name} · ${s.counts.APPROVED} disetujui` })),
                 ]}
               />
             )}
@@ -525,25 +584,68 @@ export function BankManager() {
         </Link>
       </section>
 
-      {selectedSubject && (
-        <section aria-label="Kesiapan paket" className="rounded-[24px] bg-surface p-5">
-          <h2 className="text-sm font-semibold">Soal disetujui vs kebutuhan satu paket (30 nomor)</h2>
-          <div className="mt-3 grid gap-3 sm:grid-cols-4">
-            {DIFFICULTIES.map((d) => {
-              const have = selectedSubject.approved[d];
-              const ok = have >= DIFF_NEED[d];
-              return (
-                <div key={d} className="flex items-center justify-between gap-2 rounded-2xl bg-canvas px-4 py-3">
-                  <DifficultyBadge d={d} />
-                  <span className={cx("tabular text-sm font-semibold", ok ? "text-success" : "text-danger")}>
-                    {have}/{DIFF_NEED[d]}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      {selectedSubject && (() => {
+        const quota = selectedSubject.quota ?? summarizeBankPackageQuota(selectedSubject.approved);
+        return (
+          <section aria-label="Kesiapan paket 30 soal" className="flex flex-col gap-4 rounded-[24px] bg-surface p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-sm font-semibold">
+                  Pembagian Paket {FIXED_PACKAGE_TOTAL_QUESTIONS} Soal · {selectedSubject.name} ({selectedSubject.levelName})
+                </h2>
+                <p className="text-xs text-ink-muted">
+                  Komposisi dan nomor paket tetap (total maksimal {FIXED_PACKAGE_MAX_POINTS} poin). Setiap soal disetujui dihitung satu kali.
+                </p>
+              </div>
+              <span className={cx("inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold", quota.isComplete ? "bg-success-soft text-success" : "bg-warning-soft text-warning")}>
+                {quota.isComplete ? "Kuota 30 soal terpenuhi · siap dipublikasikan di Kelola Soal" : `Kurang ${quota.totalShortage} soal · belum dapat dipublikasikan`}
+              </span>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {quota.bands.map((band) => {
+                const ok = band.shortage === 0;
+                return (
+                  <div key={band.difficulty} className="flex flex-col gap-2 rounded-2xl bg-canvas p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <DifficultyBadge d={band.difficulty} showPoints />
+                      <span className={cx("tabular text-sm font-semibold", ok ? "text-success" : "text-danger")}>
+                        {band.fulfilled}/{band.required}
+                      </span>
+                    </div>
+                    <ProgressBar
+                      value={band.fulfilled}
+                      max={band.required}
+                      label={`${band.label}: ${band.fulfilled}/${band.required}`}
+                      barClassName={ok ? "bg-success" : "bg-warning"}
+                    />
+                    <div className="flex items-center justify-between text-xs text-ink-muted">
+                      <span>No. {band.numberFrom}–{band.numberTo}</span>
+                      <span className="tabular">
+                        {ok
+                          ? `Terpenuhi${band.available > band.required ? ` (${band.available} tersedia)` : ""}`
+                          : `Kurang ${band.shortage} soal`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 border-t border-line-soft pt-3 text-xs text-ink-muted">
+              <span>
+                Total soal paket: <strong className="tabular text-ink">{quota.totalFulfilled}/{quota.totalRequired}</strong> ({quota.totalApproved} disetujui di bank)
+              </span>
+              <span>
+                Total poin maksimal: <strong className="tabular text-ink">{quota.currentMaxPoints}/{quota.maxPoints} poin</strong>
+              </span>
+              <span>
+                Kekurangan soal: <strong className={cx("tabular", quota.totalShortage === 0 ? "text-success" : "text-danger")}>{quota.totalShortage} soal</strong>
+              </span>
+            </div>
+          </section>
+        );
+      })()}
 
       {loadError && <Note tone="warning">{loadError}</Note>}
       {truncated && <Note tone="warning">Hanya 3.000 soal terbaru yang ditampilkan. Pilih jenjang/mapel untuk mempersempit.</Note>}
@@ -619,31 +721,55 @@ export function BankManager() {
             </div>
           )}
           {editingQ?.isAnnulled && <Note tone="warning">Soal dianulir: {editingQ.annulledReason}</Note>}
+          {editingSubjectInactive && editingQ && (
+            <Note tone="warning">
+              Mata pelajaran sebelumnya ({editingQ.subjectName} · {editingQ.levelName}) berstatus nonaktif. Pilih jenjang dan mata pelajaran aktif sebelum menyimpan.
+            </Note>
+          )}
           {editingQ?.status === "APPROVED" && !lockedUse.length && <Note>Menyimpan perubahan mengembalikan soal ke status Ditinjau.</Note>}
           {lockedUse.length > 0 && <Note tone="warning">Soal ini ada di paket terkunci. Menyimpan perubahan membuat versi baru; paket terkunci tetap memakai versi lama.</Note>}
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Mapel">
+            <Field label="Jenjang">
+              {(id) => (
+                <SelectInput
+                  id={id}
+                  value={draft.levelId}
+                  onChange={(e) => {
+                    const nextLevelId = e.target.value;
+                    const nextSubjects = activeLevels.find((l) => l.id === nextLevelId)?.subjects ?? [];
+                    const keepSubject = nextSubjects.some((s) => s.id === draft.subjectId);
+                    setDraft({ ...draft, levelId: nextLevelId, subjectId: keepSubject ? draft.subjectId : "" });
+                  }}
+                  options={[{ value: "", label: "Pilih jenjang" }, ...activeLevels.map((l) => ({ value: l.id, label: l.name }))]}
+                />
+              )}
+            </Field>
+            <Field label="Mata Pelajaran" hint={draft.levelId ? "Hanya menampilkan mata pelajaran aktif." : "Pilih jenjang terlebih dahulu."}>
               {(id) => (
                 <SelectInput
                   id={id}
                   value={draft.subjectId}
+                  disabled={!draft.levelId}
                   onChange={(e) => setDraft({ ...draft, subjectId: e.target.value })}
-                  options={[{ value: "", label: "Pilih mapel" }, ...allSubjects.map((s) => ({ value: s.id, label: `${s.levelName} · ${s.name}` }))]}
-                />
-              )}
-            </Field>
-            <Field label="Tingkat kesulitan">
-              {(id) => (
-                <SelectInput
-                  id={id}
-                  value={draft.difficulty}
-                  onChange={(e) => setDraft({ ...draft, difficulty: e.target.value as Difficulty })}
-                  options={DIFFICULTIES.map((d) => ({ value: d, label: DIFF_LABEL[d] }))}
+                  options={[
+                    { value: "", label: draft.levelId ? "Pilih mata pelajaran" : "Pilih jenjang dulu" },
+                    ...draftSubjects.map((s) => ({ value: s.id, label: s.name })),
+                  ]}
                 />
               )}
             </Field>
           </div>
+          <Field label="Tingkat kesulitan" hint={`Bobot otomatis sistem: ${DIFF_POINTS[draft.difficulty]} poin · Nomor paket ${DIFF_RANGE[draft.difficulty]}`}>
+            {(id) => (
+              <SelectInput
+                id={id}
+                value={draft.difficulty}
+                onChange={(e) => setDraft({ ...draft, difficulty: e.target.value as Difficulty })}
+                options={DIFFICULTIES.map((d) => ({ value: d, label: difficultyOptionLabel(d) }))}
+              />
+            )}
+          </Field>
           <Field label="Isi soal" hint="Minimal 5 karakter. Baris baru dipertahankan.">
             {(id) => <TextArea id={id} rows={5} value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} placeholder="Tulis pertanyaan…" />}
           </Field>
@@ -762,12 +888,12 @@ export function BankManager() {
             <AdminButton icon="download" onClick={() => download("template-impor-soal.csv", questionCsvTemplate())}>
               Template
             </AdminButton>
-            <AdminButton disabled={!parsed?.rows.length || !importSubject || importBusy} onClick={() => void runImport(true)}>
+            <AdminButton disabled={!parsed?.rows.length || !importLevelId || !importSubject || importBusy} onClick={() => void runImport(true)}>
               Periksa di server
             </AdminButton>
             <AdminButton
               variant="primary"
-              disabled={!importResult || importResult.imported > 0 || importResult.valid === 0 || importBusy}
+              disabled={!importResult || importResult.imported > 0 || importResult.valid === 0 || !importLevelId || !importSubject || importBusy}
               onClick={() => void runImport(false)}
             >
               {importBusy ? "Memproses…" : importResult && importResult.imported === 0 ? `Impor ${importResult.valid} soal` : "Impor"}
@@ -776,17 +902,37 @@ export function BankManager() {
         }
       >
         <div className="flex flex-col gap-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Mapel tujuan">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Jenjang tujuan">
+              {(id) => (
+                <SelectInput
+                  id={id}
+                  value={importLevelId}
+                  onChange={(e) => {
+                    const nextLevelId = e.target.value;
+                    const nextSubjects = activeLevels.find((l) => l.id === nextLevelId)?.subjects ?? [];
+                    setImportLevelId(nextLevelId);
+                    setImportSubject((cur) => (nextSubjects.some((s) => s.id === cur) ? cur : ""));
+                    setImportResult(null);
+                  }}
+                  options={[{ value: "", label: "Pilih jenjang" }, ...activeLevels.map((l) => ({ value: l.id, label: l.name }))]}
+                />
+              )}
+            </Field>
+            <Field label="Mata pelajaran tujuan">
               {(id) => (
                 <SelectInput
                   id={id}
                   value={importSubject}
+                  disabled={!importLevelId}
                   onChange={(e) => {
                     setImportSubject(e.target.value);
                     setImportResult(null);
                   }}
-                  options={[{ value: "", label: "Pilih mapel" }, ...allSubjects.map((s) => ({ value: s.id, label: `${s.levelName} · ${s.name}` }))]}
+                  options={[
+                    { value: "", label: importLevelId ? "Pilih mata pelajaran" : "Pilih jenjang dulu" },
+                    ...importSubjects.map((s) => ({ value: s.id, label: s.name })),
+                  ]}
                 />
               )}
             </Field>
