@@ -68,6 +68,11 @@ function toAppError(err: unknown): AppError {
   const text = err instanceof Error ? err.message : "";
   if (code === "P2025") return new AppError("NOT_FOUND", "Data tidak ditemukan atau sudah dihapus.");
   if (code === "P2002") return new AppError("CONFLICT", "Data dengan kode/nilai yang sama sudah ada.");
+  // Transaksi melewati batas waktu (database lambat/jauh): tidak ada yang tersimpan, aman diulang.
+  if (code === "P2028" || /Transaction (already closed|API error)|expired transaction/i.test(text)) {
+    console.error("[server] transaksi melewati batas waktu", err);
+    return new AppError("INTERNAL", "Server sedang lambat sehingga proses dibatalkan dan belum ada yang tersimpan. Coba lagi beberapa saat.");
+  }
   if (code === "P2023" || code === "P2007" || /invalid input syntax for type uuid|Error creating UUID/i.test(text)) {
     return new AppError("NOT_FOUND", "Data tidak ditemukan (ID tidak valid).");
   }
