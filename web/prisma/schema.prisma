@@ -86,6 +86,11 @@ enum RegistrationType {
   VIP
 }
 
+enum Gender {
+  MALE
+  FEMALE
+}
+
 enum RegistrationStatus {
   DRAFT
   AWAITING_PAYMENT
@@ -351,6 +356,7 @@ model ParticipantProfile {
   address              String
   whatsappNumber       String          @map("whatsapp_number")
   schoolName           String          @map("school_name")
+  gender               Gender?
   placeOfBirth         String?         @map("place_of_birth")
   educationLevelId     String?         @map("education_level_id") @db.Uuid
   educationLevel       EducationLevel? @relation(fields: [educationLevelId], references: [id], onDelete: SetNull)
@@ -437,6 +443,7 @@ model Competition {
   registrationCloseAt     DateTime?            @map("registration_close_at") @db.Timestamptz
   eventStartAt            DateTime?            @map("event_start_at") @db.Timestamptz
   eventEndAt              DateTime?            @map("event_end_at") @db.Timestamptz
+  groupLink               String?              @map("group_link")
   resultAnnounceAt        DateTime?            @map("result_announce_at") @db.Timestamptz
   /// Harga dasar VIP, sudah termasuk `vipIncludedSubjects` mapel.
   vipPrice                BigInt               @default(30000) @map("vip_price")

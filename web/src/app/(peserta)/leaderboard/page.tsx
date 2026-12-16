@@ -7,6 +7,8 @@ import { MEDAL_TONE } from "@/lib/medal-tone";
 import { db } from "@/server/db";
 import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import { leaderboardSchema, listPublicLeaderboard } from "@/server/modules/ranking/service";
+import { getLoyaltyLeaderboard } from "@/server/modules/loyalty/leaderboard";
+import { getSetting } from "@/server/lib/settings";
 import { AutoSubmitForm } from "./auto-submit-form";
 
 export const metadata: Metadata = { title: "Leaderboard" };
@@ -43,6 +45,56 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
     const first = Array.isArray(value) ? value[0] : value;
     return first && first.trim() ? first.trim() : undefined;
   };
+  if (pick("mode") === "poin") {
+    const level = LEVELS.find((item) => item.code === pick("jenjang"))?.code ?? LEVELS[0].code;
+    const [prizeTitle, targetPoints] = await Promise.all([
+      getSetting("leaderboard.grand_prize_title"),
+      getSetting("leaderboard.grand_prize_target_points"),
+    ]);
+    const [board, prizeCandidates] = await Promise.all([
+      getLoyaltyLeaderboard(actor?.id ?? "", 10, level, targetPoints),
+      getLoyaltyLeaderboard(actor?.id ?? "", 10, undefined, targetPoints),
+    ]);
+    const levelName = LEVELS.find((item) => item.code === level)?.label ?? level;
+    return (
+      <>
+        <PageHeader title="Leaderboard" subtitle="Peringkat, predikat, dan nilai peserta" />
+        <nav aria-label="Jenis leaderboard" className="flex flex-wrap gap-2">
+          <Link href="/leaderboard" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Hasil ujian</Link>
+          <Link href={`/leaderboard?mode=poin&jenjang=${level}`} aria-current="page" className="rounded-full bg-brand-blue px-4 py-2 text-sm font-bold text-white">Poin loyalti</Link>
+        </nav>
+        <nav aria-label="Pilih jenjang" className="flex flex-wrap gap-2">
+          {LEVELS.map((item) => (
+            <Link key={item.code} href={`/leaderboard?mode=poin&jenjang=${item.code}`} aria-current={item.code === level ? "page" : undefined}
+              className={`rounded-full border px-4 py-2 text-sm font-semibold ${item.code === level ? "border-brand-blue bg-brand-blue-soft text-brand-blue-deep" : "border-line text-ink-muted"}`}>
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+        <Card className="flex flex-col gap-2 border-brand-lime">
+          <h2 className="font-bold">{prizeTitle || "Hadiah utama"}</h2>
+          <p className="text-sm text-ink-muted">{targetPoints > 0 ? `Target: ${targetPoints} poin` : "Target poin hadiah utama belum diatur."}</p>
+          {prizeCandidates.qualifiers.length === 0
+            ? <p className="text-sm font-semibold">Belum ada peserta yang menjadi pemenang hadiah utama.</p>
+            : <ul className="flex flex-col gap-1 text-sm">{prizeCandidates.qualifiers.map((row) => <li key={`${row.rank}-${row.name}`}>Peringkat {row.rank}: <b>{row.name}</b> · {row.points} poin</li>)}</ul>}
+        </Card>
+        <section aria-labelledby="loyalty-ranking-title" className="flex flex-col gap-3">
+          <h2 id="loyalty-ranking-title" className="text-lg font-bold">Peringkat poin · {levelName}</h2>
+          {board.totalRanked === 0
+            ? <Card className="px-4 py-8 text-center text-sm text-ink-muted">Belum ada saldo poin positif pada jenjang ini.</Card>
+            : <Card className="overflow-x-auto p-0">
+              <table className="w-full min-w-[420px] text-left text-sm">
+                <thead className="bg-canvas text-xs text-ink-muted"><tr><th className="px-4 py-3">Peringkat</th><th className="px-4 py-3">Nama</th><th className="px-4 py-3">Poin</th></tr></thead>
+                <tbody>{board.top.map((row) => <tr key={`${row.rank}-${row.name}`} className={row.isMe ? "bg-brand-blue-tint font-semibold" : "border-t border-line"}>
+                  <td className="px-4 py-3">{row.rank}</td><td className="px-4 py-3">{row.name}{row.isMe ? " (kamu)" : ""}</td><td className="px-4 py-3 font-bold">{row.points}</td>
+                </tr>)}</tbody>
+              </table>
+            </Card>}
+          {board.me && !board.meInTop && <p className="text-sm text-ink-muted">Peringkat kamu: {board.me.rank} · {board.me.points} poin.</p>}
+        </section>
+      </>
+    );
+  }
   const parsed = leaderboardSchema.safeParse({
     eventId: pick("event"),
     level: pick("jenjang"),
@@ -84,6 +136,10 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
     return (
       <>
         <PageHeader title="Leaderboard" subtitle="Peringkat, predikat, dan nilai peserta per mata pelajaran" />
+        <nav aria-label="Jenis leaderboard" className="flex flex-wrap gap-2">
+          <Link href="/leaderboard" aria-current="page" className="rounded-full bg-brand-blue px-4 py-2 text-sm font-bold text-white">Hasil ujian</Link>
+          <Link href="/leaderboard?mode=poin" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Poin loyalti</Link>
+        </nav>
         <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
           <span className="text-lg font-bold">Leaderboard belum dibuka</span>
           <p className="max-w-md text-sm text-ink-muted">
@@ -203,7 +259,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
       {podium.length > 0 && (
         <section aria-label="Podium" className="grid gap-4 md:grid-cols-3">
           {podium.map((row, index) => (
-            <Card key={`${row.rank}-${row.name}-${index}`} className={index === 0 ? "border-2 border-brand-lime shadow-md" : ""}>
+            <Card key={`${row.rank}-${row.name}-${index}`} className={`${row.rank === 1 ? "border-2 border-brand-lime shadow-md md:order-2" : row.rank === 2 ? "md:order-1" : "md:order-3"} ${row.rank === 1 && podium.length === 1 ? "md:col-start-2" : ""}`}>
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-bold text-ink-muted">Peringkat {row.rank}{row.isTied ? " (sama)" : ""}</span>
                 <span className="text-lg font-bold">{row.name}{row.isMe ? " (kamu)" : ""}</span>

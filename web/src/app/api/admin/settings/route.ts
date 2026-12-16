@@ -3,7 +3,7 @@ import { getCurrentActor } from "@/server/auth/session";
 import { getSetting, setSetting, SETTING_DEFAULTS, type SettingKey } from "@/server/lib/settings";
 
 /** Pengaturan sistem yang benar-benar dipakai backend (twibbon punya route sendiri). */
-const EDITABLE = (Object.keys(SETTING_DEFAULTS) as SettingKey[]).filter((key) => key !== "registration.twibbon_url" && key !== "payment.static_qris_file_key");
+const EDITABLE = (Object.keys(SETTING_DEFAULTS) as SettingKey[]).filter((key) => key !== "registration.twibbon_url" && key !== "payment.static_qris_file_key" && key !== "vip.initial_loyalty_points");
 
 const MIN_ONE = new Set<SettingKey>(["exam.heartbeat_seconds", "exam.max_events_per_batch", "exam.violation_review_threshold", "auth.otp_ttl_minutes", "auth.otp_max_attempts", "auth.max_failed_logins", "auth.lock_minutes", "ranking.winner_count", "vip.max_subjects"]);
 

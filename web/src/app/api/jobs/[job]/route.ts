@@ -4,15 +4,18 @@ import { env } from "@/lib/env";
 import { errorResponse } from "@/server/lib/errors";
 import { autoSubmitOverdue } from "@/server/modules/exams/service";
 import { expireOverduePayments } from "@/server/modules/payments/service";
+import { sendEventReminders } from "@/server/modules/competitions/reminders";
 
 /**
  * Job terjadwal, dipanggil cron server (mis. tiap 1 menit):
  *   curl -X POST -H "Authorization: Bearer $CRON_SECRET" https://.../api/jobs/expire-payments
  *   curl -X POST -H "Authorization: Bearer $CRON_SECRET" https://.../api/jobs/auto-submit
+ *   curl -X POST -H "Authorization: Bearer $CRON_SECRET" https://.../api/jobs/event-reminders
  */
 const JOBS: Record<string, () => Promise<number>> = {
   "expire-payments": () => expireOverduePayments(),
   "auto-submit": () => autoSubmitOverdue(),
+  "event-reminders": async () => (await sendEventReminders()).sent,
 };
 
 function authorized(request: NextRequest) {

@@ -20,8 +20,12 @@ const LABELS: Record<string, string> = {
   "privacy.policy_version": "Versi kebijakan privasi",
   "ranking.winner_count": "Jumlah juara per mapel",
   "ranking.four_eyes": "Penghitung ≠ penerbit ranking (4 mata)",
+  "leaderboard.grand_prize_title": "Nama hadiah utama leaderboard",
+  "leaderboard.grand_prize_target_points": "Target poin hadiah utama",
   "loyalty.points_per_exam": "Poin loyalti per ujian",
-  "vip.initial_loyalty_points": "Poin loyalti awal VIP",
+  "loyalty.points_per_gold_medal": "Poin bonus Gold Medal",
+  "loyalty.points_per_silver_medal": "Poin bonus Silver Medal",
+  "loyalty.points_per_bronze_medal": "Poin bonus Bronze Medal",
   "vip.early_benefit_limit": "Kuota benefit VIP pertama (maks. 300)",
   "vip.max_subjects": "Maks. mapel VIP (info)",
 };

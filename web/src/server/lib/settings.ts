@@ -24,8 +24,13 @@ export const SETTING_DEFAULTS = {
   "privacy.policy_version": "2026-12",
   "ranking.winner_count": 3, // DEC-12
   "ranking.four_eyes": true, // DEC-39: penghitung ≠ penerbit ranking
+  "leaderboard.grand_prize_title": "",
+  "leaderboard.grand_prize_target_points": 0,
   "loyalty.points_per_exam": 10, // DEC-15 (contoh, menunggu keputusan)
-  "vip.initial_loyalty_points": 2,
+  "loyalty.points_per_gold_medal": 0,
+  "loyalty.points_per_silver_medal": 0,
+  "loyalty.points_per_bronze_medal": 0,
+  "vip.initial_loyalty_points": 5,
   "vip.early_benefit_limit": 300,
   "vip.max_subjects": 10,
 } as const;

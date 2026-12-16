@@ -13,6 +13,7 @@ export const EDUCATION_CHANGE_COOLDOWN_MONTHS = 3;
 
 export const profileSchema = z.object({
   fullName: personNameSchema,
+  gender: z.enum(["MALE", "FEMALE"]).optional(),
   address: z.string().trim().min(ADDRESS_MIN, "Alamat terlalu pendek").max(ADDRESS_MAX),
   whatsappNumber: z
     .string()
