@@ -61,6 +61,16 @@ function toAppError(err: unknown): AppError {
     }
     return new AppError("VALIDATION", "Periksa kembali isian Anda.", fields);
   }
+  // Body JSON rusak/kosong dari request.json(): kesalahan klien, bukan error server.
+  if (err instanceof SyntaxError) return new AppError("VALIDATION", "Format data yang dikirim tidak valid.");
+  // Error Prisma yang umum dan aman dijelaskan (mis. ID di URL bukan UUID, baris sudah dihapus).
+  const code = typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : "";
+  const text = err instanceof Error ? err.message : "";
+  if (code === "P2025") return new AppError("NOT_FOUND", "Data tidak ditemukan atau sudah dihapus.");
+  if (code === "P2002") return new AppError("CONFLICT", "Data dengan kode/nilai yang sama sudah ada.");
+  if (code === "P2023" || code === "P2007" || /invalid input syntax for type uuid|Error creating UUID/i.test(text)) {
+    return new AppError("NOT_FOUND", "Data tidak ditemukan (ID tidak valid).");
+  }
   console.error("[server] error tak terduga", err);
   return new AppError("INTERNAL", "Terjadi kesalahan pada server. Coba lagi.");
 }

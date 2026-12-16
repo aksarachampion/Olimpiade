@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
+import { readJson } from "@/lib/read-json";
 
 type Submission = { id: string; title: string; sortOrder: number; minFiles: number; fileCount: number; valueText: string | null; status: "SUBMITTED" | "APPROVED" | "REJECTED"; reviewNote: string | null; reviewedAt: string | null };
 type Row = {
@@ -33,7 +34,7 @@ export function RegistrationReviewManager() {
       const params = new URLSearchParams({ type: kind });
       if (query.trim()) params.set("q", query.trim());
       const response = await fetch(`/api/admin/registrations?${params}`, { cache: "no-store" });
-      const body = await response.json();
+      const body = await readJson<{ rows: Row[]; total: number; pendingCount: number; truncated: boolean }>(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Antrean verifikasi gagal dimuat.");
       setRows(body.rows); setTotal(body.total); setPendingCount(body.pendingCount); setTruncated(body.truncated);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Antrean verifikasi gagal dimuat."); }
@@ -53,7 +54,7 @@ export function RegistrationReviewManager() {
     setBusy(submission.id); setError(""); setMessage("");
     try {
       const response = await fetch(`/api/admin/evidences/${submission.id}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, ...(note ? { note } : {}) }) });
-      const body = await response.json();
+      const body = await readJson(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Review bukti gagal disimpan.");
       setMessage(decision === "APPROVE" ? `Bukti ${submission.title} disetujui.` : `Bukti ${submission.title} ditolak.`);
       await load();
@@ -71,7 +72,7 @@ export function RegistrationReviewManager() {
     setBusy(row.payment.id); setError(""); setMessage("");
     try {
       const response = await fetch(`/api/admin/payments/${row.payment.id}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision, ...(note ? { note } : {}) }) });
-      const body = await response.json();
+      const body = await readJson(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Verifikasi pembayaran gagal.");
       setMessage(decision === "APPROVE" ? `Pembayaran ${row.payment.reference} disetujui dan benefit diberikan satu kali.` : `Pembayaran ${row.payment.reference} ditolak.`);
       await load();
@@ -85,7 +86,7 @@ export function RegistrationReviewManager() {
     setBusy("bulk"); setError(""); setMessage("");
     try {
       const response = await fetch("/api/admin/registrations/bulk-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: kind, note }) });
-      const body = await response.json();
+      const body = await readJson<{ confirmed: string[]; failed: Array<{ reason: string }>; processed: number }>(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Konfirmasi massal gagal.");
       setMessage(`Hasil konfirmasi semua: ${body.confirmed.length} berhasil, ${body.failed.length} gagal dari ${body.processed} peserta.`);
       if (body.failed.length) setError(body.failed.slice(0, 3).map((item: { reason: string }) => item.reason).join(" · "));

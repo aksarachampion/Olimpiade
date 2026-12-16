@@ -5,6 +5,8 @@ import type { Actor } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
+import { QUESTION_MEDIA_KEY_RE, QUESTION_MEDIA_MAX_STEM } from "@/lib/question-media";
+import { cleanupQuestionMedia, questionMediaKeys } from "./media";
 
 /** M-08 Bank soal (UI-ADM-09/10) & paket soal per event-mapel. */
 
@@ -14,13 +16,19 @@ export const questionSchema = z
     difficulty: z.enum(["EASY", "MEDIUM", "HARD", "VERY_HARD"]),
     content: z.string().trim().min(5, "Isi soal terlalu pendek").max(10000),
     explanation: z.string().trim().max(10000).optional(),
-    mediaFileKeys: z.array(z.string()).max(10).optional(),
+    /** Gambar batang soal (maks. 3). Kunci dari POST /api/admin/questions/media. */
+    mediaFileKeys: z
+      .array(z.string().regex(QUESTION_MEDIA_KEY_RE, "Gambar soal tidak valid"))
+      .max(QUESTION_MEDIA_MAX_STEM, `Maksimal ${QUESTION_MEDIA_MAX_STEM} gambar per soal`)
+      .refine((keys) => new Set(keys).size === keys.length, "Gambar soal tidak boleh dobel")
+      .optional(),
     options: z
       .array(
         z.object({
           label: z.string().trim().min(1).max(2),
           content: z.string().trim().min(1, "Opsi tidak boleh kosong").max(2000),
           isCorrect: z.boolean(),
+          mediaFileKey: z.string().regex(QUESTION_MEDIA_KEY_RE, "Gambar opsi tidak valid").nullish(),
         }),
       )
       .min(2, "Minimal 2 opsi")
@@ -41,9 +49,10 @@ export const questionSchema = z
  */
 export async function saveQuestion(actor: Actor, raw: unknown, id?: string) {
   const { options, ...q } = questionSchema.parse(raw);
-  const optionRows = options.map((o, i) => ({ ...o, label: o.label.toUpperCase(), sortOrder: i }));
+  const optionRows = options.map((o, i) => ({ ...o, mediaFileKey: o.mediaFileKey ?? null, label: o.label.toUpperCase(), sortOrder: i }));
+  let replacedMedia: string[] = [];
 
-  return db.$transaction(async (tx) => {
+  const saved = await db.$transaction(async (tx) => {
     if (!id) {
       const created = await tx.question.create({
         data: { ...q, createdById: actor.id, updatedById: actor.id, options: { create: optionRows } },
@@ -52,7 +61,10 @@ export async function saveQuestion(actor: Actor, raw: unknown, id?: string) {
       return created;
     }
 
-    const existing = await tx.question.findUnique({ where: { id }, include: { packageEntries: { include: { competitionSubject: true } } } });
+    const existing = await tx.question.findUnique({
+      where: { id },
+      include: { packageEntries: { include: { competitionSubject: true } }, options: { select: { mediaFileKey: true } } },
+    });
     if (!existing) throw notFound("Soal");
     const usedInLockedPackage = existing.packageEntries.some((e) => e.competitionSubject.packageStatus === "LOCKED");
 
@@ -72,17 +84,29 @@ export async function saveQuestion(actor: Actor, raw: unknown, id?: string) {
       return next;
     }
 
+    // Hanya di cabang ubah-di-tempat gambar lama bisa jadi yatim (versi lama di atas tetap memakainya).
+    replacedMedia = questionMediaKeys(existing);
     await tx.questionOption.deleteMany({ where: { questionId: id } });
     const updated = await tx.question.update({
       where: { id },
       data: { ...q, status: existing.status === "APPROVED" ? "REVIEW" : existing.status, updatedById: actor.id, options: { create: optionRows } },
     });
-    await writeAudit(tx, { actor, action: "QUESTION.UPDATE", entityType: "questions", entityId: id, before: { content: existing.content }, after: { content: updated.content } });
+    await writeAudit(tx, {
+      actor,
+      action: "QUESTION.UPDATE",
+      entityType: "questions",
+      entityId: id,
+      before: { content: existing.content, media: replacedMedia },
+      after: { content: updated.content, media: questionMediaKeys({ mediaFileKeys: updated.mediaFileKeys, options: optionRows }) },
+    });
     return updated;
   });
+  // Berkas yang tidak lagi dipakai soal mana pun dibersihkan setelah transaksi sukses.
+  if (replacedMedia.length) await cleanupQuestionMedia(replacedMedia);
+  return saved;
 }
 
-const STATUS_FLOW: Record<QuestionStatus, QuestionStatus[]> = {
+export const STATUS_FLOW: Record<QuestionStatus, QuestionStatus[]> = {
   DRAFT: ["REVIEW", "ARCHIVED"],
   REVIEW: ["APPROVED", "DRAFT", "ARCHIVED"],
   APPROVED: ["ARCHIVED", "REVIEW"],

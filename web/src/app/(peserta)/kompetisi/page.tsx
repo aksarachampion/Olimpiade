@@ -8,7 +8,7 @@ import { db } from "@/server/db";
 import { listMyExams } from "@/server/modules/exams/service";
 import {
   getCurrentRegistration,
-  registrationStatusLabel,
+  registrationStatusText,
   registrationTypeLabel,
 } from "@/server/modules/registrations/current-registration";
 import { DeviceCheck } from "./device-check";
@@ -35,11 +35,12 @@ export default async function KompetisiPage() {
     ? await db.vipEarlyBenefit.findUnique({ where: { registrationId: registration.id }, select: { eligible: true, accessStatus: true, grantedAt: true, ordinal: true } })
     : null;
   const statusBadge = registration
-    ? `${registrationTypeLabel[registration.registrationType]} · ${registrationStatusLabel[registration.status]}`
+    ? `${registrationTypeLabel[registration.registrationType]} · ${registrationStatusText(registration)}`
     : null;
   const badgeTone = registration?.status === "ACTIVE" ? "green" : registration?.status === "REJECTED" ? "red" : "amber";
   const ready = exams.find((e) => e.phase === "OPEN" || e.phase === "IN_PROGRESS" || e.phase === "LOBBY");
   const upcoming = exams.filter((e) => e.phase === "UPCOMING");
+  const finished = exams.filter((e) => e.phase === "DONE" || e.phase === "MISSED");
   return (
     <>
       <PageHeader
@@ -52,9 +53,12 @@ export default async function KompetisiPage() {
         showSearch={false}
       >
         {statusBadge && (
-          <Badge tone={badgeTone} className="hidden px-3 py-2 sm:inline-flex">
-            {statusBadge}
-          </Badge>
+          // Badge selalu inline-flex, jadi "hidden" di className-nya kalah; sembunyikan lewat pembungkus.
+          <span className="hidden sm:inline-flex">
+            <Badge tone={badgeTone} className="px-3 py-2">
+              {statusBadge}
+            </Badge>
+          </span>
         )}
       </PageHeader>
 
@@ -107,7 +111,9 @@ export default async function KompetisiPage() {
               <h2 className="text-base font-bold">Pendaftaran belum aktif</h2>
               <p className="text-sm text-ink-muted">
                 {registration.status === "AWAITING_PAYMENT"
-                  ? "Selesaikan pembayaran agar jadwal ujianmu aktif."
+                  ? registration.verifyingCount > 0
+                    ? "Bukti pembayaranmu sedang diverifikasi panitia. Jadwal ujian muncul setelah pembayaran disetujui."
+                    : "Selesaikan pembayaran agar jadwal ujianmu aktif."
                   : registration.status === "REJECTED"
                     ? "Ada syarat yang perlu diperbaiki sebelum pendaftaranmu aktif."
                     : "Pendaftaranmu sedang ditinjau panitia. Jadwal ujian muncul setelah pendaftaran aktif."}
@@ -148,6 +154,27 @@ export default async function KompetisiPage() {
                   Belum dibuka
                 </span>
               </span>
+            </article>
+          ))}
+
+          {/* Mapel yang sudah dikerjakan / terlewat: tetap ditampilkan agar peserta tahu statusnya. */}
+          {finished.map((e) => (
+            <article
+              key={e.registrationSubjectId}
+              className="flex flex-wrap items-center gap-4 rounded-[20px] border border-line bg-surface px-5 py-[18px]"
+            >
+              <span className="flex size-12 flex-none items-center justify-center rounded-[14px] bg-canvas text-[13px] font-semibold text-ink-muted">
+                {e.competitionSubject.subject.name.slice(0, 3).toUpperCase()}
+              </span>
+              <span className="flex min-w-0 flex-[1_1_200px] flex-col gap-1">
+                <span className="text-base font-bold">{e.competitionSubject.subject.name}</span>
+                <span className="text-[13px] text-ink-muted">
+                  {fmtWib(e.competitionSubject.windowStartAt)} · {e.competitionSubject.questionCount} soal · {e.competitionSubject.durationMinutes} menit
+                </span>
+              </span>
+              <Badge tone={e.phase === "DONE" ? "green" : "gray"} className="px-3">
+                {e.phase === "DONE" ? "Sudah dikumpulkan" : "Terlewat"}
+              </Badge>
             </article>
           ))}
 

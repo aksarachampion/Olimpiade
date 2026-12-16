@@ -100,3 +100,8 @@ body {
   outline: 3px solid var(--color-brand-blue);
   outline-offset: 2px;
 }
+
+/* Wadah yang hanya menerima fokus lewat skrip (tabIndex=-1, mis. panel langkah wizard) tidak perlu cincin fokus. */
+[tabindex="-1"]:focus-visible {
+  outline: none;
+}

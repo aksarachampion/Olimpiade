@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { readJson } from "@/lib/read-json";
 
 export function TwibbonUrlSetting() {
   const [url, setUrl] = useState("");
@@ -11,7 +12,7 @@ export function TwibbonUrlSetting() {
     let active = true;
     fetch("/api/admin/settings/twibbon-url")
       .then(async (response) => {
-        const body = await response.json();
+        const body = await readJson<{ url?: string }>(response);
         if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Pengaturan Twibbon gagal dimuat.");
         if (active) setUrl(body.url ?? "");
       })
@@ -28,7 +29,7 @@ export function TwibbonUrlSetting() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url, reason }),
       });
-      const body = await response.json();
+      const body = await readJson<{ url: string }>(response);
       if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "URL gagal disimpan.");
       setUrl(body.url);
       setReason("");

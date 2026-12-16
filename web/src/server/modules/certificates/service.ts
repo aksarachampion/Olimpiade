@@ -6,6 +6,7 @@ import { certificateNumber, verificationCode } from "@/server/lib/codes";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { notify } from "@/server/modules/notifications/service";
 import { MEDAL_INFO, resolveMedal, type MedalCategory } from "@/lib/medal";
+import { resolveIssuingTemplate } from "./templates";
 
 /**
  * M-12 Sertifikat per mata pelajaran.
@@ -34,9 +35,10 @@ export async function issueCertificates(actor: Actor, competitionSubjectId: stri
   });
   if (!run) throw invalidState("Ranking mapel ini belum dipublikasikan.");
   const competitionId = run.competitionSubject.competitionId;
-  const templates = await db.certificateTemplate.findMany({ where: { competitionId, isActive: true } });
-  const tpl = { WINNER: templates.find((t) => t.type === "WINNER"), PARTICIPATION: templates.find((t) => t.type === "PARTICIPATION") };
-  if (!tpl.PARTICIPATION) throw new AppError("VALIDATION", "Buat template sertifikat Partisipasi terlebih dahulu.");
+  // Template aktif per tipe; tanpa template aktif dipakai "Desain bawaan" (lihat templates.ts).
+  const tpl: Partial<Record<"WINNER" | "PARTICIPATION", string>> = {};
+  const templateFor = async (type: "WINNER" | "PARTICIPATION") =>
+    (tpl[type] ??= await db.$transaction((tx) => resolveIssuingTemplate(tx, actor, competitionId, type)));
 
   let issued = 0;
   let skippedActive = 0;
@@ -44,7 +46,6 @@ export async function issueCertificates(actor: Actor, competitionSubjectId: stri
     const medal = resolveMedal(r.awardCategory, r.rank, run.participantCount);
     if (!medal) continue;
     const type = certificateTypeForMedal(medal);
-    const template = type === "WINNER" ? tpl.WINNER ?? tpl.PARTICIPATION! : tpl.PARTICIPATION!;
     // Satu sertifikat aktif per peserta per mapel. Perubahan hasil setelah terbit harus lewat koreksi resmi.
     const active = await db.certificate.findFirst({
       where: { userId: r.userId, competitionSubjectId, status: { not: "REVOKED" } },
@@ -55,6 +56,7 @@ export async function issueCertificates(actor: Actor, competitionSubjectId: stri
       continue;
     }
     const reg = r.examSession.registrationSubject.registration;
+    const templateId = await templateFor(type);
     await db.$transaction(async (tx) => {
       await tx.certificate.create({
         data: {
@@ -63,7 +65,7 @@ export async function issueCertificates(actor: Actor, competitionSubjectId: stri
           userId: r.userId,
           competitionId,
           competitionSubjectId,
-          certificateTemplateId: template.id,
+          certificateTemplateId: templateId,
           type,
           rankingResultId: r.id,
           recipientName: reg.fullNameSnapshot,
@@ -189,6 +191,7 @@ export async function getOwnedCertificatePdfData(userId: string, id: string) {
     where: { id, userId, status: "ISSUED" },
     include: {
       competition: { select: { name: true } },
+      certificateTemplate: { select: { backgroundFileKey: true, layout: true } },
       competitionSubject: { include: { subject: { select: { name: true } } } },
       rankingResult: { select: { rank: true, awardCategory: true, rankingRun: { select: { participantCount: true } } } },
     },
@@ -210,6 +213,7 @@ export async function getOwnedCertificatePdfData(userId: string, id: string) {
     predikat: MEDAL_INFO[medal].predikat,
     nilai: MEDAL_INFO[medal].nilai,
     issuedAt: c.issuedAt!,
+    template: c.certificateTemplate,
   };
 }
 

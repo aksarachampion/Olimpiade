@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import {
   AdminButton,
   AdminStat,
+  ConfirmDialog,
   DataTable,
   Field,
   RowAction,
@@ -131,6 +132,7 @@ export function MerchandiseManager() {
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [toDelete, setToDelete] = useState<Product | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -167,6 +169,20 @@ export function MerchandiseManager() {
     } catch (e) {
       toast(errorMessage(e), "danger");
       return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeProduct = async (p: Product) => {
+    setBusy(true);
+    try {
+      await adminFetch(`/api/admin/merchandise/${p.id}`, "DELETE");
+      toast(`"${p.name}" dihapus dari katalog`, "success");
+      setDraft((d) => (d?.id === p.id ? null : d));
+      await load();
+    } catch (e) {
+      toast(errorMessage(e), "danger");
     } finally {
       setBusy(false);
     }
@@ -315,6 +331,7 @@ export function MerchandiseManager() {
                 <RowAction icon="send" label={`Tayangkan ${p.name}`} onClick={() => quickUpdate(p, { status: "ACTIVE" }, `"${p.name}" tayang di katalog peserta`)} />
               )}
               <RowAction icon="arrowUpRight" label={`Buka tautan checkout ${p.name}`} onClick={() => window.open(p.checkoutUrl, "_blank", "noopener,noreferrer")} />
+              <RowAction icon="trash" label={`Hapus ${p.name}`} tone="danger" onClick={() => setToDelete(p)} />
             </>
           )}
           exportName="merchandise"
@@ -330,6 +347,17 @@ export function MerchandiseManager() {
         footer={
           draft && (
             <>
+              {draft.id && (
+                <AdminButton
+                  variant="danger"
+                  icon="trash"
+                  disabled={busy || uploading}
+                  className="mr-auto"
+                  onClick={() => setToDelete(items.find((p) => p.id === draft.id) ?? null)}
+                >
+                  Hapus
+                </AdminButton>
+              )}
               <AdminButton onClick={() => setDraft(null)}>Batal</AdminButton>
               <AdminButton variant="primary" icon="check" disabled={busy || uploading} onClick={() => void submit()}>
                 {busy ? "Menyimpan…" : "Simpan"}
@@ -413,6 +441,18 @@ export function MerchandiseManager() {
           </div>
         )}
       </SidePanel>
+
+      <ConfirmDialog
+        open={toDelete !== null}
+        onClose={() => setToDelete(null)}
+        danger
+        title={toDelete ? `Hapus "${toDelete.name}"?` : "Hapus produk?"}
+        text="Produk hilang dari katalog peserta dan daftar admin, dan foto produknya ikut dihapus. Tindakan ini tidak bisa dibatalkan dari panel dan tercatat di audit log. Bila hanya ingin menyembunyikan sementara, pakai Sembunyikan."
+        confirmLabel="Ya, hapus produk"
+        onConfirm={() => {
+          if (toDelete) void removeProduct(toDelete);
+        }}
+      />
     </>
   );
 }

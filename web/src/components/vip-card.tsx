@@ -2,6 +2,9 @@
 
 import HoloCard from "@/components/reactbits/HoloCard";
 
+/** Artwork kartu memakai rute /demo/kartu-vip yang ditutup di production: jangan tampilkan kartu di sana. */
+export const VIP_CARD_AVAILABLE = process.env.NODE_ENV !== "production";
+
 /**
  * Kartu VIP holografik (React Bits HoloCard). Miringkan dengan kursor/jari;
  * klik untuk membalik ke sisi belakang.

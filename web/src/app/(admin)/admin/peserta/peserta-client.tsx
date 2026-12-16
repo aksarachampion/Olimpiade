@@ -17,6 +17,7 @@ import {
   type Column,
 } from "@/components/admin/kit";
 import { adminFetch, errorMessage } from "@/components/admin/admin-api";
+import { TempPasswordDialog, postAdminJson, whatsappChatHref, type TempPasswordInfo } from "@/components/admin/temp-password-dialog";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Note } from "@/components/ui/primitives";
@@ -105,6 +106,8 @@ export function PesertaClient() {
   const [detailError, setDetailError] = useState("");
   const [tab, setTab] = useState<Tab>("profil");
   const [confirm, setConfirm] = useState<StatusChange | null>(null);
+  const [resetTarget, setResetTarget] = useState<{ id: string; name: string; email: string; whatsapp: string | null } | null>(null);
+  const [tempPassword, setTempPassword] = useState<TempPasswordInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Pencarian dikirim ke server setelah pengguna berhenti mengetik.
@@ -167,6 +170,38 @@ export function PesertaClient() {
       );
       await load();
       if (openId === change.id) await loadDetail(change.id);
+    } catch (e) {
+      toast(errorMessage(e), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetPassword = async (target: NonNullable<typeof resetTarget>, reason: string) => {
+    setBusy(true);
+    try {
+      const res = await postAdminJson<{ temporaryPassword: string; revokedSessions: number }>(
+        `/api/admin/participants/${target.id}/reset-password`,
+        { reason },
+      );
+      setTempPassword({
+        title: "Password peserta berhasil direset",
+        name: target.name,
+        email: target.email,
+        password: res.temporaryPassword,
+        whatsappHref: whatsappChatHref(target.whatsapp),
+        message:
+          `Halo ${target.name}, password akun Aksara Champion Anda sudah direset oleh panitia.\n\n` +
+          `Email: ${target.email}\nPassword sementara: ${res.temporaryPassword}\n\n` +
+          "Silakan masuk, lalu SEGERA ganti password di menu Pengaturan Akun. Jangan bagikan password ini kepada siapa pun.",
+        notice: (
+          <Note tone="warning">
+            <strong>Peserta belum dipaksa mengganti password otomatis.</strong> Minta peserta segera menggantinya di menu Pengaturan Akun setelah
+            berhasil masuk. {res.revokedSessions} sesi login lama telah diakhiri.
+          </Note>
+        ),
+      });
+      if (openId === target.id) await loadDetail(target.id);
     } catch (e) {
       toast(errorMessage(e), "danger");
     } finally {
@@ -372,6 +407,13 @@ export function PesertaClient() {
                   Salin WhatsApp
                 </AdminButton>
               )}
+              <AdminButton
+                icon="lock"
+                disabled={busy}
+                onClick={() => setResetTarget({ id: u.id, name: displayName(u), email: u.email, whatsapp: u.profile?.whatsappNumber ?? null })}
+              >
+                Reset password
+              </AdminButton>
               {u.status === "ACTIVE" ? (
                 <AdminButton variant="danger" icon="lock" disabled={busy} onClick={() => setConfirm({ id: u.id, name: displayName(u), to: "SUSPENDED" })}>
                   Tangguhkan
@@ -451,7 +493,11 @@ export function PesertaClient() {
                     <Timeline
                       items={open.statusLog.map((l) => ({
                         at: l.createdAt,
-                        status: l.afterData?.status ? USER_STATUS[l.afterData.status as UserStatus]?.pill ?? l.afterData.status : l.action,
+                        status: l.afterData?.status
+                          ? USER_STATUS[l.afterData.status as UserStatus]?.pill ?? l.afterData.status
+                          : l.action === "USER.PASSWORD_RESET"
+                            ? "Password direset"
+                            : l.action,
                         by: l.actor?.name ?? "Sistem",
                         note: l.reason,
                       }))}
@@ -631,6 +677,21 @@ export function PesertaClient() {
           if (confirm) void applyStatus(confirm, reason);
         }}
       />
+
+      <ConfirmDialog
+        open={!!resetTarget}
+        onClose={() => setResetTarget(null)}
+        danger
+        requireReason
+        title={`Reset password ${resetTarget?.name ?? "peserta"}?`}
+        text="Sistem membuat password sementara baru dan semua sesi login peserta diakhiri; password lama tidak berlaku lagi. Pastikan permintaan benar dari pemilik akun (cocokkan email, nama lengkap, dan nomor WhatsApp)."
+        confirmLabel="Reset password"
+        onConfirm={(reason) => {
+          if (resetTarget) void resetPassword(resetTarget, reason);
+        }}
+      />
+
+      <TempPasswordDialog info={tempPassword} onClose={() => setTempPassword(null)} />
     </>
   );
 }

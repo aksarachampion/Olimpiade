@@ -150,7 +150,7 @@ export function ExpiredCaseManager() {
       </div>
 
       {message && (
-        <div role="status" className={`mt-4 rounded-2xl px-4 py-3 text-sm ${message.tone === "ok" ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-700"}`}>
+        <div role="status" className={`mt-4 rounded-2xl px-4 py-3 text-sm ${message.tone === "ok" ? "bg-success-soft text-success" : "bg-danger-soft text-danger"}`}>
           {message.text}
         </div>
       )}
@@ -220,7 +220,7 @@ export function ExpiredCaseManager() {
                 // eslint-disable-next-line @next/next/no-img-element -- bukti dilayani dari rute privat
                 <img src={`/api/payments/${detail.payment.id}/late-proof`} alt="Bukti pembayaran tagihan kedaluwarsa" className="max-h-96 w-full rounded-2xl border border-line bg-surface object-contain" />
               ) : (
-                <p className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-800">Bukti tidak ditemukan. Jangan setujui kasus ini.</p>
+                <p className="rounded-2xl bg-warning-soft p-4 text-sm text-warning">Bukti tidak ditemukan. Jangan setujui kasus ini.</p>
               )}
 
               <div>

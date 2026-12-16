@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
+import { passwordSchema } from "@/lib/registration-validation";
 import { hashPassword, verifyPassword } from "./password";
 import { destroySession, getCurrentActor, SESSION_COOKIE } from "./session";
 
@@ -23,8 +24,8 @@ export type ChangePasswordState = {
 const schema = z
   .object({
     current: z.string().min(1, "Masukkan password lama."),
-    next: z
-      .string()
+    // Aturan yang sama dengan pendaftaran (huruf besar, huruf kecil, angka); berlaku juga untuk staf.
+    next: passwordSchema
       .min(PASSWORD_MIN, `Password minimal ${PASSWORD_MIN} karakter.`)
       .max(PASSWORD_MAX, `Password maksimal ${PASSWORD_MAX} karakter.`),
     confirm: z.string().min(1, "Ulangi password baru."),

@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
-import { NotConnected } from "@/components/admin/not-connected";
+import { requireStaff } from "@/server/auth/session";
+import { RankingManager } from "./ranking-manager";
 
 export const metadata: Metadata = { title: "Manajemen Ranking" };
 
-/** UI-ADM-13 — Ranking Management. Tampilan lama (ranking-client.tsx, data contoh) belum disambungkan ke /api/admin/ranking. */
-export default function RankingPage() {
-  return <NotConnected title="Manajemen Ranking" what="Perhitungan dan publikasi ranking belum punya tampilan admin yang membaca data server." />;
+/** UI-ADM-13 — Ranking Management: hitung, pratinjau, publikasi (empat mata) lewat /api/admin/ranking. */
+export default async function RankingPage() {
+  await requireStaff();
+  return <RankingManager />;
 }

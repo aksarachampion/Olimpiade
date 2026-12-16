@@ -4,6 +4,7 @@ import { getCurrentActor, STAFF_ROLES } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { errorResponse } from "@/server/lib/errors";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const querySchema = z.object({
   status: z.enum(["SUBMITTED", "APPROVED", "REJECTED"]).optional(),
   competitionId: z.string().uuid().optional(),
@@ -45,7 +46,8 @@ export async function GET(request: NextRequest) {
               { registration: { fullNameSnapshot: { contains: filters.q, mode: "insensitive" as const } } },
               { registration: { user: { email: { contains: filters.q, mode: "insensitive" as const } } } },
               { freeRequirement: { title: { contains: filters.q, mode: "insensitive" as const } } },
-              { registrationId: filters.q },
+              // registrationId bertipe UUID: kata kunci biasa membuat query gagal (500).
+              ...(UUID.test(filters.q) ? [{ registrationId: filters.q }] : []),
             ],
           }
         : {}),

@@ -8,6 +8,7 @@ import { FilePicker } from "@/components/ui/file-picker";
 import { vipAddonPrice, type VipPricing } from "@/lib/pricing";
 import { readJson } from "@/lib/read-json";
 import { formatRupiah } from "@/lib/sample/event";
+import { StaticQrisImage } from "@/components/payments/static-qris";
 
 type AddonPayment = { id: string; qrPayload: string | null; amount: string; status: string; hasUploadedProof?: boolean };
 type AddSubjectsProps = {
@@ -30,9 +31,11 @@ const STATIC_QRIS_URL = "/api/payments/qris";
 /** QRIS panitia (gambar dinamis dari server, atau payload teks). */
 function QrisBlock({ src, label }: { src: string | null; label: string }) {
   if (!src) return null;
+  // QRIS panitia: bila dihapus admin, tampil pesan "QRIS belum tersedia" (bukan gambar rusak).
+  if (src.startsWith(STATIC_QRIS_URL)) return <StaticQrisImage src={src} alt={label} imgClassName="size-56 object-contain" caption={false} className="w-full max-w-64" />;
   return (
     <div className="flex flex-none flex-col items-center gap-2 rounded-[20px] bg-white p-3 ring-1 ring-line">
-      {src.startsWith("https://") || src.startsWith(STATIC_QRIS_URL) ? (
+      {src.startsWith("https://") ? (
         <a href={src} target="_blank" rel="noopener noreferrer" aria-label="Buka QRIS ukuran penuh">
           {/* eslint-disable-next-line @next/next/no-img-element -- provider returns a dynamic QR image URL */}
           <img src={src} alt={label} className="size-56 object-contain" />
@@ -217,7 +220,7 @@ export function AddSubjects({ registrationId, availableSubjects, ownedSubjects, 
 
   return (
     <div className="flex flex-col gap-4 rounded-2xl border border-line p-4">
-      {room <= 0 || available.length === 0 ? <p className="text-[13px] text-ink-muted">Kamu sudah mencapai batas maksimal {maxSubjects} mapel atau tidak ada mapel lain tersedia.</p> : <fieldset className="flex flex-col"><legend className="mb-2.5 text-[13px] font-semibold">Pilih mapel yang mau ditambah · {registrationType === "FREE" ? `${included} mapel pertama gratis, mapel ke-${included + 1} dst.` : `setelah ${included} mapel,`} +{formatRupiah(addonPricing.vipExtraSubjectPrice)}/mapel</legend><div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 lg:grid-cols-3">{available.map(({ id, name }) => { const on = picked.includes(id); const disabled = !on && picked.length >= room; return <label key={id} className={cx("flex min-h-12 items-center gap-3 rounded-[14px] border-2 px-3.5 text-sm font-semibold transition", on ? "border-brand-blue bg-brand-blue-tint" : "border-line bg-surface", disabled ? "cursor-not-allowed opacity-55" : "cursor-pointer hover:border-brand-blue/50")}><input type="checkbox" checked={on} disabled={disabled} onChange={() => setPicked((current) => on ? current.filter((value) => value !== id) : current.length >= room ? current : [...current, id])} className="size-[18px] flex-none accent-brand-blue" />{name}</label>; })}</div></fieldset>}
+      {room <= 0 || available.length === 0 ? <p className="text-[13px] text-ink-muted">{room <= 0 ? `Kamu sudah mencapai batas maksimal ${maxSubjects} mapel.` : "Semua mapel yang dibuka panitia untuk jenjangmu di event ini sudah kamu ambil. Mapel lain akan muncul di sini bila panitia menambahkannya."}</p> : <fieldset className="flex flex-col"><legend className="mb-2.5 text-[13px] font-semibold">Pilih mapel yang mau ditambah · {registrationType === "FREE" ? `${included} mapel pertama gratis, mapel ke-${included + 1} dst.` : `setelah ${included} mapel,`} +{formatRupiah(addonPricing.vipExtraSubjectPrice)}/mapel</legend><div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 lg:grid-cols-3">{available.map(({ id, name }) => { const on = picked.includes(id); const disabled = !on && picked.length >= room; return <label key={id} className={cx("flex min-h-12 items-center gap-3 rounded-[14px] border-2 px-3.5 text-sm font-semibold transition", on ? "border-brand-blue bg-brand-blue-tint" : "border-line bg-surface", disabled ? "cursor-not-allowed opacity-55" : "cursor-pointer hover:border-brand-blue/50")}><input type="checkbox" checked={on} disabled={disabled} onChange={() => setPicked((current) => on ? current.filter((value) => value !== id) : current.length >= room ? current : [...current, id])} className="size-[18px] flex-none accent-brand-blue" />{name}</label>; })}</div></fieldset>}
       {fee > 0 && (
         <section aria-labelledby="addon-fee-title" className="flex flex-col items-center gap-4 rounded-2xl border border-brand-blue/30 bg-brand-blue-tint p-4 sm:flex-row sm:items-start">
           <QrisBlock src={STATIC_QRIS_URL} label="QRIS panitia untuk biaya tambah mapel" />
@@ -237,7 +240,7 @@ export function AddSubjects({ registrationId, availableSubjects, ownedSubjects, 
         </section>
       )}
       {error && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger">{error}</p>}
-      <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-3.5"><span className="flex flex-col"><span className="text-xs font-semibold text-ink-muted">Biaya tambahan</span><span className="tabular text-2xl font-semibold">{formatRupiah(fee)}</span><span className="text-xs text-ink-muted">{picked.length} mapel dipilih · nominal final dihitung server</span></span><span className="flex flex-wrap gap-2.5"><Button variant="outline" className="min-h-12 px-5" onClick={onClose}>Batal</Button><Button variant="blue" className="min-h-12 px-6 text-[15px]" disabled={picked.length === 0 || busy} onClick={() => void submitSelection()}>{busy ? "Memproses…" : fee === 0 ? "Tambahkan mapel" : proof ? `Kirim tagihan ${formatRupiah(fee)} & bukti bayar` : `Buat tagihan ${formatRupiah(fee)}`}</Button></span></div>
+      {room <= 0 || available.length === 0 ? <div className="flex justify-end"><Button variant="outline" className="min-h-11 px-5" onClick={onClose}>Tutup</Button></div> : <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-3.5"><span className="flex flex-col"><span className="text-xs font-semibold text-ink-muted">Biaya tambahan</span><span className="tabular text-2xl font-semibold">{formatRupiah(fee)}</span><span className="text-xs text-ink-muted">{picked.length} mapel dipilih · nominal final dihitung server</span></span><span className="flex flex-wrap gap-2.5"><Button variant="outline" className="min-h-12 px-5" onClick={onClose}>Batal</Button><Button variant="blue" className="min-h-12 px-6 text-[15px]" disabled={picked.length === 0 || busy} onClick={() => void submitSelection()}>{busy ? "Memproses…" : fee === 0 ? "Tambahkan mapel" : proof ? `Kirim tagihan ${formatRupiah(fee)} & bukti bayar` : `Buat tagihan ${formatRupiah(fee)}`}</Button></span></div>}
     </div>
   );
 }

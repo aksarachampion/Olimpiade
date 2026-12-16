@@ -43,7 +43,7 @@ export default async function MedalDistributionPage() {
               </tr>
             ))}
             {distribution.length === 0 && (
-              <tr><td colSpan={8} className="px-4 py-8 text-center text-ink-muted">Belum ada ranking yang dipublikasikan.</td></tr>
+              <tr><td colSpan={5 + MEDAL_CATEGORIES.length} className="px-4 py-8 text-center text-ink-muted">Belum ada ranking yang dipublikasikan.</td></tr>
             )}
           </tbody>
         </table>

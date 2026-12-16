@@ -50,6 +50,8 @@ export type ExamSession = {
   connection: Connection;
   extraMinutes: number;
   device: string;
+  /** Sesi berjalan yang terikat ke satu perangkat (bisa dibuka panitia). */
+  deviceLocked: boolean;
   voidReason?: string;
   timeline: TimelineItem[];
 };

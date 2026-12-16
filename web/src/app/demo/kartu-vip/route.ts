@@ -60,6 +60,8 @@ function back() {
 }
 
 export async function GET(request: Request) {
+  // Rute demo: hanya development.
+  if (process.env.NODE_ENV === "production") return new Response("Not Found", { status: 404 });
   const user = await getCurrentUser();
   if (!user) return new Response("Silakan masuk terlebih dahulu.", { status: 401 });
 

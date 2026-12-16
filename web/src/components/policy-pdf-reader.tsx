@@ -2,8 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
+import { readJson } from "@/lib/read-json";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+
+export const GUIDEBOOK_MISSING_TEXT = "Buku panduan belum diunggah panitia";
+/** PDF buku panduan resmi per event (lihat /api/buku-panduan). */
+export const guidebookUrl = (eventId: string, download = false) => `/api/buku-panduan?eventId=${encodeURIComponent(eventId)}${download ? "&download=1" : ""}`;
+
+class GuidebookLoadError extends Error {}
 
 export function PolicyPdfReader({ eventId, onClose, onOpened }: { eventId: string; onClose: () => void; onOpened: () => void }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -11,6 +18,8 @@ export function PolicyPdfReader({ eventId, onClose, onOpened }: { eventId: strin
   const [loading, setLoading] = useState(true);
   const [documentLoaded, setDocumentLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
+  const [isDemo, setIsDemo] = useState(false);
   const [pageCount, setPageCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [zoom, setZoom] = useState(1);
@@ -28,10 +37,17 @@ export function PolicyPdfReader({ eventId, onClose, onOpened }: { eventId: strin
     let task: ReturnType<typeof pdfjs.getDocument> | undefined;
     const load = async () => {
       try {
-        const response = await fetch(`/demo/buku-panduan?eventId=${encodeURIComponent(eventId)}`, { credentials: "same-origin", cache: "no-store" });
-        if (!response.ok) throw new Error("PDF request failed");
+        const response = await fetch(guidebookUrl(eventId), { credentials: "same-origin", cache: "no-store" });
+        if (!response.ok) {
+          const body = await readJson(response);
+          if (cancelled) return;
+          if (body.error?.code === "GUIDEBOOK_MISSING") { setMissing(true); setLoading(false); return; }
+          throw new GuidebookLoadError(body.error?.message ?? "Buku panduan gagal dimuat.");
+        }
+        const demo = response.headers.get("X-Guidebook-Source") === "demo";
         const data = new Uint8Array(await response.arrayBuffer());
         if (cancelled) return;
+        setIsDemo(demo);
         task = pdfjs.getDocument({ data });
         const document = await task.promise;
         if (cancelled) { await task?.destroy(); return; }
@@ -40,8 +56,11 @@ export function PolicyPdfReader({ eventId, onClose, onOpened }: { eventId: strin
         setDocumentLoaded(true);
         setError("");
         onOpened();
-      } catch {
-        if (!cancelled) setError("Buku panduan gagal dimuat. Persetujuan tetap tidak tersedia.");
+      } catch (cause) {
+        if (cancelled) return;
+        const detail = cause instanceof GuidebookLoadError ? cause.message : "Buku panduan gagal dimuat.";
+        setError(`${detail} Persetujuan tetap tidak tersedia.`);
+        setLoading(false);
       }
     };
     void load();
@@ -110,18 +129,32 @@ export function PolicyPdfReader({ eventId, onClose, onOpened }: { eventId: strin
   return (
     <div className="fixed inset-0 z-[100] flex flex-col bg-slate-950/95 p-2 text-white sm:p-4" role="dialog" aria-modal="true" aria-label="Buku panduan Aksara Champion">
       <header className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-3">
-        <div className="min-w-0"><h2 className="font-bold">Buku Panduan Aksara Champion <span className="text-xs font-normal text-white/60">DEMO</span></h2><p className="text-xs text-white/65" aria-live="polite">{loading ? "Memuat PDF…" : error || `Halaman ${currentPage} dari ${pageCount}`}</p></div>
+        <div className="min-w-0"><h2 className="font-bold">Buku Panduan Aksara Champion {isDemo && <span className="text-xs font-normal text-white/60">DEMO</span>}</h2><p className="text-xs text-white/65" aria-live="polite">{loading ? "Memuat PDF…" : missing ? GUIDEBOOK_MISSING_TEXT : error || `Halaman ${currentPage} dari ${pageCount}`}</p></div>
+        {missing || (error && !documentLoaded) ? (
+          <button type="button" onClick={onClose} className="rounded-lg bg-white px-4 py-2 text-sm font-bold text-slate-900">Tutup</button>
+        ) : (
         <nav className="flex flex-wrap items-center gap-2" aria-label="Kontrol PDF">
           <button type="button" disabled={loading || currentPage <= 1} onClick={() => goToPage(Math.max(1, currentPage - 1))} className="rounded-lg border border-white/25 px-3 py-2 text-sm disabled:opacity-40">Sebelumnya</button>
           <button type="button" disabled={loading || !pageCount || currentPage >= pageCount} onClick={() => goToPage(Math.min(pageCount, currentPage + 1))} className="rounded-lg border border-white/25 px-3 py-2 text-sm disabled:opacity-40">Berikutnya</button>
           <button type="button" disabled={zoom <= 0.75} onClick={() => setZoom((value) => Math.max(0.75, Number((value - 0.15).toFixed(2))))} aria-label="Perkecil PDF" className="rounded-lg border border-white/25 px-3 py-2 text-sm disabled:opacity-40">−</button>
           <span className="min-w-12 text-center text-xs">{Math.round(zoom * 100)}%</span>
           <button type="button" disabled={zoom >= 1.75} onClick={() => setZoom((value) => Math.min(1.75, Number((value + 0.15).toFixed(2))))} aria-label="Perbesar PDF" className="rounded-lg border border-white/25 px-3 py-2 text-sm disabled:opacity-40">+</button>
-          <a href={`/demo/buku-panduan?eventId=${encodeURIComponent(eventId)}&download=1`} className="rounded-lg border border-white/25 px-3 py-2 text-sm">Unduh</a>
+          <a href={guidebookUrl(eventId, true)} className="rounded-lg border border-white/25 px-3 py-2 text-sm">Unduh</a>
           <button type="button" onClick={onClose} className="rounded-lg bg-white px-4 py-2 text-sm font-bold text-slate-900">Tutup</button>
         </nav>
+        )}
       </header>
-      <div ref={scrollRef} onScroll={handleScroll} className="mx-auto mt-3 min-h-0 w-full max-w-6xl flex-1 overflow-auto overscroll-contain rounded-lg bg-slate-800 p-2 sm:p-4" />
+      {missing ? (
+        <div className="mx-auto mt-3 flex w-full max-w-6xl flex-1 items-center justify-center rounded-lg bg-slate-800 p-6">
+          <div role="status" className="flex max-w-md flex-col items-center gap-3 text-center">
+            <h3 className="text-lg font-bold">{GUIDEBOOK_MISSING_TEXT}</h3>
+            <p className="text-sm leading-relaxed text-white/75">Pendaftaran event ini bisa dilanjutkan setelah panitia mengunggah buku panduan resmi. Coba buka lagi nanti atau pantau pengumuman.</p>
+            <button type="button" onClick={onClose} className="mt-2 rounded-lg bg-white px-4 py-2 text-sm font-bold text-slate-900">Tutup</button>
+          </div>
+        </div>
+      ) : (
+        <div ref={scrollRef} onScroll={handleScroll} className="mx-auto mt-3 min-h-0 w-full max-w-6xl flex-1 overflow-auto overscroll-contain rounded-lg bg-slate-800 p-2 sm:p-4" />
+      )}
       {error && <p role="alert" className="mx-auto mt-2 w-full max-w-6xl text-sm text-red-200">{error}</p>}
     </div>
   );

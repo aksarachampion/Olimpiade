@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Icon } from "@/components/ui/icon";
 import { Badge, Button, ButtonLink, Card, cx } from "@/components/ui/primitives";
 import {
@@ -9,7 +10,7 @@ import {
   formatRupiah,
 } from "@/lib/sample/event";
 import { Steps, type Step } from "../steps";
-import { VipCard } from "@/components/vip-card";
+import { VIP_CARD_AVAILABLE, VipCard } from "@/components/vip-card";
 import { freeTotal, vipPriceBreakdown } from "@/lib/pricing";
 import { hasValidSubjectCount, retainSelectedSubjects } from "@/lib/registration-flow";
 import { PaymentLogo, StaticQrisImage } from "@/components/payments/static-qris";
@@ -89,6 +90,7 @@ export function RegistrationWizard({
   initialType = "VIP",
   twibbonUrl = "",
   resume = false,
+  typeChosen = false,
 }: {
   competitionId: string;
   initialType?: RegType;
@@ -96,8 +98,11 @@ export function RegistrationWizard({
   twibbonUrl?: string;
   /** `lanjut=1`: peserta kembali dari halaman twibbon; pulihkan draf walau jenisnya berbeda dari URL. */
   resume?: boolean;
+  /** Jenis (Gratis/VIP) sudah dipilih di halaman Pilih Event: lewati langkah 1. */
+  typeChosen?: boolean;
 }) {
-  const [step, setStep] = useState<WizardStep>(1);
+  const router = useRouter();
+  const [step, setStep] = useState<WizardStep>(typeChosen ? 2 : 1);
   const [picked, setPicked] = useState<string[]>([]);
   const [type, setType] = useState<RegType>(initialType);
   const [freeConfig, setFreeConfig] = useState<FreeConfig | null>(null);
@@ -228,7 +233,8 @@ export function RegistrationWizard({
           if (restoredPicked.length) setPicked(restoredPicked);
           setTextValues(draft.textValues);
           setAgreeFreeTerms(draft.agreeFreeTerms);
-          setStep(draft.step === 3 && !hasValidSubjectCount(restoredPicked, limitFor) ? 2 : draft.step);
+          const restoredStep = draft.step === 3 && !hasValidSubjectCount(restoredPicked, limitFor) ? 2 : draft.step;
+          setStep(typeChosen && restoredStep === 1 ? 2 : restoredStep);
           setRestoredNotice(draft.step > 1);
         }
         const restoreFiles = config && config.requirements.length > 0 && editableFor("FREE", current)
@@ -253,7 +259,7 @@ export function RegistrationWizard({
         if (active) setFreeConfigError(error instanceof Error ? error.message : "Konfigurasi event pendaftaran gagal dimuat.");
       });
     return () => { active = false; };
-  }, [competitionId, initialType, resume]);
+  }, [competitionId, initialType, resume, typeChosen]);
 
   // Simpan draf setiap ada perubahan (setelah draf lama selesai dipulihkan).
   useEffect(() => {
@@ -529,14 +535,13 @@ export function RegistrationWizard({
     </div>
   );
   const headingRef = useRef<HTMLDivElement>(null);
-  const firstRender = useRef(true);
+  const shownStep = useRef(step);
 
   // Pindahkan fokus ke awal panel saat langkah berganti (pembaca layar & HP).
+  // Dibandingkan dengan langkah sebelumnya (bukan flag render pertama) agar aman di StrictMode.
   useEffect(() => {
-    if (firstRender.current) {
-      firstRender.current = false;
-      return;
-    }
+    if (shownStep.current === step) return;
+    shownStep.current = step;
     headingRef.current?.focus();
     headingRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [step]);
@@ -586,6 +591,18 @@ export function RegistrationWizard({
           <div ref={headingRef} tabIndex={-1} className="scroll-mt-24 outline-none">
             {step === 2 && (
               <div className="flex flex-col gap-5">
+                {typeChosen && (
+                  <>
+                    {effType === "FREE" && freeConfig && !freeConfig.freeEnabled && (
+                      <p role="alert" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">{freeConfigError || "Jalur Gratis belum dibuka untuk event ini."}</p>
+                    )}
+                    {effType === "VIP" && freeConfig && !freeConfig.vipEnabled && (
+                      <p role="alert" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">Jalur VIP belum dibuka untuk event ini.</p>
+                    )}
+                    {switchingTrack && <SwitchTrackNote type={type} />}
+                    {blockedOtherTrack && existing && <BlockedTrackNote existing={existing} />}
+                  </>
+                )}
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="flex flex-col gap-1">
                     <h2 className="text-xl font-bold">Pilih mata pelajaran</h2>
@@ -593,7 +610,7 @@ export function RegistrationWizard({
                       Jenjang {levelLabel} · {isFree ? `Jalur Gratis · maks. ${MAX_FREE} mapel` : `Jalur VIP · maks. ${MAX} mapel`}
                     </span>
                   </div>
-                  <Badge tone={full ? "lime" : "blue"} className="px-3.5 py-2 text-sm text-brand-navy">
+                  <Badge tone={full ? "lime" : "blue"} className="px-3.5 py-2 text-sm">
                     <span aria-live="polite">
                       {picked.length} / {limit} dipilih
                     </span>
@@ -680,7 +697,10 @@ export function RegistrationWizard({
                     : "Pilihan mapel dapat diubah sampai pendaftaran aktif."}
                 </p>
                 <NavRow
-                  onBack={() => setStep(1)}
+                  onBack={() => {
+                    if (typeChosen) router.push(`/event?eventId=${encodeURIComponent(competitionId)}&jenis=${type === "FREE" ? "gratis" : "vip"}`);
+                    else setStep(1);
+                  }}
                   next={
                     <Button
                       variant="blue"
@@ -716,7 +736,7 @@ export function RegistrationWizard({
                     }}
                     disabled={!freeConfig}
                     title="Gratis"
-                    price={!freeConfig ? "—" : picked.length === 0 ? "Pilih mapel" : formatRupiah(freeAmount)}
+                    price={!freeConfig ? "—" : formatRupiah(freeAmount)}
                     desc={`${MAX_FREE} mapel. Syarat: follow Instagram, unggah twibbon, tag 5 teman di komentar, bagikan poster ke Story, dan share ke 3 grup. Aktif setelah ditinjau panitia.`}
                   />
                   <TypeOption
@@ -724,9 +744,9 @@ export function RegistrationWizard({
                     onSelect={() => setType("VIP")}
                     disabled={!freeConfig}
                     title="VIP"
-                    price={!freeConfig ? "—" : picked.length === 0 ? "Pilih mapel" : formatRupiah(vip.total)}
+                    price={!freeConfig ? "—" : picked.length === 0 ? `Mulai ${formatRupiah(PRICING.vipPrice)}` : formatRupiah(vip.total)}
                     badge="Aktif setelah lunas"
-                    desc={`Untuk ${picked.length} mapel. Bayar dengan QRIS, aktif otomatis setelah lunas.`}
+                    desc={`${picked.length > 0 ? `Untuk ${picked.length} mapel. ` : freeConfig ? `Hingga ${MAX} mapel. ` : ""}Bayar dengan QRIS, aktif setelah pembayaran diverifikasi panitia.`}
                   />
                 </div>
                 {effType === "FREE" && freeConfig && !freeConfig.freeEnabled && (
@@ -1042,7 +1062,7 @@ export function RegistrationWizard({
                     ? "Pembayaran telah dikonfirmasi dan pendaftaran aktif. Jadwal ujian dapat dilihat di Kompetisi Saya."
                     : `Bukti pendaftaran ${freeRegistrationId} menunggu verifikasi panitia. Status dapat dipantau di Kompetisi Saya.`}
                 </p>
-                {effType === "VIP" && (
+                {effType === "VIP" && VIP_CARD_AVAILABLE && (
                   <div className="flex flex-col items-center gap-2 py-2">
                     <VipCard width={220} />
                     <span className="text-xs text-ink-muted">Kartu VIP-mu sudah aktif. Klik untuk membalik.</span>

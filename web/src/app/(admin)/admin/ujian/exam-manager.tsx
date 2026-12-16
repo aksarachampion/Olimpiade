@@ -17,6 +17,7 @@ import {
 import { fetchExamOverview } from "./exam-utils";
 import type { ExamSession, ExamWindow, SeriesPoint } from "./exam-types";
 import { LiveMonitor } from "./live-monitor";
+import { ReminderButton } from "./reminder-button";
 
 type View = "jendela" | "monitor";
 
@@ -176,6 +177,7 @@ export function ExamManager() {
         subtitle="Jendela ujian per event-mapel, kesiapan paket soal, dan monitor sesi langsung pada hari ujian."
         showBack={false}
       >
+        <ReminderButton />
         <AdminButton icon="refresh" onClick={() => {
           void refresh();
           toast("Data monitor diperbarui", "info");

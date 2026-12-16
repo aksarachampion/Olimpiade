@@ -1,6 +1,8 @@
 import "server-only";
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
+import { generateTempPassword } from "@/lib/temp-password";
+import { hashPassword } from "@/server/auth/password";
 import type { Actor } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
@@ -163,5 +165,41 @@ export async function setParticipantStatus(actor: Actor, id: string, raw: unknow
       reason: input.reason,
     });
     return { ...after, revokedSessions };
+  });
+}
+
+export const participantPasswordResetSchema = z.object({
+  reason: z.string().trim().min(5, "Alasan minimal 5 karakter").max(500),
+});
+
+/**
+ * Reset password peserta oleh panitia (belum ada layanan email). Server membuat password
+ * sementara, menyimpan hash-nya, mencabut semua sesi login peserta, dan membuka kunci login.
+ * Password polos hanya dikembalikan sekali ke pemanggil dan TIDAK masuk audit log.
+ * Hanya untuk akun ber-role PARTICIPANT; akun staf tidak bisa direset dari sini.
+ */
+export async function resetParticipantPassword(actor: Actor, id: string, raw: unknown) {
+  const input = participantPasswordResetSchema.parse(raw);
+  const target = await db.user.findFirst({ where: { id, role: "PARTICIPANT", anonymizedAt: null }, select: { id: true } });
+  if (!target) throw notFound("Peserta");
+  const temporaryPassword = generateTempPassword();
+  const passwordHash = await hashPassword(temporaryPassword);
+  return db.$transaction(async (tx) => {
+    // Cek ulang di dalam transaksi: peran bisa berubah di antara dua langkah.
+    const updated = await tx.user.updateMany({
+      where: { id, role: "PARTICIPANT", anonymizedAt: null },
+      data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+    });
+    if (updated.count !== 1) throw notFound("Peserta");
+    const revokedSessions = (await tx.userSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } })).count;
+    await writeAudit(tx, {
+      actor,
+      action: "USER.PASSWORD_RESET",
+      entityType: "users",
+      entityId: id,
+      after: { revokedSessions, method: "ADMIN_TEMPORARY_PASSWORD" },
+      reason: input.reason,
+    });
+    return { temporaryPassword, revokedSessions };
   });
 }

@@ -125,7 +125,7 @@ export function SearchBox() {
           aria-expanded={showPanel}
           aria-controls={listId}
           aria-autocomplete="list"
-          placeholder="Cari event atau mapel"
+          placeholder="Cari menu, mis. pembayaran"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -356,9 +356,14 @@ export function AccountMenu({
           </div>
           <div className="flex flex-col pt-1.5">
             {variant === "admin" ? (
-              <MenuLink href="/admin" icon="home" onPick={() => setOpen(false)}>
-                Ringkasan
-              </MenuLink>
+              <>
+                <MenuLink href="/admin" icon="home" onPick={() => setOpen(false)}>
+                  Ringkasan
+                </MenuLink>
+                <MenuLink href="/admin/akun" icon="lock" onPick={() => setOpen(false)}>
+                  Akun saya
+                </MenuLink>
+              </>
             ) : (
               <>
                 <MenuLink

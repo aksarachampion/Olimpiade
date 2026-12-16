@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AdminButton, AdminStat, useToast } from "@/components/admin/kit";
+import { AdminButton, AdminStat, ConfirmDialog, fmtDate, useToast } from "@/components/admin/kit";
 import { PageHeader } from "@/components/layout/page-header";
-import { FilePicker } from "@/components/ui/file-picker";
+import { FilePicker, formatFileSize } from "@/components/ui/file-picker";
 import { Icon } from "@/components/ui/icon";
 import { cx } from "@/components/ui/primitives";
 import { readJson } from "@/lib/read-json";
@@ -23,6 +23,7 @@ type Competition = {
   maxSubjectsFree: number;
   maxSubjectsVip: number;
   hasTwibbonFrame: boolean;
+  guidebook: { size: number | null; uploadedAt: string | null; missing: boolean } | null;
   freeRequirements: Requirement[];
   stats: { free: number; freeActive: number; vip: number; vipActive: number };
 };
@@ -64,7 +65,11 @@ export function JalurManager() {
   const [priceDraft, setPriceDraft] = useState({ vipPrice: "", vipExtraSubjectPrice: "" });
   const [frameFile, setFrameFile] = useState<File | undefined>();
   const [pickerKey, setPickerKey] = useState(0);
-  const [busy, setBusy] = useState<"" | "req" | "price" | "frame" | "reset">("");
+  const [guideFile, setGuideFile] = useState<File | undefined>();
+  const [guidePickerKey, setGuidePickerKey] = useState(0);
+  const [guideVersion, setGuideVersion] = useState(0);
+  const [confirmGuideRemove, setConfirmGuideRemove] = useState(false);
+  const [busy, setBusy] = useState<"" | "req" | "price" | "frame" | "reset" | "guide" | "guide-del">("");
 
   const active = competitions.find((c) => c.id === activeId);
 
@@ -183,9 +188,47 @@ export function JalurManager() {
     }
   }
 
+  async function uploadGuidebook() {
+    if (!active || !guideFile || busy) return;
+    setBusy("guide");
+    try {
+      const form = new FormData();
+      form.set("file", guideFile);
+      const response = await fetch(`/api/admin/jalur/${active.id}/buku-panduan`, { method: "POST", body: form });
+      const body = await readJson<ApiError>(response);
+      if (!response.ok) throw new Error(errorText(body, "Buku panduan gagal diunggah."));
+      toast(active.guidebook ? "Buku panduan event diganti." : "Buku panduan event terpasang.");
+      setGuideFile(undefined);
+      setGuidePickerKey((v) => v + 1);
+      setGuideVersion((v) => v + 1);
+      await load(active.id);
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : "Buku panduan gagal diunggah.", "danger");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function removeGuidebook() {
+    if (!active || busy) return;
+    setBusy("guide-del");
+    try {
+      const response = await fetch(`/api/admin/jalur/${active.id}/buku-panduan`, { method: "DELETE" });
+      const body = await readJson<ApiError>(response);
+      if (!response.ok) throw new Error(errorText(body, "Buku panduan gagal dihapus."));
+      toast("Buku panduan dilepas dari event ini.", "info");
+      setGuideVersion((v) => v + 1);
+      await load(active.id);
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : "Buku panduan gagal dihapus.", "danger");
+    } finally {
+      setBusy("");
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Jalur Gratis & VIP" subtitle="Atur twibbon dan syarat jalur Gratis, serta harga jalur VIP, untuk tiap event." showBack={false} />
+      <PageHeader title="Jalur Gratis & VIP" subtitle="Atur buku panduan, twibbon dan syarat jalur Gratis, serta harga jalur VIP, untuk tiap event." showBack={false} />
 
       {loadError && <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">{loadError}</p>}
       {loading && <p className="text-sm text-ink-muted">Memuat data jalur…</p>}
@@ -201,7 +244,7 @@ export function JalurManager() {
               type="button"
               role="tab"
               aria-selected={c.id === activeId}
-              onClick={() => setActiveId(c.id)}
+              onClick={() => { setActiveId(c.id); setGuideFile(undefined); }}
               className={cx("inline-flex min-h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold transition", c.id === activeId ? "bg-brand-navy text-white" : "border border-line bg-surface text-ink hover:bg-canvas")}
             >
               {c.name}
@@ -219,6 +262,66 @@ export function JalurManager() {
             <AdminStat label="Harga VIP" value={rupiah(active.vipPrice)} hint={`Termasuk ${active.vipIncludedSubjects} mapel`} icon="qr" tone="blue" />
             <AdminStat label="Mapel tambahan" value={rupiah(active.vipExtraSubjectPrice)} hint="Per mapel, Gratis & VIP" icon="plus" tone="lime" />
           </div>
+
+          {/* ===== Buku panduan ===== */}
+          <section aria-labelledby="panduan-title" className="flex flex-col gap-4 rounded-3xl bg-surface p-5 shadow-sm sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-col gap-1">
+                <h2 id="panduan-title" className="text-lg font-bold">Buku panduan</h2>
+                <p className="text-[13px] text-ink-muted">PDF resmi event ini. Peserta wajib membukanya dan menyetujui kebijakan sebelum memilih jalur Gratis atau VIP.</p>
+              </div>
+              <span className={cx("rounded-full px-3 py-1 text-xs font-bold", active.guidebook && !active.guidebook.missing ? "bg-success-soft text-success" : active.guidebook?.missing ? "bg-danger-soft text-danger" : "bg-warning-soft text-warning")}>
+                {active.guidebook ? (active.guidebook.missing ? "File hilang" : "Terpasang") : "Belum diunggah"}
+              </span>
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="flex flex-col gap-3 rounded-2xl bg-canvas p-4">
+                {active.guidebook ? (
+                  <>
+                    <div className="flex items-start gap-3">
+                      <span className="flex size-11 flex-none items-center justify-center rounded-xl bg-brand-blue-soft text-brand-blue-deep"><Icon name="book" size={20} /></span>
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <p className="text-sm font-semibold">Buku panduan terpasang</p>
+                        <p className="text-xs text-ink-muted">
+                          {active.guidebook.missing
+                            ? "Kunci file tersimpan, tetapi file tidak ditemukan di penyimpanan. Unggah ulang PDF-nya."
+                            : `${active.guidebook.size ? formatFileSize(active.guidebook.size) : "PDF"}${active.guidebook.uploadedAt ? ` · diunggah ${fmtDate(active.guidebook.uploadedAt, true)} WIB` : ""}`}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {!active.guidebook.missing && (
+                        <a href={`/api/admin/jalur/${active.id}/buku-panduan?v=${guideVersion}`} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-line bg-surface px-4 text-sm font-medium text-ink transition hover:bg-canvas">
+                          <Icon name="eye" size={18} />Lihat
+                        </a>
+                      )}
+                      <AdminButton variant="ghost" icon="trash" disabled={busy !== ""} onClick={() => setConfirmGuideRemove(true)}>{busy === "guide-del" ? "Menghapus…" : "Hapus"}</AdminButton>
+                    </div>
+                  </>
+                ) : (
+                  <p className="flex items-start gap-2 text-[13px] leading-relaxed text-ink-muted">
+                    <Icon name="info" size={16} className="mt-0.5 flex-none" />
+                    Belum ada buku panduan. Peserta akan melihat pesan &ldquo;Buku panduan belum diunggah panitia&rdquo; dan belum bisa menyetujui kebijakan untuk mendaftar.
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-col gap-3">
+                <FilePicker key={`${active.id}:${guidePickerKey}`} label={active.guidebook ? "Ganti dengan PDF baru" : "Unggah buku panduan (PDF)"} hint="PDF, maks. 20 MB. File lama otomatis diganti." accept="application/pdf" file={guideFile} onChange={setGuideFile} buttonLabel="Pilih PDF" disabled={busy !== ""} />
+                <div className="flex flex-wrap justify-end gap-2">
+                  <AdminButton variant="primary" icon="book" disabled={!guideFile || busy !== ""} onClick={() => void uploadGuidebook()}>{busy === "guide" ? "Mengunggah…" : active.guidebook ? "Ganti buku panduan" : "Pasang buku panduan"}</AdminButton>
+                </div>
+              </div>
+            </div>
+          </section>
+          <ConfirmDialog
+            open={confirmGuideRemove}
+            onClose={() => setConfirmGuideRemove(false)}
+            title="Hapus buku panduan?"
+            text={`Buku panduan ${active.name} akan dilepas dan filenya dihapus. Peserta tidak bisa membaca panduan dan menyetujui kebijakan sampai PDF baru diunggah.`}
+            confirmLabel="Ya, hapus"
+            danger
+            onConfirm={() => void removeGuidebook()}
+          />
 
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             {/* ===== Jalur Gratis ===== */}

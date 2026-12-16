@@ -2,6 +2,7 @@
 
 import "./landing.css";
 import Link from "next/link";
+import { LEGAL_PATHS } from "@/lib/legal";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "@/components/ui/icon";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -755,6 +756,9 @@ function Footer({ t, waHref }: { t: LandingDict; waHref: string | null }) {
           <ul className="grid gap-2.5 text-[13px]">
             <li><a className={link} href="#faq">{t.nav.faq}</a></li>
             {waHref && <li><a className={link} href={waHref} target="_blank" rel="noopener noreferrer">{t.footer.contactAdmin}</a></li>}
+            <li><Link className={link} href="/verifikasi-sertifikat">{t.footer.verify}</Link></li>
+            <li><Link className={link} href={LEGAL_PATHS.terms}>{t.footer.terms}</Link></li>
+            <li><Link className={link} href={LEGAL_PATHS.privacy}>{t.footer.privacy}</Link></li>
           </ul>
         </div>
       </div>

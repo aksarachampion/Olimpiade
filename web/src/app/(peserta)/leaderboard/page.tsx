@@ -7,6 +7,7 @@ import { MEDAL_TONE } from "@/lib/medal-tone";
 import { db } from "@/server/db";
 import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import { leaderboardSchema, listPublicLeaderboard } from "@/server/modules/ranking/service";
+import { AutoSubmitForm } from "./auto-submit-form";
 
 export const metadata: Metadata = { title: "Leaderboard" };
 
@@ -18,8 +19,21 @@ const LEVELS = [
 ] as const;
 
 const levelLabel = (code: string, fallback: string) => LEVELS.find((l) => l.code === code)?.label ?? fallback;
+const levelOrder = (code: string) => {
+  const index = LEVELS.findIndex((l) => l.code === code);
+  return index === -1 ? LEVELS.length : index;
+};
 
-/** Leaderboard publik: hanya hasil terpublikasi, tanpa skor/nilai numerik. Filter dikerjakan di server. */
+const dateFormat = new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" });
+
+const selectClass = "h-11 w-full min-w-0 rounded-xl border border-line bg-surface px-3 text-sm font-normal";
+
+type Option = { eventId: string; eventName: string; eventOrder: number; level: string; levelName: string; subjectId: string; subjectName: string };
+
+/**
+ * Leaderboard: hanya hasil terpublikasi, per event dan mapel (peringkat hanya bermakna per mapel).
+ * Pilihan filter diambil dari ranking yang sudah terbit, bukan dari seluruh data master.
+ */
 export default async function LeaderboardPage({ searchParams }: PageProps<"/leaderboard">) {
   await requireParticipant();
   const actor = await getCurrentActor();
@@ -37,18 +51,88 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
     q: pick("q"),
     page: pick("halaman"),
   });
-  const filters = parsed.success ? parsed.data : leaderboardSchema.parse({});
+  const requested = parsed.success ? parsed.data : leaderboardSchema.parse({});
 
-  const [events, subjects, board] = await Promise.all([
-    db.competition.findMany({ where: { status: "PUBLISHED" }, select: { id: true, name: true }, orderBy: { registrationOpenAt: "desc" }, take: 50 }),
-    // Nama mapel berulang per jenjang, jadi label menyertakan jenjang.
-    db.subject.findMany({
-      where: { isActive: true },
-      select: { id: true, name: true, educationLevel: { select: { code: true, name: true } } },
-      orderBy: [{ educationLevel: { sortOrder: "asc" } }, { sortOrder: "asc" }, { name: "asc" }],
+  const [publishedRuns, mine] = await Promise.all([
+    db.rankingRun.findMany({
+      where: { status: "PUBLISHED" },
+      select: {
+        competitionSubject: {
+          select: {
+            competition: { select: { id: true, name: true, eventStartAt: true } },
+            subject: { select: { id: true, name: true, sortOrder: true, educationLevel: { select: { code: true, name: true } } } },
+          },
+        },
+      },
     }),
-    listPublicLeaderboard(filters, actor?.id),
+    actor
+      ? db.rankingResult.findFirst({
+          where: { userId: actor.id, rankingRun: { status: "PUBLISHED" } },
+          orderBy: { rankingRun: { publishedAt: "desc" } },
+          select: { rankingRun: { select: { competitionSubject: { select: { competitionId: true, subjectId: true } } } } },
+        })
+      : null,
   ]);
+
+  // Belum ada ranking terbit sama sekali: tampilkan kapan hasil diumumkan, bukan filter kosong.
+  if (publishedRuns.length === 0) {
+    const next = await db.competition.findFirst({
+      where: { status: "PUBLISHED", resultAnnounceAt: { gte: new Date() } },
+      orderBy: { resultAnnounceAt: "asc" },
+      select: { name: true, resultAnnounceAt: true },
+    });
+    return (
+      <>
+        <PageHeader title="Leaderboard" subtitle="Peringkat, predikat, dan nilai peserta per mata pelajaran" />
+        <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+          <span className="text-lg font-bold">Leaderboard belum dibuka</span>
+          <p className="max-w-md text-sm text-ink-muted">
+            {next?.resultAnnounceAt
+              ? <>Hasil {next.name} diumumkan <b className="text-ink">{dateFormat.format(next.resultAnnounceAt)}</b>. Peringkat tiap mata pelajaran muncul di sini setelah panitia mempublikasikannya.</>
+              : <>Peringkat tiap mata pelajaran muncul di sini setelah panitia mempublikasikan hasil ujian.</>}
+          </p>
+          <Link href="/hasil" className="mt-2 rounded-xl border border-line px-5 py-2.5 text-sm font-bold">Lihat Hasil Ujian saya</Link>
+        </Card>
+      </>
+    );
+  }
+
+  // Opsi unik per event × mapel dari run yang terbit.
+  const optionMap = new Map<string, Option>();
+  for (const run of publishedRuns) {
+    const { competition, subject } = run.competitionSubject;
+    optionMap.set(`${competition.id}:${subject.id}`, {
+      eventId: competition.id,
+      eventName: competition.name,
+      eventOrder: competition.eventStartAt?.getTime() ?? 0,
+      level: subject.educationLevel.code,
+      levelName: subject.educationLevel.name,
+      subjectId: subject.id,
+      subjectName: subject.name,
+    });
+  }
+  const options = [...optionMap.values()].sort(
+    (a, b) => b.eventOrder - a.eventOrder || levelOrder(a.level) - levelOrder(b.level) || a.subjectName.localeCompare(b.subjectName, "id"),
+  );
+  const events = [...new Map(options.map((o) => [o.eventId, { id: o.eventId, name: o.eventName }])).values()];
+
+  // Pilihan default: event & mapel milik peserta (jika ada hasil), lalu event terbaru.
+  const myEventId = mine?.rankingRun.competitionSubject.competitionId;
+  const mySubjectId = mine?.rankingRun.competitionSubject.subjectId;
+  const eventId = events.some((e) => e.id === requested.eventId)
+    ? requested.eventId!
+    : events.some((e) => e.id === myEventId) ? myEventId! : events[0].id;
+  const inEvent = options.filter((o) => o.eventId === eventId);
+  const levels = [...new Map(inEvent.map((o) => [o.level, { code: o.level, label: levelLabel(o.level, o.levelName) }])).values()];
+  const level = levels.some((l) => l.code === requested.level) ? requested.level : undefined;
+  const subjects = inEvent.filter((o) => !level || o.level === level);
+  const subjectId = subjects.some((s) => s.subjectId === requested.subjectId)
+    ? requested.subjectId!
+    : subjects.some((s) => s.subjectId === mySubjectId) ? mySubjectId! : subjects[0].subjectId;
+  const showLevelInSubject = !level && levels.length > 1;
+
+  const filters = { ...requested, eventId, level, subjectId };
+  const board = await listPublicLeaderboard(filters, actor?.id);
 
   const queryFor = (overrides: Record<string, string | number | undefined>) => {
     const params = new URLSearchParams();
@@ -66,47 +150,55 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
     return text ? `/leaderboard?${text}` : "/leaderboard";
   };
 
-  const showPodium = !!filters.subjectId && filters.page === 1 && board.rows.length > 0;
+  const narrowed = !!filters.medal || !!filters.q;
+  const showPodium = !narrowed && filters.page === 1 && board.rows.length > 0;
   const podium = showPodium ? board.rows.slice(0, 3) : [];
   const pages = Math.max(1, Math.ceil(board.total / board.pageSize));
 
   return (
     <>
-      <PageHeader title="Leaderboard" subtitle="Predikat dan nilai peserta per event dan mata pelajaran" />
+      <PageHeader title="Leaderboard" subtitle="Peringkat, predikat, dan nilai peserta per mata pelajaran" />
 
-      <form method="get" action="/leaderboard" className="grid gap-3 rounded-3xl border border-line bg-surface p-5 sm:grid-cols-2 xl:grid-cols-5">
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Event
-          <select name="event" defaultValue={filters.eventId ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
-            <option value="">Semua event</option>
+      <AutoSubmitForm className="grid gap-3 rounded-3xl border border-line bg-surface p-5 sm:grid-cols-2 xl:grid-cols-5">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Event
+          <select name="event" defaultValue={eventId} className={selectClass}>
             {events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Jenjang
-          <select name="jenjang" defaultValue={filters.level ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Jenjang
+          <select name="jenjang" defaultValue={level ?? ""} className={selectClass}>
             <option value="">Semua jenjang</option>
-            {LEVELS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
+            {levels.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Mata pelajaran
-          <select name="mapel" defaultValue={filters.subjectId ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
-            <option value="">Semua mapel</option>
-            {subjects.map((s) => <option key={s.id} value={s.id}>{s.name} · {levelLabel(s.educationLevel.code, s.educationLevel.name)}</option>)}
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Mata pelajaran
+          <select name="mapel" defaultValue={subjectId} className={selectClass}>
+            {subjects.map((s) => (
+              <option key={s.subjectId} value={s.subjectId}>
+                {s.subjectName}{showLevelInSubject ? ` · ${levelLabel(s.level, s.levelName)}` : ""}
+              </option>
+            ))}
           </select>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Kategori medal
-          <select name="medal" defaultValue={filters.medal ?? ""} className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal">
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Kategori medal
+          <select name="medal" defaultValue={filters.medal ?? ""} className={selectClass}>
             <option value="">Semua medal</option>
             {MEDAL_CATEGORIES.map((m) => <option key={m} value={m}>{MEDAL_INFO[m].label}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">Cari nama / sekolah
-          <input name="q" defaultValue={filters.q ?? ""} maxLength={100} placeholder="Nama peserta" className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal" />
+        <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Cari nama / sekolah
+          <span className="flex gap-2">
+            <input name="q" defaultValue={filters.q ?? ""} maxLength={100} placeholder="Nama peserta atau sekolah" className={selectClass} />
+            <button type="submit" className="h-11 shrink-0 rounded-xl bg-brand-blue px-4 text-sm font-bold text-white">Cari</button>
+          </span>
         </label>
-        <div className="flex flex-wrap items-center gap-2 sm:col-span-2 xl:col-span-5">
-          <button type="submit" className="min-h-11 rounded-xl bg-brand-blue px-5 text-sm font-bold text-white">Terapkan filter</button>
-          <Link href="/leaderboard" className="min-h-11 rounded-xl border border-line px-5 py-2.5 text-sm font-bold">Reset</Link>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-muted sm:col-span-2 xl:col-span-5">
+          <span>{board.total} peserta{narrowed ? " sesuai filter" : ""} · pilihan langsung diterapkan</span>
+          {(filters.level || filters.medal || filters.q || requested.eventId || requested.subjectId) && (
+            <Link href="/leaderboard" className="rounded-xl border border-line px-4 py-2 font-bold text-ink">Reset</Link>
+          )}
         </div>
-      </form>
+      </AutoSubmitForm>
 
       {podium.length > 0 && (
         <section aria-label="Podium" className="grid gap-4 md:grid-cols-3">
@@ -114,7 +206,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
             <Card key={`${row.rank}-${row.name}-${index}`} className={index === 0 ? "border-2 border-brand-lime shadow-md" : ""}>
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-bold text-ink-muted">Peringkat {row.rank}{row.isTied ? " (sama)" : ""}</span>
-                <span className="text-lg font-bold">{row.name}</span>
+                <span className="text-lg font-bold">{row.name}{row.isMe ? " (kamu)" : ""}</span>
                 <span className="text-sm text-ink-muted">{row.school}</span>
                 <span className="flex flex-wrap items-center gap-2">
                   <span className={`rounded-full px-3 py-1 text-xs font-bold ${MEDAL_TONE[row.medal]}`}>{row.predikat}</span>
@@ -126,6 +218,10 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         </section>
       )}
 
+      {board.rows.length === 0 ? (
+        // Di luar tabel: tabel min-w-[720px] membuat teks kosong terpotong di layar HP.
+        <Card className="px-4 py-8 text-center text-sm text-ink-muted">Tidak ada peserta yang cocok dengan filter ini.</Card>
+      ) : (
       <Card className="overflow-x-auto p-0">
         <table className="w-full min-w-[720px] text-left text-sm">
           <thead className="bg-canvas text-xs text-ink-muted">
@@ -149,12 +245,10 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
                 <td className="px-4 py-3 font-bold">{row.nilai}</td>
               </tr>
             ))}
-            {board.rows.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-ink-muted">Belum ada hasil terpublikasi untuk filter ini.</td></tr>
-            )}
           </tbody>
         </table>
       </Card>
+      )}
 
       {pages > 1 && (
         <nav aria-label="Halaman" className="flex items-center justify-between gap-3 text-sm">
@@ -166,4 +260,3 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
     </>
   );
 }
-

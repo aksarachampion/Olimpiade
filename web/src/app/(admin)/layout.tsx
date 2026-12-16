@@ -1,8 +1,12 @@
+import type { Metadata } from "next";
 import { SessionUserProvider } from "@/components/layout/session-user";
 import { AdminShell, type ShellEvent, type ShellTask } from "@/components/admin/admin-shell";
 import { requireAdmin } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { excludeDemoCompetitions } from "@/lib/demo-event";
+
+// Halaman privat (butuh login): jangan diindeks mesin pencari.
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 /** Event yang ditampilkan di bar atas admin: yang sedang membuka pendaftaran, atau yang segera dibuka. */
 async function shellEvent(): Promise<ShellEvent> {

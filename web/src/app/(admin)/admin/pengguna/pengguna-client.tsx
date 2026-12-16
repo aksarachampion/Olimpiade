@@ -13,11 +13,13 @@ import {
   SidePanel,
   StatusPill,
   TextArea,
+  TextInput,
   fmtDate,
   useToast,
   type Column,
 } from "@/components/admin/kit";
 import { adminFetch, errorMessage } from "@/components/admin/admin-api";
+import { TempPasswordDialog, postAdminJson, type TempPasswordInfo } from "@/components/admin/temp-password-dialog";
 import { PageHeader } from "@/components/layout/page-header";
 import { Note, cx } from "@/components/ui/primitives";
 
@@ -84,6 +86,11 @@ function Avatar({ name, size = "md" }: { name: string; size?: "md" | "lg" }) {
 
 type Pending = { kind: "status"; user: Staff; to: "ACTIVE" | "SUSPENDED" };
 
+/** Super Admin tidak bisa dibuat langsung (lihat staffCreateSchema di server). */
+type CreatableRole = Exclude<Role, "SUPER_ADMIN">;
+const CREATABLE_ROLES: CreatableRole[] = ["ADMIN", "EXAMINER"];
+const emptyDraft: { name: string; email: string; role: CreatableRole } = { name: "", email: "", role: "ADMIN" };
+
 export function PenggunaClient() {
   const toast = useToast();
   const [staff, setStaff] = useState<Staff[]>([]);
@@ -95,6 +102,10 @@ export function PenggunaClient() {
   const [roleDraft, setRoleDraft] = useState<{ role: Role; reason: string } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [draft, setDraft] = useState(emptyDraft);
+  const [createError, setCreateError] = useState("");
+  const [tempPassword, setTempPassword] = useState<TempPasswordInfo | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -128,6 +139,43 @@ export function PenggunaClient() {
     } catch (e) {
       toast(errorMessage(e), "danger");
       return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createStaff = async () => {
+    if (busy) return;
+    setBusy(true);
+    setCreateError("");
+    try {
+      const res = await postAdminJson<{ user: { name: string; email: string; role: Role }; temporaryPassword: string }>("/api/admin/staff", {
+        name: draft.name.trim(),
+        email: draft.email.trim(),
+        role: draft.role,
+      });
+      setCreateOpen(false);
+      setDraft(emptyDraft);
+      setTempPassword({
+        title: `Akun ${ROLE_LABEL[res.user.role]} berhasil dibuat`,
+        name: res.user.name,
+        email: res.user.email,
+        password: res.temporaryPassword,
+        message:
+          `Halo ${res.user.name}, akun staf Aksara Champion Anda (${ROLE_LABEL[res.user.role]}) sudah dibuat.\n\n` +
+          `Masuk di halaman login dengan:\nEmail: ${res.user.email}\nPassword sementara: ${res.temporaryPassword}\n\n` +
+          "Setelah masuk, segera ganti password ini lewat menu akun (pojok kanan atas) > Akun saya. Jangan bagikan password kepada siapa pun.",
+        notice: (
+          <Note>
+            Minta staf segera mengganti password sementara ini setelah masuk, lewat menu akun (pojok kanan atas) atau menu samping{" "}
+            <strong>Akun Saya</strong> (/admin/akun). Bila password ini bocor atau hilang sebelum diganti, tangguhkan akunnya.
+          </Note>
+        ),
+      });
+      toast(`Akun ${res.user.email} dibuat; tercatat di audit log.`, "success");
+      await load();
+    } catch (e) {
+      setCreateError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -173,6 +221,16 @@ export function PenggunaClient() {
   return (
     <>
       <PageHeader title="Pengguna Staf" subtitle="Akun Super Admin, Panitia, dan Examiner beserta perannya." showBack={false}>
+        <AdminButton
+          variant="primary"
+          icon="plus"
+          onClick={() => {
+            setCreateError("");
+            setCreateOpen(true);
+          }}
+        >
+          Tambah staf
+        </AdminButton>
         <AdminButton icon="refresh" onClick={() => void load()} disabled={loading}>
           {loading ? "Memuat…" : "Muat ulang"}
         </AdminButton>
@@ -186,8 +244,9 @@ export function PenggunaClient() {
       </section>
 
       <Note>
-        Akun staf baru belum bisa diundang dari panel ini; pembuatan akun staf masih dilakukan oleh tim teknis. Di sini Anda dapat mengubah peran
-        dan menangguhkan/mengaktifkan akun — setiap perubahan wajib alasan dan tercatat di audit log.
+        Tambah akun Panitia atau Examiner lewat tombol <strong>Tambah staf</strong>; sistem membuat password sementara yang ditampilkan sekali
+        untuk dikirim ke staf lewat WhatsApp pribadi. Super Admin baru dibuat dengan menaikkan peran akun yang sudah ada. Anda juga dapat mengubah
+        peran dan menangguhkan/mengaktifkan akun — setiap perubahan wajib alasan dan tercatat di audit log.
       </Note>
 
       <Segmented
@@ -313,6 +372,64 @@ export function PenggunaClient() {
           </div>
         )}
       </SidePanel>
+
+      <SidePanel
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Tambah staf"
+        subtitle="Password sementara dibuat otomatis oleh sistem."
+        footer={
+          <>
+            <AdminButton onClick={() => setCreateOpen(false)}>Batal</AdminButton>
+            <AdminButton
+              variant="primary"
+              icon="check"
+              disabled={busy || draft.name.trim().length < 2 || !/^\S+@\S+\.\S+$/.test(draft.email.trim())}
+              onClick={() => void createStaff()}
+            >
+              {busy ? "Membuat…" : "Buat akun"}
+            </AdminButton>
+          </>
+        }
+      >
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void createStaff();
+          }}
+        >
+          <Field label="Nama lengkap">
+            {(id) => <TextInput id={id} value={draft.name} maxLength={100} autoComplete="off" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />}
+          </Field>
+          <Field label="Email" hint="Dipakai untuk masuk. Tidak boleh sama dengan akun lain (staf maupun peserta).">
+            {(id) => (
+              <TextInput
+                id={id}
+                type="email"
+                value={draft.email}
+                maxLength={254}
+                autoComplete="off"
+                onChange={(e) => setDraft({ ...draft, email: e.target.value })}
+              />
+            )}
+          </Field>
+          <Field label="Peran" hint={ROLE_DESC[draft.role]}>
+            {(id) => (
+              <SelectInput
+                id={id}
+                value={draft.role}
+                onChange={(e) => setDraft({ ...draft, role: e.target.value as CreatableRole })}
+                options={CREATABLE_ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }))}
+              />
+            )}
+          </Field>
+          {createError && <Note tone="warning">{createError}</Note>}
+          <button type="submit" hidden aria-hidden tabIndex={-1} />
+        </form>
+      </SidePanel>
+
+      <TempPasswordDialog info={tempPassword} onClose={() => setTempPassword(null)} />
 
       <ConfirmDialog
         open={!!pending}

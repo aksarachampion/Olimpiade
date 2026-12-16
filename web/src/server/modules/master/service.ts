@@ -7,7 +7,8 @@ import { writeAudit } from "@/server/lib/audit";
 /** UI-ADM-07 Jenjang & UI-ADM-08 Mata pelajaran. Nonaktifkan, bukan hapus. */
 
 export const levelSchema = z.object({
-  code: z.string().trim().toUpperCase().min(2).max(10),
+  // "UNIVERSITAS" (11 karakter) adalah kode resmi; batas 10 membuat jenjang ini tidak bisa diubah.
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,20}$/),
   name: z.string().trim().min(2).max(60),
   sortOrder: z.number().int().min(0).default(0),
   isActive: z.boolean().default(true),
@@ -15,7 +16,8 @@ export const levelSchema = z.object({
 
 export const subjectSchema = z.object({
   educationLevelId: z.string().uuid(),
-  code: z.string().trim().toUpperCase().min(2).max(10),
+  // Kode katalog (mis. AC-UNIVERSITAS-BIN) bisa lebih dari 10 karakter; samakan dengan jadwal mapel event.
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,40}$/),
   name: z.string().trim().min(2).max(80),
   description: z.string().trim().max(500).optional(),
   sortOrder: z.number().int().min(0).default(0),

@@ -2,6 +2,8 @@
 
 import { useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
+import Link from "next/link";
+import { LEGAL_PATHS } from "@/lib/legal";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { z } from "zod";
 import { Icon } from "@/components/ui/icon";
@@ -41,6 +43,9 @@ function policyChecks(pw: string, ctx: Ctx) {
   return [
     { ok: pw.length >= MIN, label: `Minimal ${MIN} karakter` },
     { ok: pw.length > 0 && pw.length <= MAX, label: `Maksimal ${MAX} karakter` },
+    // Sama dengan passwordSchema pendaftaran (registration-validation.ts).
+    { ok: /[A-Z]/.test(pw) && /[a-z]/.test(pw), label: "Ada huruf besar dan huruf kecil" },
+    { ok: /[0-9]/.test(pw), label: "Ada angka" },
     {
       ok: pw.length > 0 && !COMMON.has(lower),
       label: "Bukan password umum yang mudah ditebak",
@@ -67,7 +72,10 @@ function makeSchema(ctx: Ctx) {
         .refine((v) => !COMMON.has(v.toLowerCase()), {
           message: "Password ini terlalu umum. Pilih yang lebih sulit ditebak.",
         })
-        .refine((v) => policyChecks(v, ctx)[3]!.ok, {
+        .regex(/[A-Z]/, "Password harus mengandung huruf besar.")
+        .regex(/[a-z]/, "Password harus mengandung huruf kecil.")
+        .regex(/[0-9]/, "Password harus mengandung angka.")
+        .refine((v) => policyChecks(v, ctx).at(-1)!.ok, {
           message: "Password tidak boleh sama dengan email atau nama.",
         }),
       confirm: z.string().min(1, "Ulangi password baru."),
@@ -136,7 +144,8 @@ export function AccountSettings({
 type PwField = "current" | "next" | "confirm";
 type PwState = "idle" | "saving" | "saved" | "error";
 
-function PasswordCard({ ctx }: { ctx: Ctx }) {
+/** Dipakai juga oleh halaman Akun Saya panel admin (/admin/akun). */
+export function PasswordCard({ ctx }: { ctx: Ctx }) {
   const reduce = useReducedMotion();
   const [values, setValues] = useState<Record<PwField, string>>({
     current: "",
@@ -414,7 +423,7 @@ function PasswordInput({
 
 /* ---------- Keluar dari semua perangkat ---------- */
 
-function SessionsCard() {
+export function SessionsCard() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descId = useId();
@@ -604,7 +613,11 @@ function ConsentCard({ consent }: { consent: Consent }) {
       </AnimatePresence>
 
       <p className="border-t border-line-soft pt-4 text-[13px] leading-relaxed text-ink-muted">
-        Ingin salinan atau penghapusan data? Hubungi panitia melalui menu bantuan WhatsApp.
+        Ingin salinan atau penghapusan data? Hubungi panitia melalui menu bantuan WhatsApp. Baca selengkapnya di{" "}
+        <Link href={LEGAL_PATHS.privacy} className="font-semibold text-brand-blue-deep underline underline-offset-2 hover:text-brand-blue">
+          Kebijakan Privasi
+        </Link>
+        .
       </p>
     </Card>
   );

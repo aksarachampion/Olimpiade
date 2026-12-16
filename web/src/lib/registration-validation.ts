@@ -2,15 +2,37 @@ import { z } from "zod";
 import { normalizeWhatsapp } from "./phone.ts";
 import { registrationLevelCodeSchema } from "./registration-levels.ts";
 
+/**
+ * Aturan identitas yang SAMA untuk daftar akun dan Profil, supaya data yang lolos saat
+ * daftar selalu bisa disimpan lagi di Profil. Nama dicetak di sertifikat, jadi hanya huruf
+ * (termasuk huruf beraksen), spasi, petik, titik, koma, dan tanda hubung.
+ */
+export const PERSON_NAME_MIN = 2;
+export const PERSON_NAME_MAX = 100;
+export const PERSON_NAME_PATTERN = /^[\p{L}\p{M} '.,\-]+$/u;
+export const PERSON_NAME_MESSAGE = "Nama hanya boleh berisi huruf, spasi, petik, titik, koma, atau tanda hubung.";
+export const ADDRESS_MIN = 5;
+export const ADDRESS_MAX = 500;
+export const SCHOOL_MIN = 2;
+export const SCHOOL_MAX = 180;
+
+export const personNameSchema = z.string().trim()
+  .min(PERSON_NAME_MIN, `Nama minimal ${PERSON_NAME_MIN} karakter.`)
+  .max(PERSON_NAME_MAX, `Nama maksimal ${PERSON_NAME_MAX} karakter.`)
+  .regex(PERSON_NAME_PATTERN, PERSON_NAME_MESSAGE);
+
+/** Aturan password akun (daftar, reset lewat email). */
+export const passwordSchema = z.string().min(10, "Password minimal 10 karakter.").max(128)
+  .regex(/[A-Z]/, "Password harus mengandung huruf besar.")
+  .regex(/[a-z]/, "Password harus mengandung huruf kecil.")
+  .regex(/[0-9]/, "Password harus mengandung angka.");
+
 export const registerSchema = z.object({
-  name: z.string().trim().min(2, "Nama minimal 2 karakter.").max(120),
+  name: personNameSchema,
   email: z.string().trim().toLowerCase().email("Format email tidak valid.").max(254),
-  password: z.string().min(10, "Password minimal 10 karakter.").max(128)
-    .regex(/[A-Z]/, "Password harus mengandung huruf besar.")
-    .regex(/[a-z]/, "Password harus mengandung huruf kecil.")
-    .regex(/[0-9]/, "Password harus mengandung angka."),
+  password: passwordSchema,
   confirmPassword: z.string(),
-  address: z.string().trim().min(5, "Alamat wajib diisi." ).max(500),
+  address: z.string().trim().min(ADDRESS_MIN, "Alamat wajib diisi.").max(ADDRESS_MAX),
   whatsappNumber: z.string().trim().max(30)
     .transform(normalizeWhatsapp)
     .refine((value) => /^\+62\d{8,13}$/.test(value), "Nomor HP tidak valid. Gunakan nomor Indonesia, contoh 0812xxxxxxxx."),
@@ -19,7 +41,7 @@ export const registerSchema = z.object({
       const date = new Date(`${value}T00:00:00.000Z`);
       return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value && date < new Date();
     }, "Tanggal lahir tidak valid."),
-  schoolName: z.string().trim().min(2, "Nama institusi wajib diisi.").max(180),
+  schoolName: z.string().trim().min(SCHOOL_MIN, "Nama institusi wajib diisi.").max(SCHOOL_MAX),
   educationLevelCode: registrationLevelCodeSchema,
 }).refine((data) => data.password === data.confirmPassword, {
   path: ["confirmPassword"],

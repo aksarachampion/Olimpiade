@@ -68,8 +68,28 @@ export async function publishAnnouncement(actor: Actor, id: string) {
 
 export async function archiveAnnouncement(actor: Actor, id: string, remove = false) {
   return db.$transaction(async (tx) => {
+    const current = await tx.announcement.findFirst({ where: { id, deletedAt: null }, select: { id: true, slug: true } });
+    if (!current) throw notFound("Pengumuman");
     const row = await tx.announcement.update({ where: { id }, data: remove ? { deletedAt: new Date() } : { status: "ARCHIVED" } });
-    await writeAudit(tx, { actor, action: remove ? "ANNOUNCEMENT.DELETE" : "ANNOUNCEMENT.ARCHIVE", entityType: "announcements", entityId: id });
+    // Hapus: notifikasi yang menautkan ke pengumuman ini diarahkan ke daftar pengumuman supaya
+    // tidak jadi tautan mati. (Arsip tidak diubah: pengumuman arsip masih bisa diterbitkan ulang.)
+    let relinked = 0;
+    if (remove) {
+      const path = `/pengumuman/${current.slug}`;
+      relinked = (
+        await tx.notification.updateMany({
+          where: { OR: [{ linkUrl: path }, { linkUrl: { startsWith: `${path}?` } }, { linkUrl: { startsWith: `${path}#` } }] },
+          data: { linkUrl: "/pengumuman" },
+        })
+      ).count;
+    }
+    await writeAudit(tx, {
+      actor,
+      action: remove ? "ANNOUNCEMENT.DELETE" : "ANNOUNCEMENT.ARCHIVE",
+      entityType: "announcements",
+      entityId: id,
+      ...(remove ? { after: { deleted: true, notificationsRelinked: relinked } } : {}),
+    });
     return row;
   });
 }

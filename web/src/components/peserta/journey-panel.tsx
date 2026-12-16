@@ -72,6 +72,8 @@ export type JourneyData = {
   registrationType: "VIP" | "FREE";
   /** "verified" = ACTIVE; "rejected" = syarat ditolak; selain itu menunggu bayar/tinjauan. */
   registrationState: "verified" | "pending" | "rejected";
+  /** Bukti pembayaran sudah dikirim dan sedang diperiksa panitia. */
+  paymentVerifying?: boolean;
   /** Jadwal pengumuman hasil dari event (fallback: H+1 setelah ujian terakhir). */
   resultsAt: string | null;
   /** Ruang ujian dibuka sekian menit sebelum jadwal mulai (pengaturan sistem). */
@@ -152,7 +154,9 @@ function buildSteps(
         : d.registrationState === "rejected"
           ? "Perlu diperbaiki"
           : vip
-            ? "Menunggu pembayaran"
+            ? d.paymentVerifying
+              ? "Bukti diperiksa panitia"
+              : "Menunggu pembayaran"
             : "Ditinjau panitia",
     },
     {
@@ -217,6 +221,7 @@ function JourneyPanelInner({
           exams={exams}
           verified={verified}
           rejected={data.registrationState === "rejected"}
+          paymentVerifying={!!data.paymentVerifying}
           opensBeforeMinutes={data.opensBeforeMinutes}
           vip={data.registrationType === "VIP"}
           resultsAt={resultsAt}
@@ -484,6 +489,7 @@ function ExamHero({
   exams,
   verified,
   rejected,
+  paymentVerifying,
   opensBeforeMinutes,
   vip,
   resultsAt,
@@ -492,6 +498,7 @@ function ExamHero({
   exams: Exam[];
   verified: boolean;
   rejected: boolean;
+  paymentVerifying: boolean;
   opensBeforeMinutes: number;
   vip: boolean;
   resultsAt: number;
@@ -502,7 +509,21 @@ function ExamHero({
 
   let content: ReactNode;
 
-  if (!verified) {
+  if (!verified && vip && paymentVerifying && !rejected) {
+    // Bukti VIP sudah dikirim: jangan minta bayar lagi, cukup tunggu verifikasi panitia.
+    content = (
+      <HeroBody
+        badge="Langkah berikutnya"
+        title="Pembayaran VIP sedang diverifikasi"
+        text="Bukti pembayaranmu sudah terkirim. Panitia sedang memeriksanya; pendaftaran aktif setelah disetujui."
+        actions={
+          <ButtonLink href="/pembayaran" variant="lime" className="min-h-12 px-6">
+            Lihat status pembayaran <Icon name="arrowRight" size={18} />
+          </ButtonLink>
+        }
+      />
+    );
+  } else if (!verified) {
     // Langkah 4 belum selesai: arahkan ke pembayaran / syarat.
     content = (
       <HeroBody

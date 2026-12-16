@@ -70,6 +70,7 @@ const draftError = (d: EventDraft) => {
   if (!d.registrationOpenAt || !d.registrationCloseAt || !d.eventStartAt || !d.eventEndAt) return "Lengkapi keempat tanggal.";
   if (d.registrationCloseAt <= d.registrationOpenAt) return "Pendaftaran ditutup harus setelah pendaftaran dibuka.";
   if (d.eventEndAt < d.eventStartAt) return "Event berakhir tidak boleh sebelum event dimulai.";
+  if (Number(d.maxSubjectsFree) < 5 || Number(d.maxSubjectsFree) > 20) return "Batas total mapel jalur Gratis harus 5–20.";
   return "";
 };
 
@@ -402,7 +403,7 @@ export function LiveEventManager() {
                 <div className="flex flex-col gap-4 rounded-[28px] bg-surface p-5 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div><h3 className="font-semibold">Jadwal mapel</h3><p className="text-sm text-ink-muted">Peserta hanya melihat mapel sesuai jenjangnya. Jadwal dicek bentrok per jenjang.</p></div>
-                    {editable ? <AdminButton variant="primary" icon="plus" onClick={() => openSubjectPanel()}>Tambah mapel</AdminButton> : <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Jadikan draf dulu untuk mengubah mapel</span>}
+                    {editable || active.status === "PUBLISHED" ? <div className="flex flex-wrap items-center justify-end gap-2">{!editable && <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Event terbit: mapel baru bisa ditambah, ubah/hapus perlu Draf</span>}<AdminButton variant="primary" icon="plus" onClick={() => openSubjectPanel()}>Tambah mapel</AdminButton></div> : <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Jadikan draf dulu untuk mengubah mapel</span>}
                   </div>
                   {active.subjects.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-line p-8 text-center text-sm text-ink-muted">Belum ada mapel. Tambahkan minimal satu mapel agar event bisa diterbitkan.</div>
@@ -531,7 +532,7 @@ function EventFields({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
         <span className="text-[13px] font-semibold text-ink-muted uppercase tracking-wide">Harga & batas mapel</span>
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Harga VIP (Rp)" hint="Sudah termasuk 5 mapel">{(id) => <TextInput id={id} required type="number" min={0} step={1000} value={draft.vipPrice} onChange={(e) => set("vipPrice", e.target.value)} />}</Field>
-          <Field label="Batas total mapel jalur Gratis" hint="5 mapel pertama gratis; mapel ke-6 sampai batas ini +Rp10.000/mapel">{(id) => <TextInput id={id} required type="number" min={1} max={20} value={draft.maxSubjectsFree} onChange={(e) => set("maxSubjectsFree", Number(e.target.value))} />}</Field>
+          <Field label="Batas total mapel jalur Gratis" hint="5 mapel pertama gratis; mapel ke-6 sampai batas ini +Rp10.000/mapel">{(id) => <TextInput id={id} required type="number" min={5} max={20} value={draft.maxSubjectsFree} onChange={(e) => set("maxSubjectsFree", Number(e.target.value))} />}</Field>
           <Field label="Batas total mapel VIP" hint="Paket VIP sudah termasuk 5 mapel; tambahan +Rp10.000/mapel">{(id) => <TextInput id={id} required type="number" min={1} max={20} value={draft.maxSubjectsVip} onChange={(e) => set("maxSubjectsVip", Number(e.target.value))} />}</Field>
         </div>
       </div>

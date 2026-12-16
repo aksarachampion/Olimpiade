@@ -7,6 +7,7 @@ import { FilePicker } from "@/components/ui/file-picker";
 import { formatRupiah } from "@/lib/sample/event";
 import { prepareProofFile } from "@/lib/payment-proof";
 import { readJson } from "@/lib/read-json";
+import { StaticQrisImage } from "@/components/payments/static-qris";
 
 type Payment = { id: string; invoiceNumber: string; reference: string; purpose: string; amount: string; status: string; expiresAt: string; paidAt: string | null; qrPayload: string | null; createdAt: string; hasProof: boolean; hasUploadedProof: boolean; failureReason: string | null; proofUrl: string | null; expiryCase: { status: string; reviewNote: string | null; proofUploadedAt: string | null } | null; registration: { id: string; competition: { name: string } } };
 type Registration = { id: string; amount: string; competition: { name: string } };
@@ -253,7 +254,10 @@ export function LivePaymentHistory() {
 
             {showQr && payment.qrPayload && <Section title="Instruksi pembayaran QRIS" icon="qr">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-                {isQrImage(payment.qrPayload)
+                {payment.qrPayload.startsWith("/api/payments/qris")
+                  // QRIS panitia: bila dihapus admin, tampil pesan "QRIS belum tersedia" (bukan gambar rusak).
+                  ? <StaticQrisImage src={payment.qrPayload} alt="Kode QR pembayaran" imgClassName="size-44 object-contain" caption={false} className="flex-none self-center sm:max-w-60 sm:self-start" />
+                  : isQrImage(payment.qrPayload)
                   // eslint-disable-next-line @next/next/no-img-element -- QR dinamis dari API/data URL.
                   ? <img src={payment.qrPayload} alt="Kode QR pembayaran" className="size-52 flex-none self-center rounded-2xl border border-line bg-white object-contain p-3 shadow-sm sm:self-start" />
                   : <p className="break-all rounded-xl border border-line bg-surface p-3 font-mono text-xs sm:max-w-60">{payment.qrPayload}</p>}

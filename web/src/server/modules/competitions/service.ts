@@ -155,7 +155,7 @@ export async function deleteCompetition(actor: Actor, id: string) {
   return db.$transaction(async (tx) => {
     const c = await tx.competition.findUnique({
       where: { id },
-      include: { _count: { select: { registrations: true, certificates: true, announcements: true } } },
+      include: { _count: { select: { registrations: true, certificates: true, announcements: { where: { deletedAt: null } } } } },
     });
     if (!c) throw notFound("Event");
     if (c.status !== "DRAFT" && c.status !== "ARCHIVED") throw invalidState("Hanya event Draf atau Arsip yang bisa dihapus. Tutup pendaftaran lalu arsipkan dulu.");
@@ -169,6 +169,8 @@ export async function deleteCompetition(actor: Actor, id: string) {
       await tx.rankingRun.deleteMany({ where: { competitionSubjectId: { in: subjectIds } } });
       await tx.competitionSubjectQuestion.deleteMany({ where: { competitionSubjectId: { in: subjectIds } } });
     }
+    // Pengumuman yang sudah dihapus (soft delete) tidak boleh mengunci event; lepaskan tautannya.
+    await tx.announcement.updateMany({ where: { competitionId: id, deletedAt: { not: null } }, data: { competitionId: null } });
     await tx.competitionSubject.deleteMany({ where: { competitionId: id } });
     await tx.freeRequirement.deleteMany({ where: { competitionId: id } });
     await tx.scoringRule.deleteMany({ where: { competitionId: id } });

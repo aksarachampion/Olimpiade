@@ -1,5 +1,8 @@
 import "server-only";
 import { z } from "zod";
+import { isEmailAlreadyRegisteredError, personNameSchema } from "@/lib/registration-validation";
+import { generateTempPassword } from "@/lib/temp-password";
+import { hashPassword } from "@/server/auth/password";
 import type { Actor } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
@@ -24,6 +27,50 @@ export async function listStaff() {
   });
   const active = new Map(sessions.map((s) => [s.userId, (s._count as { _all: number })._all]));
   return users.map((u) => ({ ...u, activeSessions: active.get(u.id) ?? 0 }));
+}
+
+/**
+ * Peran yang boleh dibuat dari panel. SUPER_ADMIN sengaja tidak bisa dibuat langsung:
+ * buat sebagai Panitia lalu naikkan perannya (wajib alasan, ber-audit) bila memang perlu.
+ */
+const CREATABLE = ["ADMIN", "EXAMINER"] as const;
+
+export const staffCreateSchema = z.object({
+  name: personNameSchema,
+  email: z.string().trim().toLowerCase().email("Format email tidak valid.").max(254),
+  role: z.enum(CREATABLE, { message: "Peran harus Panitia atau Examiner." }),
+});
+
+/**
+ * Buat akun staf baru dengan password sementara buatan server. Password polos hanya
+ * dikembalikan sekali ke pemanggil dan tidak masuk audit log. Email ganda → 409.
+ */
+export async function createStaff(actor: Actor, raw: unknown) {
+  const input = staffCreateSchema.parse(raw);
+  const duplicate = () => new AppError("CONFLICT", "Email sudah dipakai akun lain.", { email: "Email sudah dipakai akun lain." });
+  if (await db.user.findUnique({ where: { email: input.email }, select: { id: true } })) throw duplicate();
+  const temporaryPassword = generateTempPassword();
+  const passwordHash = await hashPassword(temporaryPassword);
+  try {
+    const user = await db.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: { name: input.name, email: input.email, role: input.role, status: "ACTIVE", passwordHash },
+        select: { id: true, name: true, email: true, role: true, status: true, createdAt: true },
+      });
+      await writeAudit(tx, {
+        actor,
+        action: "USER.CREATE_STAFF",
+        entityType: "users",
+        entityId: created.id,
+        after: { name: created.name, email: created.email, role: created.role, status: created.status },
+      });
+      return created;
+    });
+    return { user, temporaryPassword };
+  } catch (error) {
+    if (isEmailAlreadyRegisteredError(error)) throw duplicate();
+    throw error;
+  }
 }
 
 export const staffUpdateSchema = z

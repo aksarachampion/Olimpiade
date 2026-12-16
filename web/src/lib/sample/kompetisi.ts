@@ -33,7 +33,7 @@ export const deviceChecks = [
 ];
 
 export const examRules = [
-  "Timer berjalan sejak kamu menekan Mulai dan tidak dapat dijeda.",
+  "Ujian dimulai otomatis: tepat di jam mulai bila kamu sudah di ruang ujian, atau saat kamu membuka ruang ujian bila masuk setelahnya. Timer tidak dapat dijeda.",
   "Jawaban tersimpan otomatis setiap kali kamu memilih opsi.",
   "Jika koneksi terputus, buka kembali halaman ujian untuk melanjutkan.",
   "Keluar dari halaman ujian akan tercatat oleh sistem.",

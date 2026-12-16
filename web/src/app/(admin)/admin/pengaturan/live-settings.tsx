@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { readJson } from "@/lib/read-json";
 
 type Value = string | number | boolean;
 type Row = { key: string; value: Value; default: Value };
@@ -36,7 +37,7 @@ export function LiveSettings() {
     let active = true;
     fetch("/api/admin/settings")
       .then(async (response) => {
-        const body = await response.json();
+        const body = await readJson<{ settings: Row[] }>(response);
         if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Pengaturan gagal dimuat.");
         if (!active) return;
         setRows(body.settings);
@@ -57,7 +58,7 @@ export function LiveSettings() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key, value: draft[key], reason }),
       });
-      const body = await response.json();
+      const body = await readJson<{ value: Value }>(response);
       if (!response.ok) throw new Error((typeof body.error === "string" ? body.error : body.error?.message) ?? "Pengaturan gagal disimpan.");
       setRows((current) => current.map((row) => (row.key === key ? { ...row, value: body.value } : row)));
       setMessage(`${LABELS[key] ?? key} disimpan dan tercatat di audit log.`);

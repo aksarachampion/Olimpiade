@@ -4,6 +4,7 @@ import "./globals.css";
 import { ThemeInitScript } from "@/components/theme-init-script";
 import { AdminWhatsAppButton } from "@/components/layout/admin-whatsapp-button";
 import { HideOnAdmin } from "@/components/layout/hide-on-admin";
+import { getSiteUrl } from "@/lib/site-url";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
@@ -11,12 +12,26 @@ const jakarta = Plus_Jakarta_Sans({
   weight: ["400", "500", "600", "700", "800"],
 });
 
+const siteDescription =
+  "Olimpiade akademik nasional online untuk SD/MI, SMP/MTs, SMA/MA, dan Perguruan Tinggi. Jalur Gratis & VIP, ujian online, dan sertifikat terverifikasi.";
+
 export const metadata: Metadata = {
+  metadataBase: getSiteUrl(),
+  applicationName: "Aksara Champion",
   title: {
     default: "Aksara Champion",
     template: "%s · Aksara Champion",
   },
-  description: "Platform olimpiade online Aksara Champion.",
+  description: siteDescription,
+  // Judul & deskripsi OG/Twitter otomatis mengikuti metadata tiap halaman; gambarnya dari app/opengraph-image.tsx.
+  openGraph: {
+    type: "website",
+    locale: "id_ID",
+    siteName: "Aksara Champion",
+  },
+  twitter: {
+    card: "summary_large_image",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Badge, Button, Card, cx } from "@/components/ui/primitives";
+import { readJson } from "@/lib/read-json";
 
 type Claim = { id: string; competitionSubjectId: string; subject: string; ready: boolean };
 type RegistrationKisi = {
@@ -31,9 +32,9 @@ export function KisiCard() {
     setError("");
     try {
       const response = await fetch("/api/kisi", { cache: "no-store" });
-      const body = await response.json();
+      const body = await readJson<{ registrations?: RegistrationKisi[] }>(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Hak kisi-kisi gagal dimuat.");
-      setRegistrations(body.registrations);
+      setRegistrations(body.registrations ?? []);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Hak kisi-kisi gagal dimuat."); }
     finally { setLoading(false); }
   }, []);
@@ -60,7 +61,7 @@ export function KisiCard() {
     setBusy(registration.id); setError(""); setMessage("");
     try {
       const response = await fetch("/api/kisi/claims", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ registrationId: registration.id, competitionSubjectIds: ids }) });
-      const body = await response.json();
+      const body = await readJson<{ claimed?: number }>(response);
       if (!response.ok) throw new Error(body.error?.message ?? "Pilihan kisi-kisi gagal disimpan.");
       setPicked((current) => ({ ...current, [registration.id]: [] }));
       setConfirming("");

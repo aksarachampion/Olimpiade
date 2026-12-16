@@ -4,20 +4,35 @@ import { ThemeLogo } from "@/components/brand/theme-logo";
 import Link from "next/link";
 import { Icon } from "@/components/ui/icon";
 import { Badge, Card, IconTile, cx } from "@/components/ui/primitives";
-import {
-  findCertificate,
-  formatCode,
-  sampleCodes,
-  type Certificate,
-} from "@/lib/sample/sertifikat";
+import { verifyCertificate } from "@/server/modules/certificates/service";
 import { SubmitButton } from "./submit-button";
+
+type Verified = NonNullable<Awaited<ReturnType<typeof verifyCertificate>>>;
+
+/**
+ * Cari sertifikat dari kode yang diketik/dipindai. Kode asli peka huruf besar-kecil.
+ * Tautan lama menampilkan kode dalam grup 4 karakter (XXXX-XXXX-XXXX-XXXX); bila kode apa
+ * adanya tidak ditemukan, pemisah grup tersebut dibuang lalu dicoba sekali lagi.
+ */
+async function findVerified(kode: string) {
+  const direct = await verifyCertificate(kode);
+  if (direct) return direct;
+  if (/^[\w-]{4}(-[\w-]{4}){3}$/.test(kode) && kode.length === 19) {
+    const ungrouped = kode.slice(0, 4) + kode.slice(5, 9) + kode.slice(10, 14) + kode.slice(15);
+    return verifyCertificate(ungrouped);
+  }
+  return null;
+}
+
+const dateLabel = (d: Date | null) =>
+  d ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Jakarta" }).format(d) : "-";
 
 export const metadata: Metadata = {
   title: "Verifikasi Sertifikat",
   description: "Periksa keaslian sertifikat dan piagam Aksara Champion.",
 };
 
-// UI-PAR-14: halaman publik (tanpa login). Data contoh; produksi memakai API-CERT-03 + rate limit per IP.
+// UI-PAR-14: halaman publik (tanpa login). Data dari tabel certificates (verifyCertificate); hanya data publik minimum.
 export default async function VerifikasiSertifikatPage({
   searchParams,
 }: {
@@ -25,7 +40,7 @@ export default async function VerifikasiSertifikatPage({
 }) {
   const { kode: raw } = await searchParams;
   const kode = (Array.isArray(raw) ? raw[0] : raw)?.trim() ?? "";
-  const result = kode ? findCertificate(kode) : null;
+  const result = kode ? await findVerified(kode) : null;
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas">
@@ -70,35 +85,19 @@ export default async function VerifikasiSertifikatPage({
                   defaultValue={kode}
                   required
                   autoComplete="off"
-                  autoCapitalize="characters"
+                  autoCapitalize="off"
                   spellCheck={false}
-                  placeholder="mis. K7QM-2XWP-9HDA-4RTE"
-                  className="tabular min-h-11 rounded-xl border border-line bg-surface px-4 text-[15px] tracking-wide uppercase outline-none transition placeholder:tracking-normal placeholder:normal-case placeholder:text-ink-muted/70 focus:border-brand-blue focus:ring-4 focus:ring-brand-blue/15"
+                  placeholder="Kode di bawah QR sertifikat"
+                  className="tabular min-h-11 rounded-xl border border-line bg-surface px-4 text-[15px] tracking-wide outline-none transition placeholder:tracking-normal placeholder:text-ink-muted/70 focus:border-brand-blue focus:ring-4 focus:ring-brand-blue/15"
                 />
               </label>
               <SubmitButton />
             </Form>
-            {!kode && (
-              <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
-                Coba contoh:
-                <Link href={`?kode=${sampleCodes.valid}`} className="inline-flex min-h-9 items-center font-semibold text-brand-blue-deep hover:underline">
-                  sertifikat valid
-                </Link>
-                ·
-                <Link href={`?kode=${sampleCodes.revoked}`} className="inline-flex min-h-9 items-center font-semibold text-brand-blue-deep hover:underline">
-                  sertifikat dicabut
-                </Link>
-                ·
-                <Link href="?kode=XXXX-0000-YYYY-1111" className="inline-flex min-h-9 items-center font-semibold text-brand-blue-deep hover:underline">
-                  kode salah
-                </Link>
-              </p>
-            )}
           </Card>
 
           {kode && (
             <section aria-live="polite" aria-label="Hasil verifikasi">
-              {result ? <ResultCard cert={result} /> : <NotFound kode={kode} />}
+              {result ? <ResultCard cert={result} kode={kode} /> : <NotFound kode={kode} />}
             </section>
           )}
 
@@ -111,15 +110,20 @@ export default async function VerifikasiSertifikatPage({
   );
 }
 
-function ResultCard({ cert }: { cert: Certificate }) {
-  const valid = cert.status === "VALID";
+const typeLabel = { WINNER: "Sertifikat Pemenang", PARTICIPATION: "Sertifikat Partisipasi" } as const;
+const statusLabel = { ISSUED: "BERLAKU", REVOKED: "DICABUT", PENDING: "BELUM TERBIT", FAILED: "GAGAL" } as const;
+
+function ResultCard({ cert, kode }: { cert: Verified; kode: string }) {
+  const valid = cert.valid;
   const rows: Array<[string, string]> = [
-    ["Nama", cert.holder],
-    ["Event", cert.event],
-    ["Mata pelajaran", `${cert.subject} · ${cert.level}`],
-    ["Tipe", `${cert.title} (${cert.type})`],
+    ["Nama", cert.recipientName],
+    ["Sekolah", cert.schoolName],
+    ["Event", cert.competition],
+    ["Mata pelajaran", cert.subject ?? "-"],
+    ["Predikat", cert.medal ? `${cert.medal}${cert.nilai ? ` (nilai ${cert.nilai})` : ""}` : "-"],
+    ["Tipe", typeLabel[cert.type]],
     ["Nomor sertifikat", cert.number],
-    ["Tanggal terbit", cert.issuedLabel],
+    ["Tanggal terbit", dateLabel(cert.issuedAt)],
   ];
 
   return (
@@ -140,10 +144,10 @@ function ResultCard({ cert }: { cert: Certificate }) {
         </span>
         <div className="flex min-w-0 flex-col gap-1">
           <Badge tone={valid ? "green" : "red"} className="self-start">
-            {cert.status}
+            {statusLabel[cert.status]}
           </Badge>
           <span className={cx("text-[17px] font-semibold tracking-tight", valid ? "text-success" : "text-danger")}>
-            {valid ? "Sertifikat asli dan berlaku" : "Sertifikat telah dicabut"}
+            {valid ? "Sertifikat asli dan berlaku" : cert.status === "REVOKED" ? "Sertifikat telah dicabut" : "Sertifikat belum berlaku"}
           </span>
         </div>
       </div>
@@ -161,7 +165,7 @@ function ResultCard({ cert }: { cert: Certificate }) {
         {valid ? (
           <p className="flex items-center gap-2 text-xs text-ink-muted">
             <Icon name="qr" size={16} />
-            Kode <span className="tabular font-semibold text-ink">{formatCode(cert.code)}</span>
+            Kode <span className="tabular font-semibold break-all text-ink">{kode}</span>
           </p>
         ) : (
           <p className="rounded-2xl bg-canvas p-4 text-sm leading-relaxed text-ink-muted">
@@ -183,7 +187,7 @@ function NotFound({ kode }: { kode: string }) {
       <h2 className="text-lg font-semibold tracking-tight">Sertifikat tidak ditemukan</h2>
       <p className="max-w-sm text-sm leading-relaxed text-ink-muted">
         Tidak ada sertifikat dengan kode{" "}
-        <span className="tabular font-semibold break-all text-ink">{kode.toUpperCase()}</span>.
+        <span className="tabular font-semibold break-all text-ink">{kode}</span>.
         Periksa kembali penulisan kode.
       </p>
     </Card>
