@@ -4,11 +4,11 @@ import path from "node:path";
 import { del as blobDel, get as blobGet, head as blobHead, put as blobPut } from "@vercel/blob";
 
 /**
- * Pembungkus Vercel Blob. Di produksi (atau bila BLOB_READ_WRITE_TOKEN ada) semua
+ * Pembungkus Vercel Blob. Di produksi (atau bila BLOB_READ_WRITE_TOKEN / BLOB_STORE_ID ada) semua
  * panggilan diteruskan ke Vercel Blob apa adanya. Saat development tanpa token, file
  * disimpan di folder `.local-blob/` agar alur unggah bukti bisa dites di laptop.
  */
-const useLocal = () => !process.env.BLOB_READ_WRITE_TOKEN && process.env.NODE_ENV !== "production";
+const useLocal = () => !process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID && process.env.NODE_ENV !== "production";
 const ROOT = path.join(process.cwd(), ".local-blob");
 
 function localPath(pathname: string) {
