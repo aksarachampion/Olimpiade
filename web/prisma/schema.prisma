@@ -188,7 +188,12 @@ enum ExamEventType {
   RESUME
   MULTI_TAB_DETECTED
   COPY_ATTEMPT
+  CUT_ATTEMPT
   PASTE_ATTEMPT
+  CONTEXT_MENU_ATTEMPT
+  DRAG_ATTEMPT
+  PRINT_ATTEMPT
+  PAGE_LEAVE
 }
 
 enum RankingRunStatus {
@@ -950,10 +955,12 @@ model ExamEvent {
   examSessionId    String        @map("exam_session_id") @db.Uuid
   examSession      ExamSession   @relation(fields: [examSessionId], references: [id], onDelete: Restrict)
   eventType        ExamEventType @map("event_type")
+  dedupeKey        String?       @map("dedupe_key") @db.VarChar(150)
   clientOccurredAt DateTime?     @map("client_occurred_at") @db.Timestamptz
   serverReceivedAt DateTime      @default(now()) @map("server_received_at") @db.Timestamptz
   payload          Json?
 
+  @@unique([examSessionId, dedupeKey])
   @@index([examSessionId, serverReceivedAt])
   @@map("exam_events")
 }

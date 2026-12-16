@@ -52,6 +52,7 @@ export type ExamSession = {
   device: string;
   /** Sesi berjalan yang terikat ke satu perangkat (bisa dibuka panitia). */
   deviceLocked: boolean;
+  reviewRequired: boolean;
   voidReason?: string;
   timeline: TimelineItem[];
 };
@@ -62,6 +63,7 @@ export type ExamOverview = {
   serverNow: string;
   /** "HH:MM" WIB jam server saat data diambil. */
   clock: string;
+  violationReviewThreshold: number;
   windows: ExamWindow[];
   sessions: ExamSession[];
   series: Record<string, SeriesPoint[]>;

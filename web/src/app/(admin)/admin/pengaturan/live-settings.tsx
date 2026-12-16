@@ -12,6 +12,7 @@ const LABELS: Record<string, string> = {
   "exam.heartbeat_seconds": "Interval heartbeat ujian (detik)",
   "exam.single_active_session": "Satu sesi ujian aktif per peserta",
   "exam.max_events_per_batch": "Maks. event log per kiriman",
+  "exam.violation_review_threshold": "Ambang pelanggaran untuk pemeriksaan admin",
   "auth.otp_ttl_minutes": "Masa berlaku OTP (menit)",
   "auth.otp_max_attempts": "Maks. percobaan OTP",
   "auth.max_failed_logins": "Maks. gagal login",

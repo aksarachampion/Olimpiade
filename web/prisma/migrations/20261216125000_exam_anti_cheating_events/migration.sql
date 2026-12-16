@@ -1,0 +1,11 @@
+ALTER TYPE "ExamEventType" ADD VALUE IF NOT EXISTS 'CUT_ATTEMPT';
+ALTER TYPE "ExamEventType" ADD VALUE IF NOT EXISTS 'CONTEXT_MENU_ATTEMPT';
+ALTER TYPE "ExamEventType" ADD VALUE IF NOT EXISTS 'DRAG_ATTEMPT';
+ALTER TYPE "ExamEventType" ADD VALUE IF NOT EXISTS 'PRINT_ATTEMPT';
+ALTER TYPE "ExamEventType" ADD VALUE IF NOT EXISTS 'PAGE_LEAVE';
+
+ALTER TABLE "exam_events"
+ADD COLUMN "dedupe_key" VARCHAR(150);
+
+CREATE UNIQUE INDEX "exam_events_exam_session_id_dedupe_key_key"
+ON "exam_events"("exam_session_id", "dedupe_key");

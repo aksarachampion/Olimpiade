@@ -16,6 +16,7 @@ export const SETTING_DEFAULTS = {
   "exam.heartbeat_seconds": 60,
   "exam.single_active_session": true, // DEC-24
   "exam.max_events_per_batch": 50,
+  "exam.violation_review_threshold": 3,
   "auth.otp_ttl_minutes": 10,
   "auth.otp_max_attempts": 5,
   "auth.max_failed_logins": 5,
