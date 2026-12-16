@@ -83,7 +83,7 @@ try {
     const difficulties = ["EASY", "MEDIUM", "HARD", "VERY_HARD"];
     const points = { EASY: 2, MEDIUM: 3, HARD: 4, VERY_HARD: 5 };
     for (let n = 1; n <= QUESTION_COUNT; n += 1) {
-      const diff = n <= 8 ? "EASY" : n <= 16 ? "MEDIUM" : n <= 24 ? "HARD" : "VERY_HARD";
+      const diff = n <= 9 ? "EASY" : n <= 17 ? "MEDIUM" : n <= 24 ? "HARD" : "VERY_HARD";
       const q = await client.query(
         `insert into questions (id, subject_id, difficulty, question_type, content, status, version, is_annulled, created_at, updated_at)
          values (gen_random_uuid(), $1, $2, 'SINGLE_CHOICE', $3, 'APPROVED', 1, false, now(), now()) returning id`,

@@ -55,14 +55,14 @@ export const difficultyLabel: Record<Difficulty, string> = {
 };
 
 export const SCORING_RULE: { difficulty: Difficulty; from: number; to: number; count: number; points: number }[] = [
-  { difficulty: "EASY", from: 1, to: 8, count: 8, points: 2 },
-  { difficulty: "MEDIUM", from: 9, to: 16, count: 8, points: 3 },
-  { difficulty: "HARD", from: 17, to: 24, count: 8, points: 4 },
+  { difficulty: "EASY", from: 1, to: 9, count: 9, points: 2 },
+  { difficulty: "MEDIUM", from: 10, to: 17, count: 8, points: 3 },
+  { difficulty: "HARD", from: 18, to: 24, count: 7, points: 4 },
   { difficulty: "VERY_HARD", from: 25, to: 30, count: 6, points: 5 },
 ];
 
 export const QUESTION_COUNT = 30;
-export const MAX_POINTS = SCORING_RULE.reduce((s, r) => s + r.count * r.points, 0); // 102
+export const MAX_POINTS = SCORING_RULE.reduce((s, r) => s + r.count * r.points, 0); // 100
 
 export const pointsOf = (d: Difficulty) => SCORING_RULE.find((r) => r.difficulty === d)!.points;
 

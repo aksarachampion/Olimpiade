@@ -22,13 +22,10 @@ export const metadata: Metadata = { title: "Pilih Event" };
  * Status persetujuan buku panduan untuk event ini (sama dengan syarat di halaman /event/daftar):
  * tanda terima aktif di cookie, atau persetujuan sebelumnya untuk event + versi dokumen yang sama.
  */
-async function eventConsentStatus(eventId: string) {
-  const actor = await getCurrentActor();
-  if (!actor || actor.role !== "PARTICIPANT") return { active: false, consentedAt: null };
-  const cookieStore = await cookies();
-  const documentVersion = await getSetting("privacy.policy_version");
+async function eventConsentStatus(eventId: string, userId: string | undefined, documentVersion: string, cookieStore: Awaited<ReturnType<typeof cookies>>) {
+  if (!userId) return { active: false, consentedAt: null };
   const state = await getEventConsentState({
-    userId: actor.id,
+    userId,
     competitionId: eventId,
     documentVersion,
     sessionId: cookieStore.get("ac_policy_read")?.value,
@@ -49,33 +46,46 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
   const invalidEventId = eventIdParam !== undefined && (!requestedEventId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEventId));
   const requestedPackage = params.jenis === "gratis" ? "FREE" : params.jenis === "vip" ? "VIP" : null;
   const now = new Date();
-  // Semua event terbit yang pendaftarannya belum lewat: yang sedang dibuka bisa dipilih, yang belum dibuka tampil "Segera dibuka".
-  const listed = await db.competition.findMany({
-    where: { ...excludeDemoCompetitions, status: "PUBLISHED", registrationCloseAt: { gt: now } },
-    orderBy: [{ registrationOpenAt: "asc" }, { createdAt: "asc" }],
-    select: { id: true, name: true, description: true, registrationOpenAt: true, registrationCloseAt: true, eventStartAt: true, eventEndAt: true, _count: { select: { subjects: true } } },
-  });
+  // Semua event terbit yang pendaftarannya belum lewat + aktor + profil dijalankan paralel.
+  const [listed, actor, cookieStore, documentVersion] = await Promise.all([
+    db.competition.findMany({
+      where: { ...excludeDemoCompetitions, status: "PUBLISHED", registrationCloseAt: { gt: now } },
+      orderBy: [{ registrationOpenAt: "asc" }, { createdAt: "asc" }],
+      select: { id: true, name: true, description: true, registrationOpenAt: true, registrationCloseAt: true, eventStartAt: true, eventEndAt: true, _count: { select: { subjects: true } } },
+    }),
+    getCurrentActor(),
+    cookies(),
+    getSetting("privacy.policy_version"),
+  ]);
   const openEvents = listed.filter((e) => e.registrationOpenAt && e.registrationOpenAt <= now);
   const upcomingEvents = listed.filter((e) => !e.registrationOpenAt || e.registrationOpenAt > now);
-  const competition = invalidEventId ? null : await db.competition.findFirst({
-    where: { ...(requestedEventId ? { id: requestedEventId } : { id: { in: openEvents.map((e) => e.id) } }), status: "PUBLISHED", registrationOpenAt: { lte: now }, registrationCloseAt: { gt: now } },
-    orderBy: { registrationOpenAt: "asc" },
-    include: { subjects: { where: { status: "SCHEDULED", subject: { isActive: true } }, select: { id: true, durationMinutes: true, questionCount: true, windowStartAt: true, startCloseAt: true, windowEndAt: true, subject: { select: { name: true, educationLevel: { select: { code: true } } } } } } },
-  });
-  const consent = competition ? await eventConsentStatus(competition.id) : { active: false, consentedAt: null };
+  const [competition, myProfile, myRegistrations] = await Promise.all([
+    invalidEventId
+      ? Promise.resolve(null)
+      : db.competition.findFirst({
+          where: { ...(requestedEventId ? { id: requestedEventId } : { id: { in: openEvents.map((e) => e.id) } }), status: "PUBLISHED", registrationOpenAt: { lte: now }, registrationCloseAt: { gt: now } },
+          orderBy: { registrationOpenAt: "asc" },
+          include: { subjects: { where: { status: "SCHEDULED", subject: { isActive: true } }, select: { id: true, durationMinutes: true, questionCount: true, windowStartAt: true, startCloseAt: true, windowEndAt: true, subject: { select: { name: true, educationLevel: { select: { code: true } } } } } } },
+        }),
+    actor ? db.participantProfile.findUnique({ where: { userId: actor.id }, select: { educationLevel: { select: { code: true, name: true } } } }) : Promise.resolve(null),
+    actor && listed.length > 0
+      ? db.registration.findMany({ where: { userId: actor.id, competitionId: { in: listed.map((e) => e.id) }, status: { not: "CANCELLED" } }, select: { competitionId: true, status: true, registrationType: true } })
+      : Promise.resolve([]),
+  ]);
+  const participantId = actor?.role === "PARTICIPANT" ? actor.id : undefined;
+  const [consent, myRegs] = await Promise.all([
+    competition ? eventConsentStatus(competition.id, participantId, documentVersion, cookieStore) : Promise.resolve({ active: false, consentedAt: null }),
+    actor && competition
+      ? db.registrationSubject.findMany({ where: { registration: { userId: actor.id, competitionId: competition.id, status: "ACTIVE" } }, select: { id: true, competitionSubjectId: true } })
+      : Promise.resolve([]),
+  ]);
   type ScheduleItem = { id: string; name: string; durationMinutes: number; questionCount: number; windowStartAt: string; startCloseAt: string; windowEndAt: string };
   const subjectsByLevel: Record<LevelKey, ScheduleItem[]> = { SD: [], SMP: [], SMA: [], PT: [] };
-  // ID pendaftaran mapel milik peserta yang login (dipakai untuk tombol Mulai Ujian).
-  const actor = await getCurrentActor();
-  const myProfile = actor ? await db.participantProfile.findUnique({ where: { userId: actor.id }, select: { educationLevel: { select: { code: true, name: true } } } }) : null;
   const myLevelCode = myProfile?.educationLevel?.code ?? null;
   const myLevelKey: LevelKey | null = myLevelCode === "SD" || myLevelCode === "SMP" || myLevelCode === "SMA" ? myLevelCode : myLevelCode === "UNIVERSITAS" ? "PT" : null;
-  // Pendaftaran peserta di event yang tampil: event yang sudah aktif tidak perlu memilih paket lagi.
-  const myRegistrations = actor ? await db.registration.findMany({ where: { userId: actor.id, competitionId: { in: listed.map((e) => e.id) }, status: { not: "CANCELLED" } }, select: { competitionId: true, status: true, registrationType: true } }) : [];
   const myRegByEvent = new Map(myRegistrations.map((r) => [r.competitionId, r]));
   const activeReg = competition ? myRegByEvent.get(competition.id) : undefined;
   const registered = activeReg?.status === "ACTIVE";
-  const myRegs = actor && competition ? await db.registrationSubject.findMany({ where: { registration: { userId: actor.id, competitionId: competition.id, status: "ACTIVE" } }, select: { id: true, competitionSubjectId: true } }) : [];
   const myExamIds: Record<string, string> = Object.fromEntries(myRegs.map((r) => [r.competitionSubjectId, r.id]));
   for (const item of competition?.subjects ?? []) {
     const code = item.subject.educationLevel.code;

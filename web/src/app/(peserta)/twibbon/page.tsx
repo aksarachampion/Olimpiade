@@ -19,9 +19,16 @@ export default async function TwibbonPage({ searchParams }: PageProps<"/twibbon"
   // Bingkai mengikuti event: dari tautan pendaftaran, pendaftaran terakhir peserta, atau event yang sedang dibuka.
   const now = new Date();
   const actor = await getCurrentActor();
-  const frameEventId = eventId
-    ?? (await db.registration.findFirst({ where: { userId: actor?.id ?? "", status: { not: "CANCELLED" } }, orderBy: { createdAt: "desc" }, select: { competitionId: true } }))?.competitionId
-    ?? (await db.competition.findFirst({ where: { ...excludeDemoCompetitions, status: "PUBLISHED", registrationCloseAt: { gt: now } }, orderBy: { registrationOpenAt: "asc" }, select: { id: true } }))?.id;
+  let frameEventId = eventId;
+  if (!frameEventId) {
+    const [reg, comp] = await Promise.all([
+      actor
+        ? db.registration.findFirst({ where: { userId: actor.id, status: { not: "CANCELLED" } }, orderBy: { createdAt: "desc" }, select: { competitionId: true } })
+        : Promise.resolve(null),
+      db.competition.findFirst({ where: { ...excludeDemoCompetitions, status: "PUBLISHED", registrationCloseAt: { gt: now } }, orderBy: { registrationOpenAt: "asc" }, select: { id: true } }),
+    ]);
+    frameEventId = reg?.competitionId ?? comp?.id;
+  }
   const frameUrl = frameEventId && await hasTwibbonFrame(frameEventId) ? `/api/twibbon/frame?eventId=${frameEventId}` : undefined;
   return (
     <>

@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { ThemeLogo } from "@/components/brand/theme-logo";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { adminNavGroups, type AdminNavGroup } from "@/lib/navigation";
 import { Icon } from "@/components/ui/icon";
@@ -27,13 +27,28 @@ const allHrefs = adminNavGroups.flatMap((g) => g.items.map((i) => i.href));
 const isActive = (pathname: string, href: string) =>
   matches(pathname, href) && !allHrefs.some((other) => other.length > href.length && other.startsWith(href + "/") && matches(pathname, other));
 
+function NavPendingDot() {
+  const { pending } = useLinkStatus();
+  return (
+    <span
+      aria-hidden
+      className={cx(
+        "relative ml-auto size-1.5 flex-none rounded-full bg-brand-lime transition-opacity duration-150",
+        pending ? "animate-pulse opacity-100" : "opacity-0",
+      )}
+    />
+  );
+}
+
 function useGroups(): AdminNavGroup[] {
   const user = useSessionUser();
-  const isSuper = user.role === "SUPER_ADMIN";
-  const isStaff = isSuper || user.role === "ADMIN";
-  return adminNavGroups
-    .map((g) => ({ ...g, items: g.items.filter((i) => (isSuper || !i.superOnly) && (isStaff || !i.staffOnly)) }))
-    .filter((g) => g.items.length > 0);
+  return useMemo(() => {
+    const isSuper = user.role === "SUPER_ADMIN";
+    const isStaff = isSuper || user.role === "ADMIN";
+    return adminNavGroups
+      .map((g) => ({ ...g, items: g.items.filter((i) => (isSuper || !i.superOnly) && (isStaff || !i.staffOnly)) }))
+      .filter((g) => g.items.length > 0);
+  }, [user.role]);
 }
 
 function AdminNavList({
@@ -84,6 +99,7 @@ function AdminNavList({
                 )}
                 <Icon name={item.icon} size={20} className="relative flex-none" />
                 {!collapsed && <span className="relative truncate">{item.label}</span>}
+                {!collapsed && !item.superOnly && <NavPendingDot />}
                 {!collapsed && item.superOnly && (
                   <span
                     className={cx(

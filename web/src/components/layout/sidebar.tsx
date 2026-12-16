@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { ThemeLogo } from "@/components/brand/theme-logo";
 import { useCallback, useEffect, useState } from "react";
@@ -29,23 +29,44 @@ function useUnreadCount() {
   return useMyNotifications().unread;
 }
 
-type ActiveRegistration = { competitionName: string; registrationType: "FREE" | "VIP" };
+export type ActiveRegistration = { competitionName: string; registrationType: "FREE" | "VIP" };
+
+let cachedRegistration: ActiveRegistration | null | undefined;
+let regFetchedAt = 0;
 
 /** Nama event dari pendaftaran AKTIF peserta (null bila belum ada / gagal dimuat). */
-function useActiveRegistration() {
-  const [registration, setRegistration] = useState<ActiveRegistration | null>(null);
+function useActiveRegistration(initial?: ActiveRegistration | null) {
+  const [registration, setRegistration] = useState<ActiveRegistration | null>(() => {
+    if (initial !== undefined) {
+      cachedRegistration = initial;
+      regFetchedAt = Date.now();
+      return initial;
+    }
+    return cachedRegistration ?? null;
+  });
+
   useEffect(() => {
+    if (initial !== undefined) {
+      cachedRegistration = initial;
+      regFetchedAt = Date.now();
+      return;
+    }
+    if (cachedRegistration !== undefined && Date.now() - regFetchedAt < 60_000) return;
     let alive = true;
     fetch("/api/user/active-registration", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: { registration: ActiveRegistration | null } | null) => {
-        if (alive) setRegistration(body?.registration ?? null);
+        if (!alive) return;
+        const next = body?.registration ?? null;
+        cachedRegistration = next;
+        regFetchedAt = Date.now();
+        setRegistration(next);
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, []);
+  }, [initial]);
   return registration;
 }
 
@@ -119,6 +140,20 @@ function NavList({
   );
 }
 
+function NavPendingDot({ active }: { active: boolean }) {
+  const { pending } = useLinkStatus();
+  return (
+    <span
+      aria-hidden
+      className={cx(
+        "relative ml-auto size-1.5 flex-none rounded-full transition-opacity duration-150",
+        active ? "bg-brand-lime" : "bg-brand-blue",
+        pending ? "animate-pulse opacity-100" : "opacity-0",
+      )}
+    />
+  );
+}
+
 function NavLink({
   item,
   active,
@@ -166,6 +201,7 @@ function NavLink({
         className={cx("relative flex-none", active && "text-brand-lime")}
       />
       {!collapsed && <span className="relative truncate">{item.label}</span>}
+      {!collapsed && badge === undefined && <NavPendingDot active={active} />}
       {badge !== undefined &&
         (collapsed ? (
           <span className="absolute top-2 right-2 size-2.5 rounded-full border-2 border-white bg-danger" />
@@ -330,10 +366,10 @@ export function AppSidebar() {
 /* Bar atas                                                          */
 /* ---------------------------------------------------------------- */
 
-export function AppTopBar() {
+export function AppTopBar({ initialRegistration }: { initialRegistration?: ActiveRegistration | null } = {}) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const registration = useActiveRegistration();
+  const registration = useActiveRegistration(initialRegistration);
 
   return (
     <>

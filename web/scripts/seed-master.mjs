@@ -4,7 +4,7 @@
 // Pemakaian: npm run db:seed:master
 //
 // Angka-angka di sini mengikuti nilai kerja dokumen (PROVISIONAL):
-// VIP Rp30.000 (DEC-02), 30 soal (DEC-03), komposisi 8/8/8/6 bobot 2/3/4/5 (DEC-04),
+// VIP Rp30.000 (DEC-02), 30 soal (DEC-03), komposisi 9/8/7/6 bobot 2/3/4/5 (total 100 poin),
 // durasi 120 menit (DEC-05). Ubah lewat panel admin setelah client memutuskan.
 import { randomBytes } from "node:crypto";
 import pg from "pg";
@@ -62,9 +62,9 @@ const SLOTS = [
 ];
 
 const SCORING = [
-  { difficulty: "EASY", from: 1, to: 8, points: 2 },
-  { difficulty: "MEDIUM", from: 9, to: 16, points: 3 },
-  { difficulty: "HARD", from: 17, to: 24, points: 4 },
+  { difficulty: "EASY", from: 1, to: 9, points: 2 },
+  { difficulty: "MEDIUM", from: 10, to: 17, points: 3 },
+  { difficulty: "HARD", from: 18, to: 24, points: 4 },
   { difficulty: "VERY_HARD", from: 25, to: 30, points: 5 },
 ];
 

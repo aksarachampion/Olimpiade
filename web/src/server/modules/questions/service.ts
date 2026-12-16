@@ -1,17 +1,27 @@
 import "server-only";
 import { z } from "zod";
-import type { Difficulty, Prisma, QuestionStatus } from "@/generated/prisma/client";
+import type { Prisma, QuestionStatus } from "@/generated/prisma/client";
 import type { Actor } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { QUESTION_MEDIA_KEY_RE, QUESTION_MEDIA_MAX_STEM } from "@/lib/question-media";
+import {
+  DIFFICULTY_LABEL,
+  FIXED_PACKAGE_SLOTS,
+  FIXED_PACKAGE_TOTAL_QUESTIONS,
+  expectedDifficultyForNumber,
+  pointsForDifficulty,
+  ruleForQuestionNumber,
+  validatePackageComposition,
+} from "@/lib/question-package";
 import { cleanupQuestionMedia, questionMediaKeys } from "./media";
 
 /** M-08 Bank soal (UI-ADM-09/10) & paket soal per event-mapel. */
 
 export const questionSchema = z
   .object({
+    levelId: z.string().uuid().optional(),
     subjectId: z.string().uuid(),
     difficulty: z.enum(["EASY", "MEDIUM", "HARD", "VERY_HARD"]),
     content: z.string().trim().min(5, "Isi soal terlalu pendek").max(10000),
@@ -48,11 +58,26 @@ export const questionSchema = z
  * dibuat versi baru (parent_question_id) agar ujian yang berjalan tidak berubah.
  */
 export async function saveQuestion(actor: Actor, raw: unknown, id?: string) {
-  const { options, ...q } = questionSchema.parse(raw);
+  const { options, levelId, ...q } = questionSchema.parse(raw);
   const optionRows = options.map((o, i) => ({ ...o, mediaFileKey: o.mediaFileKey ?? null, label: o.label.toUpperCase(), sortOrder: i }));
   let replacedMedia: string[] = [];
 
   const saved = await db.$transaction(async (tx) => {
+    const subject = await tx.subject.findUnique({
+      where: { id: q.subjectId },
+      select: { id: true, isActive: true, educationLevelId: true, educationLevel: { select: { isActive: true } } },
+    });
+    if (!subject) throw new AppError("VALIDATION", "Mata pelajaran tidak ditemukan.");
+    if (!subject.educationLevel.isActive) {
+      throw new AppError("VALIDATION", "Jenjang mata pelajaran sedang nonaktif dan tidak dapat dipilih.");
+    }
+    if (!subject.isActive) {
+      throw new AppError("VALIDATION", "Mata pelajaran sedang nonaktif dan tidak dapat dipilih.");
+    }
+    if (levelId && subject.educationLevelId !== levelId) {
+      throw new AppError("VALIDATION", "Mata pelajaran tidak sesuai dengan jenjang yang dipilih.");
+    }
+
     if (!id) {
       const created = await tx.question.create({
         data: { ...q, createdById: actor.id, updatedById: actor.id, options: { create: optionRows } },
@@ -169,34 +194,75 @@ export async function listQuestions(raw: unknown) {
 
 export const packageSchema = z.array(z.object({ questionNumber: z.number().int().min(1), questionId: z.string().uuid() })).min(1);
 
-/** Susun paket: nomor 1..N → soal. Poin diambil dari scoring_rules sesuai rentang nomor. */
+/** Susun paket: nomor 1..30 → soal. Pembagian nomor & bobot otomatis mengikuti aturan tetap (9/8/7/6, total 100 poin). */
 export async function savePackage(actor: Actor, competitionSubjectId: string, raw: unknown) {
   const entries = packageSchema.parse(raw);
   return db.$transaction(async (tx) => {
     const cs = await tx.competitionSubject.findUnique({ where: { id: competitionSubjectId } });
     if (!cs) throw notFound("Jadwal mapel");
     if (cs.packageStatus === "LOCKED") throw invalidState("Paket soal sudah dikunci.");
-    const rules = await tx.scoringRule.findMany({ where: { competitionId: cs.competitionId } });
-    if (!rules.length) throw invalidState("Atur aturan skor event terlebih dahulu.");
+    if (cs.questionCount !== FIXED_PACKAGE_TOTAL_QUESTIONS) {
+      throw invalidState(`Jumlah soal paket harus tepat ${FIXED_PACKAGE_TOTAL_QUESTIONS}.`);
+    }
+
+    const seenNumbers = new Set<number>();
+    const seenQuestions = new Map<string, number>();
+    for (const e of entries) {
+      if (seenNumbers.has(e.questionNumber)) {
+        throw new AppError("VALIDATION", `Nomor ${e.questionNumber} terisi dua kali.`);
+      }
+      seenNumbers.add(e.questionNumber);
+      const dupNumber = seenQuestions.get(e.questionId);
+      if (dupNumber !== undefined) {
+        throw new AppError("VALIDATION", `Soal yang sama dipakai di nomor ${dupNumber} dan ${e.questionNumber}.`);
+      }
+      seenQuestions.set(e.questionId, e.questionNumber);
+    }
 
     const questions = await tx.question.findMany({ where: { id: { in: entries.map((e) => e.questionId) } } });
     const qById = new Map(questions.map((q) => [q.id, q]));
-    const ruleFor = (n: number) => rules.find((r) => n >= r.numberFrom && n <= r.numberTo);
 
     const rows = entries.map((e) => {
       const q = qById.get(e.questionId);
       if (!q) throw new AppError("VALIDATION", `Soal nomor ${e.questionNumber} tidak ditemukan.`);
-      if (e.questionNumber > cs.questionCount) throw new AppError("VALIDATION", `Nomor ${e.questionNumber} melebihi jumlah soal (${cs.questionCount}).`);
-      const rule = ruleFor(e.questionNumber);
+      if (e.questionNumber < 1 || e.questionNumber > FIXED_PACKAGE_TOTAL_QUESTIONS) {
+        throw new AppError("VALIDATION", `Nomor ${e.questionNumber} di luar rentang 1–${FIXED_PACKAGE_TOTAL_QUESTIONS}.`);
+      }
+      if (q.subjectId !== cs.subjectId) {
+        throw new AppError("VALIDATION", `Nomor ${e.questionNumber}: soal berasal dari mata pelajaran lain.`);
+      }
+      const rule = ruleForQuestionNumber(e.questionNumber);
       if (!rule) throw new AppError("VALIDATION", `Nomor ${e.questionNumber} tidak masuk rentang aturan skor.`);
+      if (q.difficulty !== rule.difficulty) {
+        throw new AppError(
+          "VALIDATION",
+          `Nomor ${e.questionNumber} harus bertingkat ${DIFFICULTY_LABEL[rule.difficulty]}, bukan ${DIFFICULTY_LABEL[q.difficulty]}.`,
+        );
+      }
       return {
         competitionSubjectId,
         questionNumber: e.questionNumber,
         questionId: q.id,
         difficultySnapshot: q.difficulty,
-        pointsSnapshot: rule.points,
+        pointsSnapshot: pointsForDifficulty(rule.difficulty),
       };
     });
+
+    // Pastikan scoring_rules event (bila belum terkunci) selaras dengan aturan tetap 100 poin.
+    const lockedRules = await tx.scoringRule.count({ where: { competitionId: cs.competitionId, lockedAt: { not: null } } });
+    if (lockedRules === 0) {
+      await tx.scoringRule.deleteMany({ where: { competitionId: cs.competitionId } });
+      await tx.scoringRule.createMany({
+        data: FIXED_PACKAGE_SLOTS.map((r) => ({
+          competitionId: cs.competitionId,
+          difficulty: r.difficulty,
+          numberFrom: r.numberFrom,
+          numberTo: r.numberTo,
+          questionCount: r.count,
+          points: r.points,
+        })),
+      });
+    }
 
     await tx.competitionSubjectQuestion.deleteMany({ where: { competitionSubjectId } });
     await tx.competitionSubjectQuestion.createMany({ data: rows });
@@ -206,32 +272,27 @@ export async function savePackage(actor: Actor, competitionSubjectId: string, ra
   });
 }
 
-/** Validasi paket (DV-08): semua nomor terisi, soal APPROVED, mapel sama, tingkat kesulitan sesuai rentang. */
+/** Validasi paket (DV-08): tepat 30 nomor (9/8/7/6), soal APPROVED, mapel sama, tanpa duplikat, total 100 poin. */
 export async function validatePackage(competitionSubjectId: string) {
   const cs = await db.competitionSubject.findUnique({
     where: { id: competitionSubjectId },
     include: { packageQuestions: { include: { question: true }, orderBy: { questionNumber: "asc" } } },
   });
   if (!cs) throw notFound("Jadwal mapel");
-  const rules = await db.scoringRule.findMany({ where: { competitionId: cs.competitionId } });
-  const problems: string[] = [];
-  const byNumber = new Map(cs.packageQuestions.map((p) => [p.questionNumber, p]));
 
-  for (let n = 1; n <= cs.questionCount; n++) {
-    const p = byNumber.get(n);
-    if (!p) {
-      problems.push(`Nomor ${n} belum diisi`);
-      continue;
-    }
-    const rule = rules.find((r) => n >= r.numberFrom && n <= r.numberTo);
-    if (p.question.subjectId !== cs.subjectId) problems.push(`Nomor ${n}: soal dari mapel lain`);
-    if (p.question.status !== "APPROVED") problems.push(`Nomor ${n}: soal belum disetujui`);
-    if (rule && p.question.difficulty !== rule.difficulty) {
-      problems.push(`Nomor ${n}: tingkat ${p.question.difficulty}, seharusnya ${rule.difficulty}`);
-    }
-  }
-  const maxPoints = cs.packageQuestions.reduce((s, p) => s + p.pointsSnapshot, 0);
-  return { valid: problems.length === 0, problems, maxPoints, filled: cs.packageQuestions.length, required: cs.questionCount };
+  return validatePackageComposition(
+    cs.packageQuestions.map((p) => ({
+      questionNumber: p.questionNumber,
+      questionId: p.questionId,
+      subjectId: p.question.subjectId,
+      expectedSubjectId: cs.subjectId,
+      status: p.question.status,
+      difficulty: p.question.difficulty,
+      isAnnulled: p.question.isAnnulled,
+      pointsSnapshot: p.pointsSnapshot,
+    })),
+    cs.questionCount,
+  );
 }
 
 /** Kunci paket (API-QST-07): setelah ini soal & poin tidak berubah untuk ujian. */
@@ -239,19 +300,30 @@ export async function lockPackage(actor: Actor, competitionSubjectId: string, re
   const check = await validatePackage(competitionSubjectId);
   if (!check.valid) throw new AppError("VALIDATION", `Paket belum valid: ${check.problems.slice(0, 3).join("; ")}`);
   return db.$transaction(async (tx) => {
+    const lockedRules = await tx.scoringRule.count({ where: { competitionId: (await tx.competitionSubject.findUniqueOrThrow({ where: { id: competitionSubjectId }, select: { competitionId: true } })).competitionId, lockedAt: { not: null } } });
     const cs = await tx.competitionSubject.update({
       where: { id: competitionSubjectId },
       data: { packageStatus: "LOCKED", lockedAt: new Date() },
     });
-    await tx.scoringRule.updateMany({ where: { competitionId: cs.competitionId, lockedAt: null }, data: { lockedAt: new Date() } });
+    if (lockedRules === 0) {
+      await tx.scoringRule.deleteMany({ where: { competitionId: cs.competitionId } });
+      await tx.scoringRule.createMany({
+        data: FIXED_PACKAGE_SLOTS.map((r) => ({
+          competitionId: cs.competitionId,
+          difficulty: r.difficulty,
+          numberFrom: r.numberFrom,
+          numberTo: r.numberTo,
+          questionCount: r.count,
+          points: r.points,
+          lockedAt: new Date(),
+        })),
+      });
+    } else {
+      await tx.scoringRule.updateMany({ where: { competitionId: cs.competitionId, lockedAt: null }, data: { lockedAt: new Date() } });
+    }
     await writeAudit(tx, { actor, action: "PACKAGE.LOCK", entityType: "competition_subjects", entityId: competitionSubjectId, after: { maxPoints: check.maxPoints }, reason });
     return cs;
   });
 }
 
-export const DIFFICULTY_LABEL: Record<Difficulty, string> = {
-  EASY: "Mudah",
-  MEDIUM: "Sedang",
-  HARD: "Sulit",
-  VERY_HARD: "Sangat sulit",
-};
+export { DIFFICULTY_LABEL, expectedDifficultyForNumber };

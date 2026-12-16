@@ -1,5 +1,5 @@
 import "server-only";
-import type { Difficulty } from "@/generated/prisma/client";
+import { calculateExamScore } from "@/lib/question-package";
 import type { Actor } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
@@ -7,13 +7,11 @@ import { invalidState } from "@/server/lib/errors";
 
 /**
  * M-10 Penilaian otomatis.
- * - Benar = opsi terpilih adalah kunci; poin dari points_snapshot paket (terkunci).
+ * - Benar = opsi terpilih adalah kunci; bobot Mudah 2, Sedang 3, Sulit 4, Sangat Sulit 5 (points_snapshot paket).
  * - Salah/kosong = 0 (WV-20, tanpa nilai negatif).
  * - Soal dianulir dikeluarkan dari perhitungan (rekomendasi DEC-37).
  * - Setiap penilaian ulang membuat versi baru (exam_results.scoring_version); yang lama tetap tersimpan.
  */
-
-type Breakdown = Record<Difficulty, { total: number; correct: number; points: number }>;
 
 export async function scoreSession(sessionId: string, opts: { job?: string } = {}) {
   const s = await db.examSession.findUniqueOrThrow({
@@ -35,28 +33,16 @@ export async function scoreSession(sessionId: string, opts: { job?: string } = {
   });
 
   const answerBy = new Map(s.answers.map((a) => [a.questionNumber, a.selectedOptionId]));
-  const breakdown: Breakdown = {
-    EASY: { total: 0, correct: 0, points: 0 },
-    MEDIUM: { total: 0, correct: 0, points: 0 },
-    HARD: { total: 0, correct: 0, points: 0 },
-    VERY_HARD: { total: 0, correct: 0, points: 0 },
-  };
-  let total = 0, max = 0, correct = 0, wrong = 0, blank = 0;
-
-  for (const p of pkg) {
-    if (p.question.isAnnulled) continue;
-    const b = breakdown[p.difficultySnapshot];
-    b.total++;
-    max += p.pointsSnapshot;
-    const chosen = answerBy.get(p.questionNumber);
-    if (!chosen) blank++;
-    else if (chosen === p.question.options[0]?.id) {
-      correct++;
-      total += p.pointsSnapshot;
-      b.correct++;
-      b.points += p.pointsSnapshot;
-    } else wrong++;
-  }
+  const { totalPoints: total, maxPoints: max, correctCount: correct, wrongCount: wrong, blankCount: blank, breakdown } = calculateExamScore(
+    pkg.map((p) => ({
+      questionNumber: p.questionNumber,
+      difficulty: p.difficultySnapshot,
+      pointsSnapshot: p.pointsSnapshot,
+      isAnnulled: p.question.isAnnulled,
+      correctOptionId: p.question.options[0]?.id ?? null,
+      selectedOptionId: answerBy.get(p.questionNumber) ?? null,
+    })),
+  );
 
   const durationMs = BigInt(s.submittedAt.getTime() - s.startedAt.getTime());
   return db.$transaction(async (tx) => {

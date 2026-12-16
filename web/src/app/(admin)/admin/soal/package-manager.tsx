@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminButton, AdminStat, ConfirmDialog, SelectInput, SidePanel, StatusPill, fmtDate, useToast } from "@/components/admin/kit";
 import { PageHeader } from "@/components/layout/page-header";
 import { useSessionUser } from "@/components/layout/session-user";
@@ -10,7 +10,17 @@ import { Note, ProgressBar, cx } from "@/components/ui/primitives";
 import { readJson } from "@/lib/read-json";
 import { adminQuestionMediaUrl } from "@/lib/question-media";
 import { DifficultyBadge } from "../bank-soal/bank-manager";
-import { DIFFICULTIES, DIFF_LABEL, DIFF_NEED, errorText, type ApiError, type Difficulty, type QuestionDto } from "../bank-soal/question-types";
+import {
+  DIFFICULTIES,
+  DIFF_LABEL,
+  DIFF_NEED,
+  FIXED_PACKAGE_MAX_POINTS,
+  FIXED_PACKAGE_TOTAL_QUESTIONS,
+  errorText,
+  type ApiError,
+  type Difficulty,
+  type QuestionDto,
+} from "../bank-soal/question-types";
 
 type PackageStatus = "DRAFT" | "VALIDATED" | "LOCKED";
 type SubjectRow = {
@@ -67,13 +77,17 @@ const slotsOf = (p: PackageDetail) => {
   return s;
 };
 
-export function PackageManager() {
+export function PackageManager({ initialEvents }: { initialEvents?: EventRow[] } = {}) {
   const toast = useToast();
   const me = useSessionUser();
   const canLock = me.role === "SUPER_ADMIN" || me.role === "ADMIN";
   const canUnlock = me.role === "SUPER_ADMIN";
-  const [events, setEvents] = useState<EventRow[]>([]);
-  const [eventId, setEventId] = useState("");
+  const [events, setEvents] = useState<EventRow[]>(() => initialEvents ?? []);
+  const [eventId, setEventId] = useState(() => {
+    const list = initialEvents ?? [];
+    return (list.find((e) => !e.isDemo && e.subjects.length) ?? list[0])?.id ?? "";
+  });
+  const skipInitialFetch = useRef(Boolean(initialEvents));
   const [csId, setCsId] = useState("");
   const [pkg, setPkg] = useState<PackageDetail | null>(null);
   const [slots, setSlots] = useState<(string | null)[]>([]);
@@ -114,6 +128,10 @@ export function PackageManager() {
   }, []);
 
   useEffect(() => {
+    if (skipInitialFetch.current) {
+      skipInitialFetch.current = false;
+      return;
+    }
     const t = window.setTimeout(() => void loadEvents(), 0);
     return () => window.clearTimeout(t);
   }, [loadEvents]);
@@ -134,6 +152,7 @@ export function PackageManager() {
   const ruleFor = (n: number) => pkg?.rules.find((r) => n >= r.numberFrom && n <= r.numberTo);
   const filled = slots.filter(Boolean).length;
   const maxPoints = slots.reduce((t, s, i) => t + (s ? (ruleFor(i + 1)?.points ?? 0) : 0), 0);
+  const shortage = Math.max(0, FIXED_PACKAGE_TOTAL_QUESTIONS - filled);
 
   /** Masalah per nomor (pratinjau di klien; validasi resmi tetap di server). */
   const slotIssue = (n: number): string | null => {
@@ -362,7 +381,7 @@ export function PackageManager() {
                 Paket {pkg.subjectName} · {pkg.levelName}
               </h2>
               <p className="text-sm text-ink-muted">
-                {pkg.eventName} · ujian {fmtDate(pkg.windowStartAt, true)} · {filled}/{pkg.questionCount} terisi · {maxPoints} poin
+                {pkg.eventName} · ujian {fmtDate(pkg.windowStartAt, true)} · {filled}/{FIXED_PACKAGE_TOTAL_QUESTIONS} terisi · {maxPoints}/{FIXED_PACKAGE_MAX_POINTS} poin · {shortage ? `kurang ${shortage} soal` : "kuota lengkap"}
                 {dirty && <span className="font-semibold text-warning"> · ada perubahan belum disimpan</span>}
               </p>
             </div>
@@ -383,7 +402,7 @@ export function PackageManager() {
           ) : pkg.rules.length === 0 ? (
             <Note tone="warning">
               <span className="flex flex-wrap items-center justify-between gap-3">
-                <span>Event ini belum punya aturan skor. Aturan standar: nomor 1–8 Mudah 2 poin, 9–16 Sedang 3 poin, 17–24 Sulit 4 poin, 25–30 Sangat sulit 5 poin (maks. 102).</span>
+                <span>Event ini belum punya aturan skor. Aturan standar: nomor 1–9 Mudah 2 poin, 10–17 Sedang 3 poin, 18–24 Sulit 4 poin, 25–30 Sangat Sulit 5 poin (maks. 100).</span>
                 {canLock ? (
                   <AdminButton variant="primary" disabled={busy !== ""} onClick={() => void applyRules()}>
                     Pasang aturan standar
@@ -413,7 +432,13 @@ export function PackageManager() {
                 {busy === "validate" ? "Memvalidasi…" : "Validasi"}
               </AdminButton>
               {canLock && (
-                <AdminButton variant="primary" icon="lock" disabled={busy !== "" || dirty || pkg.packageStatus !== "VALIDATED"} onClick={() => setLockOpen(true)} title={pkg.packageStatus !== "VALIDATED" ? "Validasi paket terlebih dahulu" : undefined}>
+                <AdminButton
+                  variant="primary"
+                  icon="lock"
+                  disabled={busy !== "" || dirty || pkg.packageStatus !== "VALIDATED" || filled < FIXED_PACKAGE_TOTAL_QUESTIONS}
+                  onClick={() => setLockOpen(true)}
+                  title={filled < FIXED_PACKAGE_TOTAL_QUESTIONS ? "Paket harus lengkap 30 soal sebelum dikunci/dipublikasikan" : pkg.packageStatus !== "VALIDATED" ? "Validasi paket terlebih dahulu" : undefined}
+                >
                   Kunci paket
                 </AdminButton>
               )}
