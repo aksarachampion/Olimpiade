@@ -196,7 +196,13 @@ export function TemplateManager({ competitions, eventId }: { competitions: Compe
                     Tambah
                   </AdminButton>
                 </div>
-                {templates && !active && <Note tone="warning">Belum ada template aktif: sertifikat {type.label} memakai desain bawaan.</Note>}
+                {templates && !active && (
+                  <Note tone="warning">
+                    {list.some((t) => !t.builtin && t.background === "ok")
+                      ? <>Template sudah diunggah tapi belum aktif. Klik <b>Aktifkan</b> pada template yang ingin dipakai; sampai itu, sertifikat {type.label} memakai desain bawaan.</>
+                      : <>Belum ada template aktif: sertifikat {type.label} memakai desain bawaan.</>}
+                  </Note>
+                )}
                 {active && active.background !== "ok" && (
                   <Note tone="warning">Gambar latar template aktif tidak ditemukan, jadi sertifikat memakai desain bawaan. Ganti latarnya atau aktifkan template lain.</Note>
                 )}
@@ -330,8 +336,8 @@ function CreatePanel({ type, competitionId, eventName, onClose, onCreated }: { t
     form.set("file", file!);
     setBusy(true);
     try {
-      await sendForm(BASE, form);
-      toast("Template dibuat (nonaktif). Atur tata letak, cek pratinjau, lalu aktifkan.", "success");
+      const created = await sendForm<{ template?: { activated?: boolean } }>(BASE, form);
+      toast(created.template?.activated ? "Template dibuat dan langsung aktif. Atur posisi teks lewat Atur teks, lalu cek Pratinjau." : "Template dibuat (nonaktif, karena sudah ada template aktif). Klik Aktifkan bila ingin memakainya.", "success");
       await onCreated();
     } catch (err) {
       setProblem(errorMessage(err, "Template gagal dibuat."));
@@ -371,7 +377,7 @@ function CreatePanel({ type, competitionId, eventName, onClose, onCreated }: { t
           )}
         </Field>
         {problem && <Note tone="warning">{problem}</Note>}
-        <Note>Template baru dibuat nonaktif dengan tata letak bawaan. Sertifikat yang sudah terbit tidak berubah sampai template ini diaktifkan dan dipakai untuk penerbitan berikutnya.</Note>
+        <Note>Bila belum ada template aktif untuk jenis ini, template baru langsung aktif dengan tata letak bawaan. Bila sudah ada, template baru dibuat nonaktif. Sertifikat yang sudah terbit tidak berubah; template dipakai untuk penerbitan berikutnya.</Note>
       </div>
     </SidePanel>
   );
