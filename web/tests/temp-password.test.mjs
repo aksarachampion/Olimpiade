@@ -5,6 +5,7 @@ import { generateTempPassword } from "../src/lib/temp-password.ts";
 
 const baseForm = {
   name: "Peserta Uji",
+  gender: "MALE",
   email: "peserta.uji@example.com",
   address: "Jl. Contoh nomor 12, Jakarta",
   whatsappNumber: "081234567890",

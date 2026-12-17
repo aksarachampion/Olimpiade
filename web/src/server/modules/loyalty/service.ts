@@ -32,6 +32,21 @@ export async function awardPoints(
   return client.loyaltyTransaction.findUniqueOrThrow({ where: { idempotencyKey: input.idempotencyKey } });
 }
 
+export async function awardVerifiedMerchandisePurchase(
+ client: Tx,
+ input: { userId: string; packageCode: "PRIME" | "ELITE"; transactionId: string },
+) {
+ const points = input.packageCode === "PRIME" ? 5 : 3;
+ return awardPoints(client, {
+   userId: input.userId,
+   delta: points,
+   sourceType: input.packageCode === "PRIME" ? "MERCHANDISE_PRIME" : "MERCHANDISE_ELITE",
+   sourceRef: input.transactionId,
+   reason: `Pembelian merchandise Paket ${input.packageCode === "PRIME" ? "1 (Prime)" : "2 (Elite)"} berhasil tervalidasi.`,
+   idempotencyKey: `merchandise:${input.packageCode}:${input.transactionId}`,
+ });
+}
+
 export async function getBalance(userId: string) {
   const agg = await db.loyaltyTransaction.aggregate({ where: { userId }, _sum: { delta: true } });
   return agg._sum.delta ?? 0;

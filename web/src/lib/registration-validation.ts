@@ -30,6 +30,7 @@ export const passwordSchema = z.string().min(10, "Password minimal 10 karakter."
 export const registerSchema = z.object({
   name: personNameSchema,
   email: z.string().trim().toLowerCase().email("Format email tidak valid.").max(254),
+  gender: z.enum(["MALE", "FEMALE"], { error: "Pilih jenis kelamin." }),
   password: passwordSchema,
   confirmPassword: z.string(),
   address: z.string().trim().min(ADDRESS_MIN, "Alamat wajib diisi.").max(ADDRESS_MAX),

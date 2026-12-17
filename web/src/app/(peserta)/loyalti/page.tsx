@@ -40,11 +40,19 @@ export default async function LoyaltiPage() {
     getSetting("loyalty.points_per_exam"),
     getSetting("vip.initial_loyalty_points"),
   ]);
+  const [goldPoints, silverPoints, bronzePoints] = await Promise.all([
+    getSetting("loyalty.points_per_gold_medal"),
+    getSetting("loyalty.points_per_silver_medal"),
+    getSetting("loyalty.points_per_bronze_medal"),
+  ]);
 
   // Hanya cara perolehan poin yang benar-benar dicatat sistem, dengan besaran dari pengaturan.
   const waysToEarn = [
     ...(perExam > 0 ? [`Menyelesaikan ujian: +${formatNumber(perExam)} poin untuk setiap mapel`] : []),
     ...(vipInitial > 0 ? [`Pendaftaran VIP diaktifkan: +${formatNumber(vipInitial)} poin (sekali per akun)`] : []),
+    ...(goldPoints > 0 ? [`Medali emas: +${formatNumber(goldPoints)} poin`] : []),
+    ...(silverPoints > 0 ? [`Medali perak: +${formatNumber(silverPoints)} poin`] : []),
+    ...(bronzePoints > 0 ? [`Medali perunggu: +${formatNumber(bronzePoints)} poin`] : []),
     "Poin tambahan dari panitia untuk kegiatan tertentu akan tercatat di riwayat poin.",
   ];
 

@@ -47,6 +47,7 @@ export async function register(_prev: RegisterState, formData: FormData): Promis
           profile: {
             create: {
               fullName: data.name,
+              gender: data.gender,
               address: data.address,
               whatsappNumber: data.whatsappNumber,
               schoolName: data.schoolName,

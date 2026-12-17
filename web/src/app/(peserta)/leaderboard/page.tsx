@@ -10,6 +10,7 @@ import { leaderboardSchema, listPublicLeaderboard } from "@/server/modules/ranki
 import { getLoyaltyLeaderboard } from "@/server/modules/loyalty/leaderboard";
 import { getSetting } from "@/server/lib/settings";
 import { AutoSubmitForm } from "./auto-submit-form";
+import { VictoryCard } from "./victory-card";
 
 export const metadata: Metadata = { title: "Leaderboard" };
 
@@ -189,6 +190,18 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
 
   const filters = { ...requested, eventId, level, subjectId };
   const board = await listPublicLeaderboard(filters, actor?.id);
+  const [publishedConfigs, activePrizes] = await Promise.all([
+    db.leaderboardConfig.findMany({
+      where: { status: "PUBLISHED", OR: [{ competitionId: eventId }, { competitionId: null }] },
+      orderBy: { publishedAt: "desc" },
+      select: { id: true, name: true, description: true, rankingMode: true, participantCategory: true, columns: true, rankOrder: true, minLoyaltyPoints: true, minScorePoints: true },
+    }),
+    db.leaderboardPrize.findMany({
+      where: { status: "ACTIVE", OR: [{ competitionId: eventId }, { competitionId: null }] },
+      orderBy: [{ tier: "asc" }, { minimumParticipants: "desc" }],
+      include: { winnerUser: { select: { id: true, name: true, profile: { select: { fullName: true, schoolName: true } } } } },
+    }),
+  ]);
 
   const queryFor = (overrides: Record<string, string | number | undefined>) => {
     const params = new URLSearchParams();
@@ -210,6 +223,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
   const showPodium = !narrowed && filters.page === 1 && board.rows.length > 0;
   const podium = showPodium ? board.rows.slice(0, 3) : [];
   const pages = Math.max(1, Math.ceil(board.total / board.pageSize));
+  const visibleColumns = (publishedConfigs[0]?.columns as string[] | undefined) ?? ["NAME", "SCHOOL", "SCORE_POINTS"];
 
   return (
     <>
@@ -256,6 +270,35 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         </div>
       </AutoSubmitForm>
 
+      {publishedConfigs.length > 0 && (
+        <section aria-label="Konfigurasi leaderboard" className="grid gap-3 md:grid-cols-2">
+          {publishedConfigs.map((config) => (
+            <Card key={config.id} className="flex flex-col gap-1">
+              <b>{config.name}</b>
+              {config.description && <p className="text-sm text-ink-muted">{config.description}</p>}
+              <span className="text-xs text-ink-muted">{config.rankingMode === "SCORE" ? "Ranking poin skor" : "Ranking poin loyalti"} · {config.participantCategory === "VIP" ? "Peserta VIP" : config.participantCategory === "FREE" ? "Peserta Gratis" : "Semua peserta"}</span>
+            </Card>
+          ))}
+        </section>
+      )}
+
+      {activePrizes.length > 0 && (
+        <section aria-label="Hadiah utama" className="grid gap-3 md:grid-cols-3">
+          {activePrizes.map((prize) => (
+            <Card key={prize.id} className="flex flex-col gap-2">
+              {prize.imageKey && (
+                // eslint-disable-next-line @next/next/no-img-element -- gambar privat disajikan melalui route otorisasi
+                <img src={`/api/leaderboard-prizes/images?key=${encodeURIComponent(prize.imageKey)}`} alt={prize.name} className="aspect-video w-full rounded-2xl object-cover" />
+              )}
+              <b>{prize.name}</b>
+              {prize.description && <p className="text-sm text-ink-muted">{prize.description}</p>}
+              <span className="text-xs font-semibold text-brand-blue-deep">Hadiah Utama {prize.tier} · target {prize.minimumParticipants} peserta VIP</span>
+              {prize.winnerUser && <span className="text-sm font-semibold">Pemenang: {prize.winnerUser.profile?.fullName ?? prize.winnerUser.name}</span>}
+            </Card>
+          ))}
+        </section>
+      )}
+
       {podium.length > 0 && (
         <section aria-label="Podium" className="grid gap-4 md:grid-cols-3">
           {podium.map((row, index) => (
@@ -274,6 +317,15 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         </section>
       )}
 
+      {board.rows.some((row) => row.isMe) && (() => {
+        const mine = board.rows.find((row) => row.isMe)!;
+        return (
+          <section aria-label="Kartu pencapaian" className="grid md:grid-cols-[300px_1fr]">
+            <VictoryCard victory={{ name: mine.name, school: mine.school, subject: mine.subject, medalLabel: mine.medalLabel, rank: mine.rank }} />
+          </section>
+        );
+      })()}
+
       {board.rows.length === 0 ? (
         // Di luar tabel: tabel min-w-[720px] membuat teks kosong terpotong di layar HP.
         <Card className="px-4 py-8 text-center text-sm text-ink-muted">Tidak ada peserta yang cocok dengan filter ini.</Card>
@@ -283,22 +335,28 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
           <thead className="bg-canvas text-xs text-ink-muted">
             <tr>
               <th className="px-4 py-3 font-semibold">Peringkat</th>
-              <th className="px-4 py-3 font-semibold">Nama lengkap</th>
-              <th className="px-4 py-3 font-semibold">Asal sekolah/universitas</th>
+              {visibleColumns.includes("NAME") && <th className="px-4 py-3 font-semibold">Nama lengkap</th>}
+              {visibleColumns.includes("SCHOOL") && <th className="px-4 py-3 font-semibold">Asal sekolah/universitas</th>}
+              {visibleColumns.includes("GENDER") && <th className="px-4 py-3 font-semibold">Gender</th>}
+              {visibleColumns.includes("LOYALTY_POINTS") && <th className="px-4 py-3 font-semibold">Poin loyalti</th>}
+              {visibleColumns.includes("SCORE_POINTS") && <th className="px-4 py-3 font-semibold">Poin skor</th>}
+              {(visibleColumns.includes("VIP_STATUS") || visibleColumns.includes("FREE_STATUS")) && <th className="px-4 py-3 font-semibold">Status</th>}
               <th className="px-4 py-3 font-semibold">Mapel</th>
               <th className="px-4 py-3 font-semibold">Predikat</th>
-              <th className="px-4 py-3 font-semibold">Nilai</th>
             </tr>
           </thead>
           <tbody>
             {board.rows.map((row, index) => (
               <tr key={`${row.rank}-${row.name}-${index}`} className={row.isMe ? "bg-brand-blue-tint font-semibold" : "border-t border-line"}>
                 <td className="px-4 py-3 tabular">{row.rank}{row.isTied ? " (sama)" : ""}</td>
-                <td className="px-4 py-3">{row.name}{row.isMe ? " (kamu)" : ""}</td>
-                <td className="px-4 py-3 text-ink-muted">{row.school}</td>
+                {visibleColumns.includes("NAME") && <td className="px-4 py-3">{row.name}{row.isMe ? " (kamu)" : ""}</td>}
+                {visibleColumns.includes("SCHOOL") && <td className="px-4 py-3 text-ink-muted">{row.school}</td>}
+                {visibleColumns.includes("GENDER") && <td className="px-4 py-3">{row.gender === "MALE" ? "Laki-laki" : row.gender === "FEMALE" ? "Perempuan" : "-"}</td>}
+                {visibleColumns.includes("LOYALTY_POINTS") && <td className="px-4 py-3 font-bold">{row.loyaltyPoints}</td>}
+                {visibleColumns.includes("SCORE_POINTS") && <td className="px-4 py-3 font-bold">{row.nilai}</td>}
+                {(visibleColumns.includes("VIP_STATUS") || visibleColumns.includes("FREE_STATUS")) && <td className="px-4 py-3">{visibleColumns.includes(row.registrationType === "VIP" ? "VIP_STATUS" : "FREE_STATUS") ? (row.registrationType === "VIP" ? "VIP" : "Gratis") : "-"}</td>}
                 <td className="px-4 py-3">{row.subject}</td>
                 <td className="px-4 py-3"><span className={`rounded-full px-3 py-1 text-xs font-bold ${MEDAL_TONE[row.medal]}`}>{row.predikat}</span></td>
-                <td className="px-4 py-3 font-bold">{row.nilai}</td>
               </tr>
             ))}
           </tbody>

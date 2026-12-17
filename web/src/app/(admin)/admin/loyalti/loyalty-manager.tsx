@@ -60,6 +60,9 @@ const SOURCE_LABEL: Record<string, string> = {
   REVERSAL: "Pembatalan",
   EXAM_COMPLETED: "Menyelesaikan ujian",
   VIP_REGISTRATION: "Aktivasi VIP",
+  RANKING_MEDAL: "Bonus medali",
+  MERCHANDISE_PRIME: "Pembelian Merchandise Prime",
+  MERCHANDISE_ELITE: "Pembelian Merchandise Elite",
 };
 const fmtPts = (n: number) => n.toLocaleString("id-ID");
 const signed = (n: number) => (n > 0 ? `+${fmtPts(n)}` : fmtPts(n));

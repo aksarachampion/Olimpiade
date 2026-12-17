@@ -6,13 +6,14 @@ import { AppError } from "@/server/lib/errors";
 import { writeAudit } from "@/server/lib/audit";
 import type { MailMessage } from "@/server/lib/mailer";
 import { passwordSchema } from "@/lib/registration-validation";
+import { getSetting } from "@/server/lib/settings";
+import { buildPasswordResetEmail } from "@/lib/password-reset-template";
 import { hashPassword } from "./password";
 
 /** Lupa password mandiri: kode 6 digit dikirim ke email akun. */
 export const RESET_CODE_TTL_MINUTES = 15;
 export const RESET_RESEND_SECONDS = 60;
 const MAX_CODES_PER_HOUR = 5;
-const MAX_ATTEMPTS = 5;
 
 const emailSchema = z.string().trim().toLowerCase().email("Format email tidak valid.").max(254);
 
@@ -41,58 +42,40 @@ export async function requestPasswordReset(raw: unknown): Promise<MailMessage | 
   if (!user || user.status !== "ACTIVE" || user.anonymizedAt) return null;
 
   const now = Date.now();
-  const recent = await db.authToken.findMany({
-    where: { userId: user.id, type: "PASSWORD_RESET", createdAt: { gte: new Date(now - 60 * 60 * 1000) } },
-    select: { createdAt: true },
-    orderBy: { createdAt: "desc" },
-  });
-  if (recent.length >= MAX_CODES_PER_HOUR) return null;
-  if (recent[0] && now - recent[0].createdAt.getTime() < RESET_RESEND_SECONDS * 1000) return null;
+  const ttlMinutes = await getSetting("auth.otp_ttl_minutes");
+  let mail: MailMessage | null = null;
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`password-reset:${user.id}`}))`;
+    const recent = await tx.authToken.findMany({
+      where: { userId: user.id, type: "PASSWORD_RESET", createdAt: { gte: new Date(now - 60 * 60 * 1000) } },
+      select: { createdAt: true },
+      orderBy: { createdAt: "desc" },
+    });
+    if (recent.length >= MAX_CODES_PER_HOUR) return;
+    if (recent[0] && now - recent[0].createdAt.getTime() < RESET_RESEND_SECONDS * 1000) return;
 
-  const tokenId = randomUUID();
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-  await db.$transaction([
-    // Hanya kode terbaru yang berlaku.
-    db.authToken.updateMany({ where: { userId: user.id, type: "PASSWORD_RESET", usedAt: null }, data: { usedAt: new Date() } }),
-    db.authToken.create({
+    const tokenId = randomUUID();
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    await tx.authToken.updateMany({ where: { userId: user.id, type: "PASSWORD_RESET", usedAt: null }, data: { usedAt: new Date() } });
+    await tx.authToken.create({
       data: {
         id: tokenId,
         userId: user.id,
         type: "PASSWORD_RESET",
         tokenHash: hashCode(tokenId, code),
-        expiresAt: new Date(now + RESET_CODE_TTL_MINUTES * 60 * 1000),
+        expiresAt: new Date(now + ttlMinutes * 60 * 1000),
       },
-    }),
-  ]);
+    });
 
-  const greeting = `Halo ${user.name},`;
-  const text = [
-    greeting,
-    "",
-    "Kami menerima permintaan untuk mengatur ulang password akun Aksara Champion Anda.",
-    `Kode verifikasi Anda: ${code}`,
-    "",
-    `Kode berlaku ${RESET_CODE_TTL_MINUTES} menit dan hanya bisa dipakai sekali. Jangan berikan kode ini kepada siapa pun, termasuk panitia.`,
-    "Jika Anda tidak meminta reset password, abaikan email ini; password Anda tidak berubah.",
-    "",
-    "Salam,",
-    "Panitia Aksara Champion",
-  ].join("\n");
-  const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;color:#14183a">
-  <h2 style="color:#2f3fd9;margin:0 0 16px">Aksara Champion</h2>
-  <p>${escapeHtml(greeting)}</p>
-  <p>Kami menerima permintaan untuk mengatur ulang password akun Aksara Champion Anda. Masukkan kode berikut di halaman login:</p>
-  <p style="font-size:32px;font-weight:bold;letter-spacing:8px;background:#eef0ff;border-radius:12px;padding:16px;text-align:center;margin:20px 0">${code}</p>
-  <p style="font-size:14px;color:#5b6075">Kode berlaku ${RESET_CODE_TTL_MINUTES} menit dan hanya bisa dipakai sekali. Jangan berikan kode ini kepada siapa pun, termasuk panitia.</p>
-  <p style="font-size:14px;color:#5b6075">Jika Anda tidak meminta reset password, abaikan email ini; password Anda tidak berubah.</p>
-  <p>Salam,<br>Panitia Aksara Champion</p>
-</div>`;
-  return { to: user.email, subject: `Kode reset password Aksara Champion: ${code}`, text, html };
+    mail = buildPasswordResetEmail(user.name, user.email, code, ttlMinutes);
+  });
+  return mail;
 }
 
 /** Cocokkan kode lalu ganti password; semua sesi lama diputus. */
 export async function confirmPasswordReset(raw: unknown) {
   const input = confirmSchema.parse(raw);
+  const maxAttempts = await getSetting("auth.otp_max_attempts");
   const invalid = new AppError("VALIDATION", "Kode salah atau sudah kedaluwarsa. Minta kode baru bila perlu.", { code: "Kode salah atau sudah kedaluwarsa." });
 
   const user = await db.user.findUnique({ where: { email: input.email }, select: { id: true, status: true, anonymizedAt: true } });
@@ -103,7 +86,7 @@ export async function confirmPasswordReset(raw: unknown) {
     orderBy: { createdAt: "desc" },
   });
   if (!token) throw invalid;
-  if (token.attempts >= MAX_ATTEMPTS) {
+  if (token.attempts >= maxAttempts) {
     throw new AppError("VALIDATION", "Terlalu banyak percobaan. Minta kode baru.", { code: "Terlalu banyak percobaan. Minta kode baru." });
   }
 
@@ -130,8 +113,4 @@ export async function confirmPasswordReset(raw: unknown) {
     });
   });
   return { email: input.email };
-}
-
-function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }

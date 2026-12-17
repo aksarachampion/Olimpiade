@@ -19,6 +19,10 @@ const schema = z
     PAYMENT_SERVER_KEY: z.string().optional(),
     /** Token untuk memanggil endpoint job terjadwal (/api/jobs/*). */
     CRON_SECRET: z.string().min(16).optional(),
+    /** API server-side Resend untuk email OTP. */
+    RESEND_API_KEY: z.string().min(1).optional(),
+    /** Sender email/identity yang digunakan Resend, mis. Aksara Champion <noreply@domain.id>. */
+    RESEND_FROM_EMAIL: z.string().min(3).optional(),
   })
   .refine((v) => v.NODE_ENV !== "production" || v.PAYMENT_PROVIDER !== "MOCK", {
     message: "PAYMENT_PROVIDER=MOCK tidak boleh dipakai di produksi",
