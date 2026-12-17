@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { login, type LoginState } from "@/server/auth/actions";
 import { Icon } from "@/components/ui/icon";
 import { getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
@@ -115,8 +116,15 @@ export function LoginForm() {
   );
 }
 
-type ForgotStep = "email" | "code" | "done";
-type ApiError = { error?: { message?: string; fields?: Record<string, string> } };
+type ForgotStep = "email" | "code" | "password" | "done";
+type ApiError = { error?: { message?: string; fields?: Record<string, string> }; retryAfterSeconds?: number };
+
+class ApiRequestError extends Error {
+  constructor(message: string, readonly fields?: Record<string, string>) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
 
 const inputClass =
   "h-12 rounded-xl border border-line bg-surface px-3.5 text-[15px] font-normal outline-none focus:border-brand-blue";
@@ -128,7 +136,9 @@ function ForgotPasswordDialog({
 }) {
   const [step, setStep] = useState<ForgotStep>("email");
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState<string[]>(Array.from({ length: 6 }, () => ""));
+  const codeInputsRef = useRef<Array<HTMLInputElement | null>>([]);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -136,7 +146,18 @@ function ForgotPasswordDialog({
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [resendIn, setResendIn] = useState(0);
-  const [ttlMinutes, setTtlMinutes] = useState(15);
+  const [ttlMinutes, setTtlMinutes] = useState(10);
+  const reduceMotion = useReducedMotion();
+  const passwordRequirements = [
+    { label: "Minimal 10 karakter", met: password.length >= 10 },
+    { label: "Maksimal 128 karakter", met: password.length <= 128 },
+    { label: "Mengandung huruf besar", met: /[A-Z]/.test(password) },
+    { label: "Mengandung huruf kecil", met: /[a-z]/.test(password) },
+    { label: "Mengandung angka", met: /[0-9]/.test(password) },
+  ];
+  const passwordIsValid = passwordRequirements.every((requirement) => requirement.met);
+  const passwordsMatch = confirmPassword.length > 0 && password === confirmPassword;
+  const codeIsComplete = code.every(Boolean);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -144,12 +165,21 @@ function ForgotPasswordDialog({
     return () => window.clearTimeout(t);
   }, [resendIn]);
 
+  useEffect(() => {
+    if (step === "code") codeInputsRef.current[0]?.focus();
+    if (step === "password") passwordInputRef.current?.focus();
+  }, [step]);
+
   const post = async (url: string, body: unknown) => {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await readJson<ApiError & { resendSeconds?: number; ttlMinutes?: number }>(response);
     if (!response.ok) {
       setFieldErrors(data.error?.fields ?? {});
-      throw new Error(data.error?.message ?? "Permintaan gagal. Coba lagi.");
+      if (response.status === 429) {
+        const retryAfter = Number(data.retryAfterSeconds ?? response.headers.get("Retry-After"));
+        if (Number.isFinite(retryAfter) && retryAfter > 0) setResendIn(retryAfter);
+      }
+      throw new ApiRequestError(data.error?.message ?? "Permintaan gagal. Coba lagi.", data.error?.fields);
     }
     setFieldErrors({});
     return data;
@@ -161,8 +191,24 @@ function ForgotPasswordDialog({
     try {
       const data = await post("/api/auth/forgot-password", { email });
       setStep("code");
+      setCode(Array.from({ length: 6 }, () => ""));
       setResendIn(data.resendSeconds ?? 60);
-        setTtlMinutes(Number(data.ttlMinutes) || 15);
+      setTtlMinutes(Number(data.ttlMinutes) || 10);
+      setPassword("");
+      setConfirmPassword("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Permintaan gagal.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyCode = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await post("/api/auth/reset-password", { action: "verify", email, code: code.join("") });
+      setStep("password");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Permintaan gagal.");
     } finally {
@@ -174,11 +220,12 @@ function ForgotPasswordDialog({
     setBusy(true);
     setError("");
     try {
-      await post("/api/auth/reset-password", { email, code, password, confirmPassword });
+      await post("/api/auth/reset-password", { email, code: code.join(""), password, confirmPassword });
       setStep("done");
       const loginEmail = document.getElementById("email") as HTMLInputElement | null;
       if (loginEmail) loginEmail.value = email.trim().toLowerCase();
     } catch (e) {
+      if (e instanceof ApiRequestError && e.fields?.code) setStep("code");
       setError(e instanceof Error ? e.message : "Permintaan gagal.");
     } finally {
       setBusy(false);
@@ -189,11 +236,24 @@ function ForgotPasswordDialog({
     dialogRef.current?.close();
     if (step === "done") {
       setStep("email");
-      setCode("");
+      setEmail("");
+      setCode(Array.from({ length: 6 }, () => ""));
       setPassword("");
       setConfirmPassword("");
-      document.getElementById("password")?.focus();
+      setError("");
+      setFieldErrors({});
+      window.setTimeout(() => document.getElementById("email")?.focus(), 0);
     }
+  };
+
+  const startOverWithEmail = () => {
+    setStep("email");
+    setCode(Array.from({ length: 6 }, () => ""));
+    setPassword("");
+    setConfirmPassword("");
+    setResendIn(0);
+    setError("");
+    setFieldErrors({});
   };
 
   const whatsappHref = getAdminWhatsAppHref(
@@ -212,8 +272,10 @@ function ForgotPasswordDialog({
             <h3 id="lupa-judul" className="text-lg font-semibold">
               {step === "done" ? "Password berhasil diganti" : "Atur ulang password"}
             </h3>
-            {step !== "done" && (
-              <p className="text-xs font-semibold text-ink-muted">Langkah {step === "email" ? 1 : 2} dari 2</p>
+            {(step === "code" || step === "password") && (
+              <p className="text-xs font-semibold text-ink-muted">
+                Tahap {step === "code" ? 1 : 2} dari 2 · {step === "code" ? "Verifikasi kode" : "Password baru"}
+              </p>
             )}
           </div>
           <button
@@ -226,159 +288,262 @@ function ForgotPasswordDialog({
           </button>
         </div>
 
-        {step === "email" && (
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void requestCode();
-            }}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={step}
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{ duration: reduceMotion ? 0.01 : 0.18 }}
           >
-            <p className="text-sm text-ink-muted">
-              Masukkan email akun Anda. Kami akan mengirim <strong className="text-ink">kode verifikasi 6 angka</strong> ke email tersebut untuk membuat password baru.
-            </p>
-            <label className="flex flex-col gap-2 text-sm font-bold">
-              Email akun
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@email.com"
-                autoComplete="email"
-                inputMode="email"
-                className={inputClass}
-              />
-              {fieldErrors.email && <span className="text-[13px] font-semibold text-danger">{fieldErrors.email}</span>}
-            </label>
-            {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-bold text-white disabled:opacity-60"
-            >
-              <Icon name="mail" size={18} />
-              {busy ? "Mengirim…" : "Kirim kode ke email"}
-            </button>
-          </form>
-        )}
+            {step === "email" && (
+              <form
+                className="flex flex-col gap-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void requestCode();
+                }}
+              >
+                <p className="text-sm text-ink-muted">
+                  Masukkan email akun Anda. Kami akan mengirim <strong className="text-ink">kode verifikasi 6 angka</strong> ke email tersebut untuk membuat password baru.
+                </p>
+                <label className="flex flex-col gap-2 text-sm font-bold">
+                  Email akun
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      setFieldErrors((current) => ({ ...current, email: "" }));
+                    }}
+                    placeholder="nama@email.com"
+                    autoComplete="email"
+                    inputMode="email"
+                    className={inputClass}
+                  />
+                  {fieldErrors.email && <span className="text-[13px] font-semibold text-danger">{fieldErrors.email}</span>}
+                </label>
+                {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
+                <button
+                  type="submit"
+                  disabled={busy || resendIn > 0}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-bold text-white disabled:opacity-60"
+                >
+                  <Icon name="mail" size={18} />
+                  {busy ? "Mengirim…" : resendIn > 0 ? `Coba lagi (${resendIn} dtk)` : "Kirim kode ke email"}
+                </button>
+              </form>
+            )}
 
-        {step === "code" && (
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void confirm();
-            }}
-          >
-            <p className="rounded-2xl bg-brand-blue-soft p-3.5 text-sm text-brand-blue-deep">
-              Jika <strong>{email.trim().toLowerCase()}</strong> terdaftar, kode sudah dikirim ke email tersebut. Cek juga folder <strong>Spam</strong> atau <strong>Promosi</strong>. Kode berlaku {ttlMinutes} menit.
-            </p>
-            <label className="flex flex-col gap-2 text-sm font-bold">
-              Kode verifikasi
-              <input
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="6 angka"
-                autoComplete="one-time-code"
-                inputMode="numeric"
-                pattern="\d{6}"
-                className={`${inputClass} text-center text-xl font-bold tracking-[0.5em]`}
-              />
-              {fieldErrors.code && <span className="text-[13px] font-semibold text-danger">{fieldErrors.code}</span>}
-            </label>
-            <label className="flex flex-col gap-2 text-sm font-bold">
-              Password baru
-              <div className="relative">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="new-password"
-                  className={`${inputClass} w-full pr-12`}
-                />
+            {step === "code" && (
+              <form
+                className="flex flex-col gap-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void verifyCode();
+                }}
+              >
+                <p className="rounded-2xl bg-brand-blue-soft p-3.5 text-sm text-brand-blue-deep">
+                  Jika <strong>{email.trim().toLowerCase()}</strong> terdaftar, kode sudah dikirim ke email tersebut. Cek juga folder <strong>Spam</strong> atau <strong>Promosi</strong>. Kode berlaku {ttlMinutes} menit.
+                </p>
+                <div className="flex flex-col gap-2 text-sm font-bold">
+                  <span>Kode verifikasi</span>
+                  <div role="group" aria-label="Kode verifikasi, enam digit" className="flex justify-between gap-2">
+                    {code.map((digit, index) => (
+                      <input
+                        key={index}
+                        ref={(element) => { codeInputsRef.current[index] = element; }}
+                        required
+                        aria-label={`Digit ${index + 1} dari 6`}
+                        value={digit}
+                        onChange={(event) => {
+                          const entered = event.currentTarget.value.replace(/\D/g, "");
+                          setError("");
+                          setFieldErrors((current) => ({ ...current, code: "" }));
+                          if (entered.length > 1) {
+                            const digits = entered.slice(0, 6);
+                            setCode(Array.from({ length: 6 }, (_, position) => digits[position] ?? ""));
+                            codeInputsRef.current[Math.min(digits.length, 5)]?.focus();
+                            return;
+                          }
+                          const nextDigit = entered.slice(-1);
+                          setCode((current) => current.map((value, position) => position === index ? nextDigit : value));
+                          if (nextDigit) codeInputsRef.current[Math.min(index + 1, 5)]?.focus();
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Backspace" && !digit && index > 0) codeInputsRef.current[index - 1]?.focus();
+                          if (event.key === "ArrowLeft" && index > 0) codeInputsRef.current[index - 1]?.focus();
+                          if (event.key === "ArrowRight" && index < 5) codeInputsRef.current[index + 1]?.focus();
+                        }}
+                        onPaste={(event) => {
+                          const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+                          if (!pasted) return;
+                          event.preventDefault();
+                          setError("");
+                          setFieldErrors((current) => ({ ...current, code: "" }));
+                          setCode(Array.from({ length: 6 }, (_, position) => pasted[position] ?? ""));
+                          codeInputsRef.current[Math.min(pasted.length, 5)]?.focus();
+                        }}
+                        type="text"
+                        maxLength={1}
+                        autoComplete={index === 0 ? "one-time-code" : "off"}
+                        inputMode="numeric"
+                        pattern="\d"
+                        className={`${inputClass} h-12 min-w-0 flex-1 px-1 text-center text-xl font-bold`}
+                      />
+                    ))}
+                  </div>
+                  {fieldErrors.code && <span className="text-[13px] font-semibold text-danger">{fieldErrors.code}</span>}
+                </div>
+                {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
+                <button
+                  type="submit"
+                  disabled={busy || !codeIsComplete}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-bold text-white disabled:opacity-60"
+                >
+                  <Icon name="check" size={18} />
+                  {busy ? "Memverifikasi…" : "Verifikasi Kode"}
+                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                  <button
+                    type="button"
+                    onClick={startOverWithEmail}
+                    className="font-semibold text-ink-muted hover:text-ink"
+                  >
+                    Ganti email
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || resendIn > 0}
+                    onClick={() => void requestCode()}
+                    className="font-semibold text-brand-blue disabled:text-ink-muted"
+                  >
+                    {resendIn > 0 ? `Kirim ulang kode (${resendIn} dtk)` : "Kirim ulang kode"}
+                  </button>
+                </div>
+                {whatsappHref && (
+                  <p className="text-xs text-ink-muted">
+                    Tidak menerima email?{" "}
+                    <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-blue hover:underline">
+                      Hubungi panitia via WhatsApp
+                    </a>
+                  </p>
+                )}
+              </form>
+            )}
+
+            {step === "password" && (
+              <form
+                className="flex flex-col gap-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void confirm();
+                }}
+              >
+                <p role="status" className="rounded-2xl bg-success-soft p-3.5 text-sm text-success">
+                  Kode berhasil diverifikasi. Buat password baru untuk akun <strong>{email.trim().toLowerCase()}</strong>.
+                </p>
+                <label className="flex flex-col gap-2 text-sm font-bold">
+                  Password baru
+                  <div className="relative">
+                    <input
+                      ref={passwordInputRef}
+                      type={showPassword ? "text" : "password"}
+                      required
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        setError("");
+                        setFieldErrors((current) => ({ ...current, password: "" }));
+                      }}
+                      autoComplete="new-password"
+                      aria-invalid={!!fieldErrors.password}
+                      className={`${inputClass} w-full pr-12`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? "Sembunyikan password" : "Tampilkan password"}
+                      className="absolute inset-y-0 right-1 flex w-10 items-center justify-center text-ink-muted"
+                    >
+                      <Icon name={showPassword ? "eyeOff" : "eye"} size={18} />
+                    </button>
+                  </div>
+                  {fieldErrors.password && <span className="text-[13px] font-semibold text-danger">{fieldErrors.password}</span>}
+                </label>
+                <ul aria-label="Persyaratan password" className="grid gap-1 text-xs">
+                  {passwordRequirements.map((requirement) => (
+                    <li key={requirement.label} className={`flex items-center gap-2 ${requirement.met ? "text-success" : "text-ink-muted"}`}>
+                      <span className={`flex size-4 items-center justify-center rounded-full ${requirement.met ? "bg-success-soft" : "border border-line"}`}>
+                        {requirement.met && <Icon name="check" size={12} />}
+                      </span>
+                      {requirement.label}
+                    </li>
+                  ))}
+                </ul>
+                <label className="flex flex-col gap-2 text-sm font-bold">
+                  Konfirmasi password baru
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      setError("");
+                      setFieldErrors((current) => ({ ...current, confirmPassword: "" }));
+                    }}
+                    autoComplete="new-password"
+                    aria-invalid={!!fieldErrors.confirmPassword || (!!confirmPassword && !passwordsMatch)}
+                    className={inputClass}
+                  />
+                  {confirmPassword && (
+                    <span className={`text-xs font-semibold ${passwordsMatch ? "text-success" : "text-danger"}`}>
+                      {passwordsMatch ? "Password cocok." : "Password belum cocok."}
+                    </span>
+                  )}
+                  {fieldErrors.confirmPassword && <span className="text-[13px] font-semibold text-danger">{fieldErrors.confirmPassword}</span>}
+                </label>
+                {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
+                <button
+                  type="submit"
+                  disabled={busy || !passwordIsValid || !passwordsMatch}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-bold text-white disabled:opacity-60"
+                >
+                  <Icon name="lock" size={18} />
+                  {busy ? "Menyimpan…" : "Simpan Password Baru"}
+                </button>
                 <button
                   type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "Sembunyikan password" : "Tampilkan password"}
-                  className="absolute inset-y-0 right-1 flex w-10 items-center justify-center text-ink-muted"
+                  onClick={() => {
+                    setStep("code");
+                    setError("");
+                    setFieldErrors({});
+                  }}
+                  className="min-h-10 text-sm font-semibold text-brand-blue hover:underline"
                 >
-                  <Icon name="eye" size={18} />
+                  Kembali ke verifikasi kode
+                </button>
+              </form>
+            )}
+
+            {step === "done" && (
+              <div className="flex flex-col gap-4">
+                <p className="flex items-start gap-3 rounded-2xl bg-success-soft p-3.5 text-sm text-success">
+                  <Icon name="check" size={18} className="mt-0.5 flex-none" />
+                  Password akun Anda sudah diganti dan semua perangkat lain otomatis keluar. Silakan masuk dengan password baru.
+                </p>
+                <button
+                  type="button"
+                  onClick={close}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-bold text-white"
+                >
+                  Masuk sekarang
                 </button>
               </div>
-              <span className="text-xs font-normal text-ink-muted">Minimal 10 karakter, ada huruf besar, huruf kecil, dan angka.</span>
-              {fieldErrors.password && <span className="text-[13px] font-semibold text-danger">{fieldErrors.password}</span>}
-            </label>
-            <label className="flex flex-col gap-2 text-sm font-bold">
-              Ulangi password baru
-              <input
-                type={showPassword ? "text" : "password"}
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                autoComplete="new-password"
-                className={inputClass}
-              />
-              {fieldErrors.confirmPassword && <span className="text-[13px] font-semibold text-danger">{fieldErrors.confirmPassword}</span>}
-            </label>
-            {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
-            <button
-              type="submit"
-              disabled={busy || code.length !== 6}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-bold text-white disabled:opacity-60"
-            >
-              <Icon name="lock" size={18} />
-              {busy ? "Menyimpan…" : "Simpan password baru"}
-            </button>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-              <button
-                type="button"
-                onClick={() => {
-                  setStep("email");
-                  setError("");
-                  setFieldErrors({});
-                }}
-                className="font-semibold text-ink-muted hover:text-ink"
-              >
-                Ganti email
-              </button>
-              <button
-                type="button"
-                disabled={busy || resendIn > 0}
-                onClick={() => void requestCode()}
-                className="font-semibold text-brand-blue disabled:text-ink-muted"
-              >
-                {resendIn > 0 ? `Kirim ulang kode (${resendIn} dtk)` : "Kirim ulang kode"}
-              </button>
-            </div>
-            {whatsappHref && (
-              <p className="text-xs text-ink-muted">
-                Tidak menerima email?{" "}
-                <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-blue hover:underline">
-                  Hubungi panitia via WhatsApp
-                </a>
-              </p>
             )}
-          </form>
-        )}
-
-        {step === "done" && (
-          <div className="flex flex-col gap-4">
-            <p className="flex items-start gap-3 rounded-2xl bg-success-soft p-3.5 text-sm text-success">
-              <Icon name="check" size={18} className="mt-0.5 flex-none" />
-              Password akun Anda sudah diganti dan semua perangkat lain otomatis keluar. Silakan masuk dengan password baru.
-            </p>
-            <button
-              type="button"
-              onClick={close}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy text-sm font-bold text-white"
-            >
-              Masuk sekarang
-            </button>
-          </div>
-        )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     </dialog>
   );

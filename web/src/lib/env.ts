@@ -19,9 +19,14 @@ const schema = z
     PAYMENT_SERVER_KEY: z.string().optional(),
     /** Token untuk memanggil endpoint job terjadwal (/api/jobs/*). */
     CRON_SECRET: z.string().min(16).optional(),
-    /** API server-side Resend untuk email OTP. */
+    SMTP_HOST: z.string().min(1).default("smtp.gmail.com"),
+    SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(465),
+    SMTP_SECURE: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
+    SMTP_USER: z.union([z.string().email(), z.literal("")]).optional(),
+    SMTP_PASS: z.string().optional(),
+    MAIL_FROM: z.union([z.string().min(3), z.literal("")]).optional(),
+    /** Resend remains available for non-OTP email jobs such as exam reminders. */
     RESEND_API_KEY: z.string().min(1).optional(),
-    /** Sender email/identity yang digunakan Resend, mis. Aksara Champion <noreply@domain.id>. */
     RESEND_FROM_EMAIL: z.string().min(3).optional(),
   })
   .refine((v) => v.NODE_ENV !== "production" || v.PAYMENT_PROVIDER !== "MOCK", {

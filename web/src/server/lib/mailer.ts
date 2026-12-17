@@ -1,73 +1,143 @@
 import "server-only";
 import nodemailer, { type Transporter } from "nodemailer";
 import { Resend } from "resend";
+import { env } from "@/lib/env";
 
-/**
- * Pengirim email sistem (SMTP). Default ke Gmail:
- *   SMTP_USER=aksarachampion@gmail.com
- *   SMTP_PASS=<App Password Google, 16 huruf>
- * Opsional: SMTP_HOST (smtp.gmail.com), SMTP_PORT (465), MAIL_FROM.
- *
- * Bila SMTP belum diatur: di lokal isi email dicetak ke log server
- * (agar alur tetap bisa dites); di produksi pengiriman dianggap gagal.
- */
 export type MailMessage = { to: string; subject: string; text: string; html?: string };
+export type MailDeliveryDiagnostic = {
+  provider: "resend" | "smtp" | "none";
+  name?: string;
+  statusCode?: number | null;
+  code?: string;
+  message: string;
+};
+export type MailDeliveryResult =
+  | { delivered: true }
+  | { delivered: false; diagnostic: MailDeliveryDiagnostic };
 
 let transporter: Transporter | null = null;
 
-export function isMailConfigured() {
-  return !!(process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS));
-}
-
-function getTransporter() {
-  if (transporter) return transporter;
-  const port = Number(process.env.SMTP_PORT ?? 465);
-  transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST ?? "smtp.gmail.com",
-    port,
-    secure: port === 465,
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-  });
-  return transporter;
-}
-
-export async function sendMail(message: MailMessage): Promise<{ delivered: boolean }> {
-  if (process.env.RESEND_API_KEY) {
-    try {
-      const resend = new Resend(process.env.RESEND_API_KEY);
-      const from = process.env.RESEND_FROM_EMAIL ?? process.env.MAIL_FROM ?? "Aksara Champion <onboarding@resend.dev>";
-      const result = await resend.emails.send({
-        from,
-        to: [message.to],
-        subject: message.subject,
-        text: message.text,
-        ...(message.html ? { html: message.html } : {}),
-      });
-      if (result.error) {
-        console.error("[mail:resend] pengiriman email gagal", { name: result.error.name });
-        return { delivered: false };
-      }
-      return { delivered: true };
-    } catch (error) {
-      console.error("[mail:resend] pengiriman email gagal", error instanceof Error ? { name: error.name } : {});
-      return { delivered: false };
+function safeDiagnostic(value: string) {
+  let message = value;
+  for (const secret of [env.SMTP_PASS, env.RESEND_API_KEY]) {
+    if (!secret) continue;
+    for (const candidate of [secret, secret.replace(/\s+/g, "")]) {
+      if (candidate.length >= 8) message = message.split(candidate).join("[redacted]");
     }
   }
+  return message
+    .replace(/\b\d{6}\b/g, "[redacted]")
+    .replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, "[email]");
+}
 
-  if (!isMailConfigured()) {
-    if (process.env.NODE_ENV !== "production") {
-      console.info("[mail:dev] Penyedia email belum diatur.", { to: message.to, subject: message.subject });
-      return { delivered: false };
-    }
-    console.error("[mail] SMTP_USER/SMTP_PASS belum diatur; email tidak terkirim.");
-    return { delivered: false };
+function smtpTransport() {
+  const user = env.SMTP_USER?.trim();
+  const pass = env.SMTP_PASS?.replace(/\s+/g, "");
+  if (!user || !pass) return null;
+
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: env.SMTP_HOST,
+      port: env.SMTP_PORT,
+      secure: env.SMTP_SECURE,
+      auth: { user, pass },
+      connectionTimeout: 15_000,
+      greetingTimeout: 15_000,
+      socketTimeout: 30_000,
+    });
   }
-  const from = process.env.MAIL_FROM ?? `Aksara Champion <${process.env.SMTP_USER}>`;
+
+  return {
+    transporter,
+    from: env.MAIL_FROM?.trim() || `Aksara Champion <${user}>`,
+  };
+}
+
+function smtpFailure(error: unknown): MailDeliveryDiagnostic {
+  const value = typeof error === "object" && error !== null ? error : {};
+  const get = (key: string) => key in value ? String((value as Record<string, unknown>)[key]).slice(0, 100) : undefined;
+  const rawCode = get("code");
+  const rawStatus = get("responseCode");
+  const parsedStatus = rawStatus ? Number(rawStatus) : undefined;
+  return {
+    provider: "smtp",
+    name: error instanceof Error ? safeDiagnostic(error.name) : "UnknownError",
+    code: rawCode ? safeDiagnostic(rawCode) : undefined,
+    statusCode: parsedStatus && Number.isFinite(parsedStatus) ? parsedStatus : undefined,
+    message: error instanceof Error ? safeDiagnostic(error.message) : "Pengiriman gagal tanpa detail error.",
+  };
+}
+
+async function sendSmtpMail(message: MailMessage): Promise<MailDeliveryResult> {
+  const smtp = smtpTransport();
+  if (!smtp) {
+    const diagnostic = {
+      provider: "none" as const,
+      name: "SMTPNotConfigured",
+      message: "SMTP_USER atau SMTP_PASS belum diatur.",
+    };
+    console.error("[mail:smtp] konfigurasi Gmail belum lengkap", diagnostic);
+    return { delivered: false, diagnostic };
+  }
+
   try {
-    await getTransporter().sendMail({ from, ...message });
+    const result = await smtp.transporter.sendMail({ from: smtp.from, ...message });
+    if (!result.accepted?.length) {
+      const diagnostic = {
+        provider: "smtp" as const,
+        name: "RecipientRejected",
+        code: "EENVELOPE",
+        message: "Server SMTP tidak menerima alamat penerima.",
+      };
+      console.error("[mail:smtp] server menolak penerima", diagnostic);
+      return { delivered: false, diagnostic };
+    }
     return { delivered: true };
   } catch (error) {
-    console.error("[mail] gagal mengirim email", error);
-    return { delivered: false };
+    const diagnostic = smtpFailure(error);
+    console.error("[mail:smtp] gagal mengirim email", diagnostic);
+    return { delivered: false, diagnostic };
+  }
+}
+
+/** SMTP-only path for password reset; it never falls back to Resend. */
+export async function sendPasswordResetMail(message: MailMessage): Promise<MailDeliveryResult> {
+  return sendSmtpMail(message);
+}
+
+/** Shared email delivery for other features, including exam reminders. */
+export async function sendMail(message: MailMessage): Promise<MailDeliveryResult> {
+  const resendApiKey = env.RESEND_API_KEY?.trim();
+  if (!resendApiKey) return sendSmtpMail(message);
+
+  try {
+    const resend = new Resend(resendApiKey);
+    const from = env.RESEND_FROM_EMAIL?.trim() || env.MAIL_FROM?.trim() || "Aksara Champion <onboarding@resend.dev>";
+    const result = await resend.emails.send({
+      from,
+      to: [message.to],
+      subject: message.subject,
+      text: message.text,
+      ...(message.html ? { html: message.html } : {}),
+    });
+    if (result.error) {
+      const diagnostic = {
+        provider: "resend" as const,
+        name: result.error.name,
+        statusCode: result.error.statusCode,
+        message: safeDiagnostic(result.error.message),
+      };
+      console.error("[mail:resend] pengiriman email gagal", diagnostic);
+      return { delivered: false, diagnostic };
+    }
+    return { delivered: true };
+  } catch (error) {
+    const diagnostic = {
+      provider: "resend" as const,
+      name: error instanceof Error ? error.name : "UnknownError",
+      message: error instanceof Error ? safeDiagnostic(error.message) : "Pengiriman gagal tanpa detail error.",
+    };
+    console.error("[mail:resend] pengiriman email gagal", diagnostic);
+    return { delivered: false, diagnostic };
   }
 }
