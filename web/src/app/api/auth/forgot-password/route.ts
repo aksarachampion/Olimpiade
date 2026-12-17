@@ -1,7 +1,12 @@
-import { after } from "next/server";
 import { errorResponse } from "@/server/lib/errors";
-import { sendMail } from "@/server/lib/mailer";
-import { RESET_CODE_TTL_MINUTES, RESET_RESEND_SECONDS, requestPasswordReset } from "@/server/auth/password-reset";
+import { sendPasswordResetMail } from "@/server/lib/mailer";
+import {
+  invalidateUndeliveredPasswordReset,
+  markPasswordResetDelivered,
+  requestPasswordReset,
+  RESET_CODE_TTL_MINUTES,
+  RESET_RESEND_SECONDS,
+} from "@/server/auth/password-reset";
 import { getSetting } from "@/server/lib/settings";
 
 const ipWindows = new Map<string, { count: number; resetAt: number }>();
@@ -34,8 +39,8 @@ function ipAllowed(request: Request) {
 }
 
 /**
- * Minta kode reset password (`{ email }`). Jawaban selalu sama, terdaftar atau
- * tidak, agar tidak bisa dipakai menebak email. Email dikirim setelah respons.
+ * Minta kode reset password (`{ email }`). Untuk akun yang tersedia, respons
+ * sukses hanya diberikan setelah penyedia email menerima pesan.
  */
 export async function POST(request: Request) {
   const origin = request.headers.get("origin");
@@ -47,9 +52,33 @@ export async function POST(request: Request) {
     );
   }
   try {
-    const mail = await requestPasswordReset(await request.json().catch(() => ({})));
-    if (mail) after(() => sendMail(mail).then(() => undefined));
-    const ttlMinutes = await getSetting("auth.otp_ttl_minutes");
+    const reset = await requestPasswordReset(await request.json().catch(() => ({})));
+    if (reset.kind === "rate_limited") {
+      return Response.json(
+        { error: { code: "RATE_LIMITED", message: "Terlalu banyak permintaan kode. Coba lagi setelah masa tunggu berakhir." } },
+        {
+          status: 429,
+          headers: { "Cache-Control": "no-store", "Retry-After": String(reset.retryAfterSeconds) },
+        },
+      );
+    }
+
+    if (reset.kind === "created") {
+      const delivery = await sendPasswordResetMail(reset.mail);
+      if (!delivery.delivered) {
+        await invalidateUndeliveredPasswordReset(reset.tokenId);
+        return Response.json(
+          {
+            error: { code: "PROVIDER_ERROR", message: "Email OTP gagal dikirim. Silakan coba lagi." },
+            ...(process.env.NODE_ENV !== "production" ? { diagnostic: delivery.diagnostic } : {}),
+          },
+          { status: 502, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      await markPasswordResetDelivered(reset.tokenId);
+    }
+
+    const ttlMinutes = reset.kind === "created" ? reset.ttlMinutes : await getSetting("auth.otp_ttl_minutes");
     return Response.json(
       { ok: true, ttlMinutes: ttlMinutes || RESET_CODE_TTL_MINUTES, resendSeconds: RESET_RESEND_SECONDS },
       { headers: { "Cache-Control": "no-store" } },

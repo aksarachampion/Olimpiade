@@ -40,5 +40,5 @@ export function buildPasswordResetEmail(name: string, email: string, code: strin
       </table>
     </td></tr>
   </table></body></html>`;
-  return { to: email, subject: "Kode verifikasi reset password - Aksara Champion", text, html };
+  return { to: email, subject: "Kode Verifikasi Reset Password Aksara Champion", text, html };
 }
