@@ -211,10 +211,16 @@ export async function listPublicLeaderboard(raw: unknown, currentUserId?: string
             },
           },
         },
-        examSession: { select: { registrationSubject: { select: { registration: { select: { fullNameSnapshot: true, schoolNameSnapshot: true } } } } } },
+        examSession: { select: { registrationSubject: { select: { registration: { select: { registrationType: true, fullNameSnapshot: true, schoolNameSnapshot: true, user: { select: { profile: { select: { gender: true } } } } } } } } } },
       },
     }),
   ]);
+  const loyalty = await db.loyaltyTransaction.groupBy({
+    by: ["userId"],
+    where: { userId: { in: rows.map((row) => row.userId) } },
+    _sum: { delta: true },
+  });
+  const loyaltyByUser = new Map(loyalty.map((row) => [row.userId, row._sum.delta ?? 0]));
   return {
     total,
     page: f.page,
@@ -229,6 +235,9 @@ export async function listPublicLeaderboard(raw: unknown, currentUserId?: string
         event: r.rankingRun.competitionSubject.competition.name,
         subject: r.rankingRun.competitionSubject.subject.name,
         level: r.rankingRun.competitionSubject.subject.educationLevel.code,
+        gender: reg.user.profile?.gender ?? null,
+        registrationType: reg.registrationType,
+        loyaltyPoints: loyaltyByUser.get(r.userId) ?? 0,
         medal,
         medalLabel: MEDAL_INFO[medal].label,
         predikat: MEDAL_INFO[medal].predikat,

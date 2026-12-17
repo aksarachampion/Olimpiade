@@ -136,6 +136,7 @@ function ForgotPasswordDialog({
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [resendIn, setResendIn] = useState(0);
+  const [ttlMinutes, setTtlMinutes] = useState(15);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -145,7 +146,7 @@ function ForgotPasswordDialog({
 
   const post = async (url: string, body: unknown) => {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const data = await readJson<ApiError & { resendSeconds?: number }>(response);
+    const data = await readJson<ApiError & { resendSeconds?: number; ttlMinutes?: number }>(response);
     if (!response.ok) {
       setFieldErrors(data.error?.fields ?? {});
       throw new Error(data.error?.message ?? "Permintaan gagal. Coba lagi.");
@@ -161,6 +162,7 @@ function ForgotPasswordDialog({
       const data = await post("/api/auth/forgot-password", { email });
       setStep("code");
       setResendIn(data.resendSeconds ?? 60);
+        setTtlMinutes(Number(data.ttlMinutes) || 15);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Permintaan gagal.");
     } finally {
@@ -270,7 +272,7 @@ function ForgotPasswordDialog({
             }}
           >
             <p className="rounded-2xl bg-brand-blue-soft p-3.5 text-sm text-brand-blue-deep">
-              Jika <strong>{email.trim().toLowerCase()}</strong> terdaftar, kode sudah dikirim ke email tersebut. Cek juga folder <strong>Spam</strong> atau <strong>Promosi</strong>. Kode berlaku 15 menit.
+              Jika <strong>{email.trim().toLowerCase()}</strong> terdaftar, kode sudah dikirim ke email tersebut. Cek juga folder <strong>Spam</strong> atau <strong>Promosi</strong>. Kode berlaku {ttlMinutes} menit.
             </p>
             <label className="flex flex-col gap-2 text-sm font-bold">
               Kode verifikasi

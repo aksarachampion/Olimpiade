@@ -35,6 +35,14 @@ export function RegisterForm() {
         <Field label="Tanggal Lahir" name="birthDate" type="date" error={state.fieldErrors?.birthDate} />
         <Field label="Nomor HP / WhatsApp" name="whatsappNumber" type="tel" error={state.fieldErrors?.whatsappNumber} autoComplete="tel" inputMode="tel" pattern="[+]?[0-9 ().-]{8,30}" />
       </div>
+      <label className="flex flex-col gap-1.5 text-sm font-semibold">Jenis Kelamin
+        <select name="gender" defaultValue="" required aria-invalid={!!state.fieldErrors?.gender} className={fieldClass}>
+          <option value="" disabled>Pilih jenis kelamin</option>
+          <option value="MALE">Laki-laki</option>
+          <option value="FEMALE">Perempuan</option>
+        </select>
+        {state.fieldErrors?.gender && <span className="text-xs text-danger">{state.fieldErrors.gender}</span>}
+      </label>
       <label className="flex flex-col gap-1.5 text-sm font-semibold">Alamat
         <textarea name="address" required autoComplete="street-address" aria-invalid={!!state.fieldErrors?.address} className="min-h-28 w-full rounded-2xl border border-[#e2e7f4] bg-[#f4f6fc] px-4 py-3 text-[16px] text-[#14183a] outline-none placeholder:text-[#9aa0b4] focus:border-brand-blue focus:ring-3 focus:ring-brand-blue/20 dark:border-[rgba(80,110,220,0.35)] dark:bg-[#111b4a] dark:text-[#F8FAFC] dark:placeholder:text-[#A8B2CC]/70 dark:focus:border-[#44c6ed]" />
         {state.fieldErrors?.address && <span className="text-xs text-danger">{state.fieldErrors.address}</span>}

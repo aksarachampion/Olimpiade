@@ -207,6 +207,29 @@ enum RankingRunStatus {
   SUPERSEDED
 }
 
+enum LeaderboardStatus {
+  DRAFT
+  PUBLISHED
+  SUPERSEDED
+  INACTIVE
+}
+
+enum LeaderboardRankingMode {
+  SCORE
+  LOYALTY
+}
+
+enum LeaderboardParticipantCategory {
+  ALL
+  VIP
+  FREE
+}
+
+enum LeaderboardPrizeStatus {
+  ACTIVE
+  INACTIVE
+}
+
 enum RankingScope {
   PER_SUBJECT
   PER_LEVEL
@@ -301,6 +324,11 @@ model User {
   merchandiseCreated    MerchandiseProduct[]                @relation("MerchCreatedBy")
   merchandiseUpdated    MerchandiseProduct[]                @relation("MerchUpdatedBy")
   loyaltyCreated        LoyaltyTransaction[]                @relation("LoyaltyCreatedBy")
+  leaderboardsCreated   LeaderboardConfig[]                 @relation("LeaderboardCreatedBy")
+  leaderboardsUpdated   LeaderboardConfig[]                 @relation("LeaderboardUpdatedBy")
+  leaderboardPrizesCreated LeaderboardPrize[]               @relation("PrizeCreatedBy")
+  leaderboardPrizesUpdated LeaderboardPrize[]               @relation("PrizeUpdatedBy")
+  leaderboardPrizeWins  LeaderboardPrize[]                 @relation("PrizeWinner")
   auditLogs             AuditLog[]
   settingsUpdated       Setting[]
   evidenceHistory       RegistrationEvidenceHistory[] @relation("EvidenceHistoryActor")
@@ -406,6 +434,8 @@ model EducationLevel {
   profiles      ParticipantProfile[]
   registrations Registration[]
   announcements Announcement[]
+  leaderboards  LeaderboardConfig[]
+  leaderboardPrizes LeaderboardPrize[]
 
   @@map("education_levels")
 }
@@ -425,6 +455,8 @@ model Subject {
 
   competitionSubjects CompetitionSubject[]
   questions           Question[]
+  leaderboards        LeaderboardConfig[]
+  leaderboardPrizes   LeaderboardPrize[]
 
   @@unique([educationLevelId, code])
   @@map("subjects")
@@ -479,6 +511,8 @@ model Competition {
   certificateTemplates CertificateTemplate[]
   certificates         Certificate[]
   announcements        Announcement[]
+  leaderboards         LeaderboardConfig[]
+  leaderboardPrizes    LeaderboardPrize[]
 
   @@index([status])
   @@map("competitions")
@@ -1196,6 +1230,68 @@ model LoyaltyTransaction {
 // ------------------------------------------------ M-16 AUDIT & SETTING ------
 
 /// 5.31 audit_logs — insert-only; dibaca SUPER_ADMIN.
+model LeaderboardConfig {
+  id                  String                          @id @default(uuid(7)) @db.Uuid
+  name                String
+  description         String?
+  status              LeaderboardStatus               @default(DRAFT)
+  rankingMode         LeaderboardRankingMode          @default(SCORE) @map("ranking_mode")
+  participantCategory LeaderboardParticipantCategory  @default(ALL) @map("participant_category")
+  competitionId       String?                         @map("competition_id") @db.Uuid
+  competition         Competition?                    @relation(fields: [competitionId], references: [id], onDelete: Restrict)
+  educationLevelId    String?                         @map("education_level_id") @db.Uuid
+  educationLevel      EducationLevel?                 @relation(fields: [educationLevelId], references: [id], onDelete: Restrict)
+  subjectId           String?                         @map("subject_id") @db.Uuid
+  subject             Subject?                        @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  columns             Json                            @default("[]")
+  columnOrder         Json                            @default("[]") @map("column_order")
+  rankOrder           String                          @default("DESC") @map("rank_order")
+  minLoyaltyPoints    Int                             @default(0) @map("min_loyalty_points")
+  minScorePoints      Int                             @default(0) @map("min_score_points")
+  publishedAt         DateTime?                       @map("published_at") @db.Timestamptz
+  createdById         String                          @map("created_by") @db.Uuid
+  createdBy           User                            @relation("LeaderboardCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById         String                          @map("updated_by") @db.Uuid
+  updatedBy           User                            @relation("LeaderboardUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt           DateTime                        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime                        @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([status, publishedAt(sort: Desc)])
+  @@index([competitionId, educationLevelId, subjectId])
+  @@map("leaderboard_configs")
+}
+
+model LeaderboardPrize {
+  id                  String                  @id @default(uuid(7)) @db.Uuid
+  name                String
+  description         String?
+  imageKey            String?                 @map("image_key")
+  tier                Int
+  minimumParticipants Int                     @map("minimum_participants")
+  status              LeaderboardPrizeStatus  @default(ACTIVE)
+  competitionId       String?                 @map("competition_id") @db.Uuid
+  competition         Competition?             @relation(fields: [competitionId], references: [id], onDelete: Restrict)
+  educationLevelId    String?                 @map("education_level_id") @db.Uuid
+  educationLevel      EducationLevel?         @relation(fields: [educationLevelId], references: [id], onDelete: Restrict)
+  subjectId           String?                 @map("subject_id") @db.Uuid
+  subject             Subject?                @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  winnerUserId        String?                 @map("winner_user_id") @db.Uuid
+  winnerUser          User?                   @relation("PrizeWinner", fields: [winnerUserId], references: [id], onDelete: Restrict)
+  winnerAssignedAt    DateTime?               @map("winner_assigned_at") @db.Timestamptz
+  winnerAssignedById  String?                 @map("winner_assigned_by") @db.Uuid
+  winnerNote          String?                 @map("winner_note")
+  createdById         String                  @map("created_by") @db.Uuid
+  createdBy           User                    @relation("PrizeCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById         String                  @map("updated_by") @db.Uuid
+  updatedBy           User                    @relation("PrizeUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime                @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([tier, competitionId, educationLevelId, subjectId])
+  @@index([status, tier])
+  @@map("leaderboard_prizes")
+}
+
 model AuditLog {
   id          BigInt   @id @default(autoincrement())
   actorUserId String?  @map("actor_user_id") @db.Uuid

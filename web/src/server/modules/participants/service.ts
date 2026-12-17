@@ -81,6 +81,7 @@ export async function getParticipant(id: string) {
       profile: {
         select: {
           fullName: true,
+      gender: true,
           address: true,
           whatsappNumber: true,
           schoolName: true,
@@ -136,6 +137,41 @@ export async function getParticipant(id: string) {
     }),
   ]);
   return { user, points: balance._sum.delta ?? 0, loyalty, statusLog };
+}
+
+export const participantProfileEditSchema = z.object({
+  fullName: z.string().trim().min(2).max(100),
+  schoolName: z.string().trim().min(2).max(180),
+  gender: z.enum(["MALE", "FEMALE"]),
+  reason: z.string().trim().min(3).max(500),
+});
+
+export async function editWinnerProfile(actor: Actor, id: string, raw: unknown) {
+  const input = participantProfileEditSchema.parse(raw);
+  return db.$transaction(async (tx) => {
+    const beforeUser = await tx.user.findFirst({
+      where: { id, role: "PARTICIPANT" },
+      select: { id: true, profile: { select: { fullName: true, schoolName: true, gender: true } } },
+    });
+    if (!beforeUser) throw notFound("Peserta");
+    const before = beforeUser.profile;
+    if (!before) throw notFound("Profil peserta");
+    await tx.participantProfile.update({
+      where: { userId: id },
+      data: { fullName: input.fullName, schoolName: input.schoolName, gender: input.gender },
+    });
+    await tx.user.update({ where: { id }, data: { name: input.fullName } });
+    await writeAudit(tx, {
+      actor,
+      action: "PARTICIPANT.PROFILE_EDIT",
+      entityType: "participant_profiles",
+      entityId: id,
+      before,
+      after: { fullName: input.fullName, schoolName: input.schoolName, gender: input.gender },
+      reason: input.reason,
+    });
+    return { fullName: input.fullName, schoolName: input.schoolName, gender: input.gender };
+  });
 }
 
 export const participantStatusSchema = z.object({

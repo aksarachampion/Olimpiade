@@ -1,5 +1,6 @@
 import "server-only";
 import nodemailer, { type Transporter } from "nodemailer";
+import { Resend } from "resend";
 
 /**
  * Pengirim email sistem (SMTP). Default ke Gmail:
@@ -15,7 +16,7 @@ export type MailMessage = { to: string; subject: string; text: string; html?: st
 let transporter: Transporter | null = null;
 
 export function isMailConfigured() {
-  return !!(process.env.SMTP_USER && process.env.SMTP_PASS);
+  return !!(process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS));
 }
 
 function getTransporter() {
@@ -31,9 +32,31 @@ function getTransporter() {
 }
 
 export async function sendMail(message: MailMessage): Promise<{ delivered: boolean }> {
+  if (process.env.RESEND_API_KEY) {
+    try {
+      const resend = new Resend(process.env.RESEND_API_KEY);
+      const from = process.env.RESEND_FROM_EMAIL ?? process.env.MAIL_FROM ?? "Aksara Champion <onboarding@resend.dev>";
+      const result = await resend.emails.send({
+        from,
+        to: [message.to],
+        subject: message.subject,
+        text: message.text,
+        ...(message.html ? { html: message.html } : {}),
+      });
+      if (result.error) {
+        console.error("[mail:resend] pengiriman email gagal", { name: result.error.name });
+        return { delivered: false };
+      }
+      return { delivered: true };
+    } catch (error) {
+      console.error("[mail:resend] pengiriman email gagal", error instanceof Error ? { name: error.name } : {});
+      return { delivered: false };
+    }
+  }
+
   if (!isMailConfigured()) {
     if (process.env.NODE_ENV !== "production") {
-      console.info(`[mail:dev] SMTP belum diatur. Email ke ${message.to}\nSubjek: ${message.subject}\n${message.text}`);
+      console.info("[mail:dev] Penyedia email belum diatur.", { to: message.to, subject: message.subject });
       return { delivered: false };
     }
     console.error("[mail] SMTP_USER/SMTP_PASS belum diatur; email tidak terkirim.");

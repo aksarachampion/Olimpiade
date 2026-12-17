@@ -4,6 +4,7 @@ import { isEmailAlreadyRegisteredError, registerSchema, registrationFailure } fr
 
 const validForm = {
   name: "Peserta Uji",
+  gender: "MALE",
   email: "Peserta.Uji@example.com",
   password: "Password123",
   confirmPassword: "Password123",
@@ -30,6 +31,12 @@ for (const code of ["SD", "SMP", "SMA", "UNIVERSITAS"]) {
 test("registration rejects missing address but does not require place of birth", () => {
   assert.equal(registerSchema.safeParse({ ...validForm, address: "" }).success, false);
   assert.equal(registerSchema.safeParse(validForm).success, true);
+});
+
+test("registration requires a valid gender selection", () => {
+  assert.equal(registerSchema.safeParse({ ...validForm, gender: "" }).success, false);
+  assert.equal(registerSchema.safeParse({ ...validForm, gender: "OTHER" }).success, false);
+  assert.equal(registerSchema.parse({ ...validForm, gender: "FEMALE" }).gender, "FEMALE");
 });
 
 test("registration rejects malformed phone, weak password, and mismatched confirmation", () => {
