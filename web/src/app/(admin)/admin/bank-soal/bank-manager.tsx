@@ -43,6 +43,7 @@ import {
   type QuestionDto,
   type QuestionStatus,
 } from "./question-types";
+import { QUESTION_BANK_LIST_LIMIT, QUESTION_BULK_STATUS_BATCH } from "@/lib/question-package";
 
 const LABELS = ["A", "B", "C", "D", "E"] as const;
 
@@ -414,14 +415,23 @@ export function BankManager({
   }
 
   async function runBulk(ids: string[], status: QuestionStatus, clear: () => void) {
+    // Dikirim bertahap agar ribuan soal tidak diproses dalam satu transaksi panjang.
+    let changed = 0;
+    const skipped: { reason: string }[] = [];
     try {
-      const res = await send<{ changed: number; skipped: { reason: string }[] }>("/api/admin/questions/bulk-status", "POST", { ids, status });
-      toast(`${res.changed} soal diperbarui${res.skipped.length ? `, ${res.skipped.length} dilewati (${res.skipped[0].reason})` : ""}.`);
+      for (let i = 0; i < ids.length; i += QUESTION_BULK_STATUS_BATCH) {
+        const batch = ids.slice(i, i + QUESTION_BULK_STATUS_BATCH);
+        const res = await send<{ changed: number; skipped: { reason: string }[] }>("/api/admin/questions/bulk-status", "POST", { ids: batch, status });
+        changed += res.changed;
+        skipped.push(...res.skipped);
+      }
+      toast(`${changed} soal diperbarui${skipped.length ? `, ${skipped.length} dilewati (${skipped[0].reason})` : ""}.`);
       clear();
-      await refresh();
     } catch (cause) {
-      toast(cause instanceof Error ? cause.message : "Status gagal diubah.", "danger");
+      const done = changed ? ` ${changed} soal sudah diperbarui sebelum terhenti.` : "";
+      toast(`${cause instanceof Error ? cause.message : "Status gagal diubah."}${done}`, "danger");
     }
+    await refresh();
   }
 
   function openImport() {
@@ -648,7 +658,7 @@ export function BankManager({
       })()}
 
       {loadError && <Note tone="warning">{loadError}</Note>}
-      {truncated && <Note tone="warning">Hanya 3.000 soal terbaru yang ditampilkan. Pilih jenjang/mapel untuk mempersempit.</Note>}
+      {truncated && <Note tone="warning">Hanya {QUESTION_BANK_LIST_LIMIT.toLocaleString("id-ID")} soal terbaru yang ditampilkan. Pilih jenjang/mapel untuk mempersempit.</Note>}
 
       {loading ? (
         <div className="rounded-[24px] bg-surface p-10 text-center text-sm text-ink-muted">Memuat soal…</div>
