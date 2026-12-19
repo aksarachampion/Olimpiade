@@ -68,6 +68,14 @@ export const FIXED_PACKAGE_SLOTS: readonly FixedPackageSlotRule[] = [
 export const FIXED_PACKAGE_TOTAL_QUESTIONS = 30;
 export const FIXED_PACKAGE_MAX_POINTS = 100;
 
+/**
+ * Kapasitas daftar Bank Soal (tanpa filter jenjang/mapel) dan ubah status massal.
+ * Kebutuhan saat ini ±33 mapel × 5 paket × 30 soal = 4.950 soal; diberi ruang hingga 6.000.
+ */
+export const QUESTION_BANK_LIST_LIMIT = 6000;
+/** Ubah status massal dikirim bertahap per batch ini agar tiap transaksi tetap singkat. */
+export const QUESTION_BULK_STATUS_BATCH = 500;
+
 export const DIFFICULTY_QUOTA: Record<PackageDifficulty, number> = {
   EASY: 9,
   MEDIUM: 8,

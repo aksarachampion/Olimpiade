@@ -9,6 +9,7 @@ import { mediaKeysOf } from "@/lib/question-media";
 import {
   FIXED_PACKAGE_SLOTS,
   FIXED_PACKAGE_TOTAL_QUESTIONS,
+  QUESTION_BANK_LIST_LIMIT,
   groupAndSortQuestionsByDifficulty,
   pointsForDifficulty,
   summarizeBankPackageQuota,
@@ -130,7 +131,7 @@ export async function listBank(raw: unknown = {}) {
     ...(f.subjectId ? { subjectId: f.subjectId } : f.levelId ? { subject: { educationLevelId: f.levelId } } : {}),
     ...(f.archived === "1" ? {} : { status: { not: "ARCHIVED" } }),
   };
-  const LIMIT = 3000;
+  const LIMIT = QUESTION_BANK_LIST_LIMIT;
   const [total, rows] = await Promise.all([
     db.question.count({ where }),
     db.question.findMany({ where, orderBy: [{ updatedAt: "desc" }], take: LIMIT, include: questionInclude }),
@@ -146,7 +147,7 @@ export async function getQuestion(id: string) {
 }
 
 const bulkStatusSchema = z.object({
-  ids: z.array(z.string().uuid()).min(1).max(3000),
+  ids: z.array(z.string().uuid()).min(1).max(QUESTION_BANK_LIST_LIMIT),
   status: z.enum(["DRAFT", "REVIEW", "APPROVED", "ARCHIVED"]),
 });
 
