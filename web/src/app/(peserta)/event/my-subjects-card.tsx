@@ -88,7 +88,6 @@ export function MySubjectsCard({ eventId = null }: { eventId?: string | null } =
             {pendingCount > 0 && <> · <Link href="/pembayaran" className="font-semibold text-warning hover:underline">{pendingCount} tagihan belum final</Link></>}
           </span>
         </div>
-        {active && config?.competition.groupLink && <a href={config.competition.groupLink} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-brand-blue px-4 py-2 text-sm font-bold text-brand-blue-deep hover:bg-brand-blue-soft">Gabung grup event <Icon name="arrowUpRight" size={16} /></a>}
         {active && room > 0 && !adding && <button type="button" onClick={() => setAdding(true)} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-brand-blue px-4 text-[13px] font-bold text-white transition hover:bg-brand-blue-deep dark:hover:text-brand-navy"><Icon name="plus" size={16} /> Tambah mapel (+{formatRupiah(Number(config?.pricing.vipExtraSubjectPrice ?? 10_000))}/mapel setelah {registration?.registrationType === "FREE" ? 5 : config?.pricing.vipIncludedSubjects ?? 5} mapel)</button>}
       </div>
       {loading && <p role="status" className="text-sm text-ink-muted">Memuat data pendaftaran…</p>}

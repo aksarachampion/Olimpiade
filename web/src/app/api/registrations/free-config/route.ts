@@ -4,6 +4,7 @@ import { db } from "@/server/db";
 import { isCurrentFreeEvidenceConfiguration } from "@/server/modules/registrations/policies";
 import { getProfile, isProfileComplete } from "@/server/modules/profile/service";
 import { subjectsForEducationLevel } from "@/lib/registration-flow";
+import { openLevelIdsFor } from "@/server/modules/master/eligibility";
 
 export async function GET(request: Request) {
   const actor = await getCurrentActor();
@@ -75,7 +76,7 @@ export async function GET(request: Request) {
     name: subject.subject.name,
     educationLevelId: subject.subject.educationLevelId,
   }));
-  const subjectsForLevel = subjectsForEducationLevel(eventSubjects, profile.educationLevelId);
+  const subjectsForLevel = subjectsForEducationLevel(eventSubjects, profile.educationLevelId, await openLevelIdsFor(profile.educationLevelId));
   const subjectConfigError = subjectsForLevel.length === 0
     ? competition.subjects.length === 0
       ? "Event aktif belum memiliki mata pelajaran terjadwal. Hubungi panitia."

@@ -104,7 +104,9 @@ export async function saveQuestion(actor: Actor, raw: unknown, id?: string) {
           options: { create: optionRows },
         },
       });
-      await tx.question.update({ where: { id: existing.id }, data: { status: "ARCHIVED", updatedById: actor.id } });
+      // Paket terkunci tetap menunjuk versi lama; pembahasan tidak memengaruhi nilai, jadi ikut disalin
+      // agar koreksi pembahasan langsung tampil di halaman Pembahasan peserta.
+      await tx.question.update({ where: { id: existing.id }, data: { status: "ARCHIVED", explanation: q.explanation ?? null, updatedById: actor.id } });
       await writeAudit(tx, { actor, action: "QUESTION.NEW_VERSION", entityType: "questions", entityId: next.id, before: { id: existing.id, version: existing.version }, after: { version: next.version } });
       return next;
     }

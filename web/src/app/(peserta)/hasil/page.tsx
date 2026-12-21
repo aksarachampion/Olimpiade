@@ -15,6 +15,8 @@ import {
   type MyResultBoardRow,
   type MySubjectResult,
 } from "@/server/modules/ranking/my-results";
+import { pembahasanStatus, type PembahasanState } from "@/server/modules/pembahasan/service";
+import { PembahasanCard } from "./pembahasan-card";
 import { SubjectTabs } from "./subject-tabs";
 
 export const metadata: Metadata = { title: "Hasil & Sertifikat" };
@@ -47,6 +49,8 @@ export default async function HasilPage({ searchParams }: PageProps<"/hasil">) {
       </>
     );
   }
+
+  const pembahasan = await pembahasanStatus(user.id, current.subjects.map((s) => s.competitionSubjectId));
 
   const subtitle = current.resultAnnounceAt
     ? `${current.event} · jadwal pengumuman ${dateLabel(current.resultAnnounceAt)}`
@@ -87,6 +91,7 @@ export default async function HasilPage({ searchParams }: PageProps<"/hasil">) {
           content: s.published ? (
             <PublishedResult
               subject={s}
+              pembahasan={pembahasan.get(s.competitionSubjectId) ?? null}
               certificates={certificates.filter(
                 (c) => c.event === current.event && c.subject === s.subject && c.level === s.level,
               )}
@@ -136,11 +141,14 @@ function NotPublished({ subject, event }: { subject: MySubjectResult; event: MyE
 
 function PublishedResult({
   subject,
+  pembahasan,
   certificates,
 }: {
   subject: MySubjectResult;
+  pembahasan: { state: PembahasanState; registrationType: "VIP" | "FREE" } | null;
   certificates: MyCertificate[];
 }) {
+  const isFree = pembahasan?.registrationType === "FREE";
   const result = subject.published!;
   const me = result.me;
   const rows = result.meOutsideTop ? [...result.board, result.meOutsideTop] : result.board;
@@ -183,11 +191,18 @@ function PublishedResult({
         <Leaderboard rows={rows} title={`Peringkat · ${subject.subject} ${subject.level}`} />
 
         <div className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-1">
+          {pembahasan && (
+            <PembahasanCard competitionSubjectId={subject.competitionSubjectId} subject={`${subject.subject} · ${subject.level}`} state={pembahasan.state} registrationType={pembahasan.registrationType} />
+          )}
           <Card className="flex flex-col gap-3.5">
             <h2 className="text-[17px] font-bold">Sertifikat saya</h2>
             {certificates.length === 0 ? (
               <p className="text-sm leading-relaxed text-ink-muted">
-                {me ? "Sertifikat mapel ini sedang disiapkan panitia." : "Tidak ada sertifikat untuk mapel ini."}
+                {!me
+                  ? "Tidak ada sertifikat untuk mapel ini."
+                  : isFree
+                    ? "E-Sertifikat & E-Piagam adalah benefit jalur VIP. Ikut lewat jalur VIP di event berikutnya untuk mendapatkannya."
+                    : "Sertifikat mapel ini sedang disiapkan panitia."}
               </p>
             ) : (
               certificates.map((c) => {

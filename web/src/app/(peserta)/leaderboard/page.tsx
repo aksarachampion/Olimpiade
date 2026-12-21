@@ -190,11 +190,11 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
 
   const filters = { ...requested, eventId, level, subjectId };
   const board = await listPublicLeaderboard(filters, actor?.id);
-  const [publishedConfigs, activePrizes] = await Promise.all([
+  const [allConfigs, activePrizes] = await Promise.all([
     db.leaderboardConfig.findMany({
       where: { status: "PUBLISHED", OR: [{ competitionId: eventId }, { competitionId: null }] },
       orderBy: { publishedAt: "desc" },
-      select: { id: true, name: true, description: true, rankingMode: true, participantCategory: true, columns: true, rankOrder: true, minLoyaltyPoints: true, minScorePoints: true },
+      select: { id: true, name: true, description: true, rankingMode: true, participantCategory: true, columns: true, rankOrder: true, minLoyaltyPoints: true, minScorePoints: true, competitionId: true, subjectId: true, educationLevel: { select: { code: true } } },
     }),
     db.leaderboardPrize.findMany({
       where: { status: "ACTIVE", OR: [{ competitionId: eventId }, { competitionId: null }] },
@@ -219,6 +219,13 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
     return text ? `/leaderboard?${text}` : "/leaderboard";
   };
 
+  // Leaderboard per mapel tampil otomatis dari ranking yang dipublikasikan. Konfigurasi admin bersifat opsional:
+  // hanya yang cocok dengan mapel/jenjang terpilih yang dipakai, dan yang paling spesifik menentukan kolom.
+  const selectedLevel = options.find((o) => o.eventId === eventId && o.subjectId === subjectId)?.level;
+  const specificity = (c: (typeof allConfigs)[number]) => (c.subjectId ? 4 : 0) + (c.educationLevel ? 2 : 0) + (c.competitionId ? 1 : 0);
+  const publishedConfigs = allConfigs
+    .filter((c) => (!c.subjectId || c.subjectId === subjectId) && (!c.educationLevel || c.educationLevel.code === selectedLevel))
+    .sort((a, b) => specificity(b) - specificity(a));
   const narrowed = !!filters.medal || !!filters.q;
   const showPodium = !narrowed && filters.page === 1 && board.rows.length > 0;
   const podium = showPodium ? board.rows.slice(0, 3) : [];
@@ -317,8 +324,8 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         </section>
       )}
 
-      {board.rows.some((row) => row.isMe) && (() => {
-        const mine = board.rows.find((row) => row.isMe)!;
+      {board.mine && (() => {
+        const mine = board.mine;
         return (
           <section aria-label="Kartu pencapaian" className="grid md:grid-cols-[300px_1fr]">
             <VictoryCard victory={{ name: mine.name, school: mine.school, subject: mine.subject, medalLabel: mine.medalLabel, rank: mine.rank }} />

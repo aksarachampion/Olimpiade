@@ -37,9 +37,26 @@ export function hasRequiredEvidence(fileCount: number, minimumFiles: number) {
   return Number.isInteger(fileCount) && fileCount >= minimumFiles && minimumFiles > 0;
 }
 
-/** Hard cap package-based kisi access even if an event's legacy setting is higher. */
-export function kisiAllowance(type: "VIP" | "FREE", configured: number) {
-  return Math.max(0, Math.min(type === "VIP" ? 2 : 1, configured));
+/** Jalur Gratis: lima mapel pertama tanpa biaya; mapel setelahnya berbayar (+Rp10.000/mapel). */
+export const FREE_INCLUDED_SUBJECTS = 5;
+
+/** Kuota peserta penerima kisi-kisi per event (Gratis + VIP) yang boleh diatur admin. */
+export const KISI_QUOTA_MIN = 250;
+export const KISI_QUOTA_MAX = 500;
+
+/** Jumlah mapel tambahan berbayar (di atas mapel yang sudah termasuk paket). */
+export function extraPaidSubjects(type: "VIP" | "FREE", subjectCount: number, vipIncludedSubjects: number) {
+  const included = type === "VIP" ? Math.max(0, vipIncludedSubjects) : FREE_INCLUDED_SUBJECTS;
+  return Math.max(0, subjectCount - included);
+}
+
+/**
+ * Jatah mapel kisi-kisi: dasar paket (Gratis 1, VIP 2; pengaturan event tidak bisa menaikkan batas ini)
+ * ditambah satu untuk setiap mapel tambahan berbayar (+Rp10.000/mapel).
+ */
+export function kisiAllowance(type: "VIP" | "FREE", configured: number, extraSubjects = 0) {
+  const base = Math.max(0, Math.min(type === "VIP" ? 2 : 1, configured));
+  return base + Math.max(0, Math.floor(extraSubjects));
 }
 
 export function hasKisiEntitlement(input: {

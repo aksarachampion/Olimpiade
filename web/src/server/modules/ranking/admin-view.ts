@@ -111,7 +111,7 @@ export async function getRankingRunPreview(actorId: string, rankingRunId: string
             awardCategory: true,
             examSessionId: true,
             examResult: { select: { maxPoints: true, scoringVersion: true } },
-            examSession: { select: { registrationSubject: { select: { registration: { select: { fullNameSnapshot: true, schoolNameSnapshot: true } } } } } },
+            examSession: { select: { registrationSubject: { select: { registration: { select: { id: true, fullNameSnapshot: true, schoolNameSnapshot: true, registrationType: true } } } } } },
           },
         },
       },
@@ -127,6 +127,8 @@ export async function getRankingRunPreview(actorId: string, rankingRunId: string
     const reg = r.examSession.registrationSubject.registration;
     return {
       id: r.id,
+      registrationId: reg.id,
+      registrationType: reg.registrationType,
       position: i + 1,
       rank: r.rank,
       name: reg.fullNameSnapshot,

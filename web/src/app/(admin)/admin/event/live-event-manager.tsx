@@ -110,6 +110,12 @@ export function LiveEventManager() {
   const toast = useToast();
   const [rows, setRows] = useState<Competition[]>([]);
   const [catalog, setCatalog] = useState<CatalogSubject[]>([]);
+  // 4 jenjang dasar + jenjang tambahan yang punya mapel di katalog (dibuat admin di menu Jenjang).
+  const levels = useMemo(() => {
+    const extra = new Map<string, string>();
+    for (const c of catalog) if (!LEVELS.some((l) => l.code === c.educationLevel.code)) extra.set(c.educationLevel.code, c.educationLevel.name);
+    return [...LEVELS.map((l) => ({ code: l.code as string, label: l.label as string })), ...[...extra].map(([code, label]) => ({ code, label }))];
+  }, [catalog]);
   const [selected, setSelected] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -228,18 +234,21 @@ export function LiveEventManager() {
     const minutes = minutesBetween(subjectPanel.start, subjectPanel.end);
     if (minutes < 20) { toast("Waktu selesai minimal 20 menit setelah waktu mulai.", "danger"); return; }
     const start = new Date(`${subjectPanel.date}T${subjectPanel.start}:00+07:00`);
+    const end = new Date(`${subjectPanel.date}T${subjectPanel.end}:00+07:00`);
+    // Peserta boleh mulai kapan saja selama jendela masih berjalan (batas mulai = 1 menit sebelum selesai).
+    // Yang masuk terlambat mengerjakan sampai waktu selesai jendela.
     const times = {
       questionCount: subjectPanel.questionCount,
       windowStartAt: start.toISOString(),
-      startCloseAt: new Date(start.getTime() + 15 * 60_000).toISOString(),
-      windowEndAt: new Date(`${subjectPanel.date}T${subjectPanel.end}:00+07:00`).toISOString(),
+      startCloseAt: new Date(end.getTime() - 60_000).toISOString(),
+      windowEndAt: end.toISOString(),
     };
     // Mapel yang sama untuk jenjang lain (mis. Bahasa Indonesia SD/SMP/SMA/PT) di jam yang sama.
     const targets = [{ levelCode: subjectPanel.levelCode, item }, ...subjectPanel.alsoLevels.flatMap((code) => {
       const other = catalog.find((c) => c.educationLevel.code === code && c.name === item.name);
       return other ? [{ levelCode: code, item: other }] : [];
     })];
-    const levelLabel = (code: string) => LEVELS.find((l) => l.code === code)?.label ?? code;
+    const levelLabel = (code: string) => levels.find((l) => l.code === code)?.label ?? code;
     const ok = await run(async () => {
       const failed: string[] = [];
       for (const t of targets) {
@@ -272,7 +281,7 @@ export function LiveEventManager() {
   const isOld = (r: Competition) => !!r.eventEndAt && now - new Date(r.eventEndAt).getTime() > ARCHIVE_AFTER_MS;
   const archivedRows = rows.filter((r) => r.status === "ARCHIVED" || isOld(r));
   const activeRows = rows.filter((r) => !archivedRows.includes(r));
-  const subjectsByLevel = LEVELS.map((l) => ({ ...l, items: (active?.subjects ?? []).filter((s) => s.subject.educationLevel.code === l.code) }));
+  const subjectsByLevel = levels.map((l) => ({ ...l, items: (active?.subjects ?? []).filter((s) => s.subject.educationLevel.code === l.code) }));
 
   return (
     <div className="flex flex-col gap-5">
@@ -475,12 +484,12 @@ export function LiveEventManager() {
         footer={<><AdminButton onClick={() => setSubjectPanel(null)}>Batal</AdminButton><AdminButton variant="primary" icon="check" type="submit" form="subject-form" disabled={busy || !subjectPanel?.catalogId}>{busy ? "Menyimpan…" : "Simpan mapel"}</AdminButton></>}>
         {subjectPanel && active && (
           <form id="subject-form" onSubmit={(e) => void saveSubject(e)} className="flex flex-col gap-4">
-            <Field label="Jenjang">{(id) => <SelectInput id={id} disabled={!!subjectPanel.editingId} value={subjectPanel.levelCode} onChange={(e) => setSubjectPanel({ ...subjectPanel, levelCode: e.target.value, catalogId: "", alsoLevels: [] })} options={LEVELS.map((l) => ({ value: l.code, label: l.label }))} />}</Field>
+            <Field label="Jenjang">{(id) => <SelectInput id={id} disabled={!!subjectPanel.editingId} value={subjectPanel.levelCode} onChange={(e) => setSubjectPanel({ ...subjectPanel, levelCode: e.target.value, catalogId: "", alsoLevels: [] })} options={levels.map((l) => ({ value: l.code, label: l.label }))} />}</Field>
             <Field label="Mata pelajaran">{(id) => <SelectInput id={id} required disabled={!!subjectPanel.editingId} value={subjectPanel.catalogId} onChange={(e) => setSubjectPanel({ ...subjectPanel, catalogId: e.target.value, alsoLevels: [] })} options={[{ value: "", label: "Pilih mata pelajaran…" }, ...catalog.filter((c) => c.educationLevel.code === subjectPanel.levelCode && (c.id === subjectPanel.catalogId || !active.subjects.some((s) => s.subject.id === c.id))).map((c) => ({ value: c.id, label: c.name }))]} />}</Field>
             {!subjectPanel.editingId && (() => {
               const item = catalog.find((c) => c.id === subjectPanel.catalogId);
               if (!item) return null;
-              const others = LEVELS.filter((l) => l.code !== subjectPanel.levelCode).map((l) => {
+              const others = levels.filter((l) => l.code !== subjectPanel.levelCode).map((l) => {
                 const match = catalog.find((c) => c.educationLevel.code === l.code && c.name === item.name);
                 const taken = !!match && active.subjects.some((s) => s.subject.id === match.id);
                 return { ...l, available: !!match && !taken, note: !match ? "tidak ada di jenjang ini" : taken ? "sudah dijadwalkan" : "" };
@@ -525,7 +534,7 @@ function EventFields({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
         <Field label="Nama event">{(id) => <TextInput id={id} required minLength={3} maxLength={150} placeholder="mis. NEO 2027" value={draft.name} onChange={(e) => set("name", e.target.value)} />}</Field>
         <Field label="Deskripsi singkat">{(id) => <TextInput id={id} maxLength={5000} placeholder="Tampil di kartu event peserta" value={draft.description} onChange={(e) => set("description", e.target.value)} />}</Field>
       </div>
-      <Field label="Tautan grup event" hint="Opsional. Hanya peserta dengan pendaftaran aktif yang dapat melihat tautan ini.">{(id) => <TextInput id={id} type="url" maxLength={2048} placeholder="https://chat.whatsapp.com/…" value={draft.groupLink} onChange={(e) => set("groupLink", e.target.value)} />}</Field>
+      <Field label="Tautan grup event" hint="Opsional. Tampil sebagai tautan yang bisa diklik peserta di bawah label “Pendaftaran dibuka” pada halaman Event.">{(id) => <TextInput id={id} type="url" maxLength={2048} placeholder="https://chat.whatsapp.com/…" value={draft.groupLink} onChange={(e) => set("groupLink", e.target.value)} />}</Field>
       <div className="flex flex-col gap-2">
         <span className="text-[13px] font-semibold text-ink-muted uppercase tracking-wide">Jadwal (WIB)</span>
         <div className="grid gap-4 sm:grid-cols-2">

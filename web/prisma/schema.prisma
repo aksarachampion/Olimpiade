@@ -427,6 +427,9 @@ model EducationLevel {
   name      String
   sortOrder Int      @default(0) @map("sort_order")
   isActive  Boolean  @default(true) @map("is_active")
+  /// Jenjang tambahan (kategori terbuka): kode jenjang profil yang boleh ikut, mis. ["SMA","UNIVERSITAS"].
+  /// Kosong untuk 4 jenjang dasar (SD, SMP, SMA, UNIVERSITAS) — pesertanya hanya jenjangnya sendiri.
+  eligibleLevelCodes String[] @default([]) @map("eligible_level_codes")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -506,6 +509,7 @@ model Competition {
 
   subjects             CompetitionSubject[]
   freeRequirements     FreeRequirement[]
+  pembahasanKeys       PembahasanKey[]
   scoringRules         ScoringRule[]
   registrations        Registration[]
   certificateTemplates CertificateTemplate[]
@@ -540,6 +544,8 @@ model CompetitionSubject {
 
   registrationSubjects RegistrationSubject[]
   kisiClaims           KisiClaim[]
+  pembahasanKeys       PembahasanKey[]
+  pembahasanUnlocks    PembahasanUnlock[]
   packageQuestions     CompetitionSubjectQuestion[]
   examSessions         ExamSession[]
   rankingRuns          RankingRun[]
@@ -602,6 +608,7 @@ model Registration {
 
   subjects        RegistrationSubject[]
   kisiClaims      KisiClaim[]
+  pembahasanUnlocks PembahasanUnlock[]
   submissions     RegistrationRequirementSubmission[]
   payments        Payment[]
   vipEarlyBenefit VipEarlyBenefit?
@@ -965,10 +972,27 @@ model ExamSession {
   events   ExamEvent[]
   results  ExamResult[]
   rankings RankingResult[]
+  feedback ExamFeedback?
 
   @@index([userId, status])
   @@index([competitionSubjectId, status])
   @@map("exam_sessions")
+}
+
+/// Masukan opsional peserta setelah mengumpulkan ujian (satu per sesi, boleh diperbarui).
+model ExamFeedback {
+  id                   String      @id @default(uuid(7)) @db.Uuid
+  examSessionId        String      @unique @map("exam_session_id") @db.Uuid
+  examSession          ExamSession @relation(fields: [examSessionId], references: [id], onDelete: Cascade)
+  competitionSubjectId String      @map("competition_subject_id") @db.Uuid
+  userId               String      @map("user_id") @db.Uuid
+  rating               Int?
+  message              String?
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([competitionSubjectId, createdAt(sort: Desc)])
+  @@map("exam_feedbacks")
 }
 
 /// 5.20 exam_answers — satu baris per nomor soal, di-UPSERT (jalur tulis terpanas).
@@ -1323,4 +1347,46 @@ model Setting {
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   @@map("settings")
+}
+
+/// Kunci pembahasan soal untuk peserta Gratis. Dibuat admin per event (opsional per mapel),
+/// dibagikan ke peserta; satu kunci bisa dipakai beberapa kali sampai batas pemakaian.
+model PembahasanKey {
+  id                   String              @id @default(uuid(7)) @db.Uuid
+  competitionId        String              @map("competition_id") @db.Uuid
+  competition          Competition         @relation(fields: [competitionId], references: [id], onDelete: Restrict)
+  /// Kosong = berlaku untuk semua mapel event.
+  competitionSubjectId String?             @map("competition_subject_id") @db.Uuid
+  competitionSubject   CompetitionSubject? @relation(fields: [competitionSubjectId], references: [id], onDelete: Restrict)
+  code                 String              @unique
+  label                String?
+  maxUses              Int                 @default(1) @map("max_uses")
+  usedCount            Int                 @default(0) @map("used_count")
+  isActive             Boolean             @default(true) @map("is_active")
+  expiresAt            DateTime?           @map("expires_at") @db.Timestamptz
+  createdById          String              @map("created_by") @db.Uuid
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+
+  unlocks PembahasanUnlock[]
+
+  @@index([competitionId, isActive])
+  @@map("pembahasan_keys")
+}
+
+/// Akses pembahasan per pendaftaran per mapel yang dibuka dengan kunci (peserta Gratis).
+/// Peserta VIP tidak memerlukan baris ini.
+model PembahasanUnlock {
+  id                   String             @id @default(uuid(7)) @db.Uuid
+  registrationId       String             @map("registration_id") @db.Uuid
+  registration         Registration       @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+  competitionSubjectId String             @map("competition_subject_id") @db.Uuid
+  competitionSubject   CompetitionSubject @relation(fields: [competitionSubjectId], references: [id], onDelete: Restrict)
+  keyId                String?            @map("key_id") @db.Uuid
+  key                  PembahasanKey?     @relation(fields: [keyId], references: [id], onDelete: Restrict)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([registrationId, competitionSubjectId])
+  @@index([keyId])
+  @@map("pembahasan_unlocks")
 }

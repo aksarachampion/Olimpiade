@@ -49,7 +49,7 @@ export default async function LoyaltiPage() {
   // Hanya cara perolehan poin yang benar-benar dicatat sistem, dengan besaran dari pengaturan.
   const waysToEarn = [
     ...(perExam > 0 ? [`Menyelesaikan ujian: +${formatNumber(perExam)} poin untuk setiap mapel`] : []),
-    ...(vipInitial > 0 ? [`Pendaftaran VIP diaktifkan: +${formatNumber(vipInitial)} poin (sekali per akun)`] : []),
+    ...(vipInitial > 0 ? [`Pendaftaran VIP diaktifkan: +${formatNumber(vipInitial)} poin setiap mendaftar event lewat jalur VIP`] : []),
     ...(goldPoints > 0 ? [`Medali emas: +${formatNumber(goldPoints)} poin`] : []),
     ...(silverPoints > 0 ? [`Medali perak: +${formatNumber(silverPoints)} poin`] : []),
     ...(bronzePoints > 0 ? [`Medali perunggu: +${formatNumber(bronzePoints)} poin`] : []),

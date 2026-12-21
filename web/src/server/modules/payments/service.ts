@@ -10,6 +10,7 @@ import { notify } from "@/server/modules/notifications/service";
 import { getProfile, isProfileComplete } from "@/server/modules/profile/service";
 import { vipAddonPrice } from "@/lib/pricing";
 import { isSubjectForEducationLevel } from "@/lib/registration-flow";
+import { openLevelIdsFor } from "@/server/modules/master/eligibility";
 import { isRegistrationOpen } from "@/server/modules/competitions/service";
 import { activateFreeRegistrationIfReady, activateRegistration, pricingOf } from "@/server/modules/registrations/service";
 import { getProvider } from "./provider";
@@ -130,10 +131,11 @@ export async function requestSubjectAddon(actor: Actor, raw: unknown) {
 
     const owned = new Set(reg.subjects.map((s) => s.competitionSubjectId));
     const byId = new Map(c.subjects.map((s) => [s.id, s]));
+    const openLevelIds = await openLevelIdsFor(profileEducationLevelId, tx);
     for (const id of ids) {
       const cs = byId.get(id);
       if (!cs || !cs.subject.isActive) throw new AppError("VALIDATION", "Mata pelajaran tidak tersedia di event ini.");
-      if (!isSubjectForEducationLevel(cs.subject.educationLevelId, profileEducationLevelId)) throw new AppError("VALIDATION", `${cs.subject.name} tidak sesuai jenjang profilmu.`);
+      if (!isSubjectForEducationLevel(cs.subject.educationLevelId, profileEducationLevelId, openLevelIds)) throw new AppError("VALIDATION", `${cs.subject.name} tidak sesuai jenjang profilmu.`);
       if (owned.has(id)) throw new AppError("CONFLICT", `${cs.subject.name} sudah ada di pendaftaranmu.`);
     }
     if (owned.size + ids.length > c.maxSubjectsVip) {

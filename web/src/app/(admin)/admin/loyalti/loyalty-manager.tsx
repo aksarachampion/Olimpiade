@@ -74,7 +74,7 @@ export function LoyaltyManager() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("board");
-  const [adjust, setAdjust] = useState<{ who: Person | null; delta: string; reason: string; touched: boolean; requestId: string } | null>(null);
+  const [adjust, setAdjust] = useState<{ who: Person[]; delta: string; reason: string; touched: boolean; requestId: string } | null>(null);
   const [search, setSearch] = useState("");
   const [matches, setMatches] = useState<Person[]>([]);
   const [reverse, setReverse] = useState<LedgerRow | null>(null);
@@ -100,7 +100,7 @@ export function LoyaltyManager() {
   // Cari peserta untuk penyesuaian (memakai API daftar peserta).
   useEffect(() => {
     const q = search.trim();
-    if (!adjust || adjust.who || q.length < 2) return;
+    if (!adjust || q.length < 2) return;
     const t = setTimeout(async () => {
       try {
         const res = await adminFetch<{ rows: { id: string; name: string; email: string; profile: { fullName: string } | null }[] }>(
@@ -115,7 +115,7 @@ export function LoyaltyManager() {
   }, [search, adjust]);
 
   const openAdjust = (who: Person | null = null) => {
-    setAdjust({ who, delta: "", reason: "", touched: false, requestId: crypto.randomUUID() });
+    setAdjust({ who: who ? [who] : [], delta: "", reason: "", touched: false, requestId: crypto.randomUUID() });
     setSearch("");
     setMatches([]);
   };
@@ -123,7 +123,7 @@ export function LoyaltyManager() {
   const delta = adjust ? Number(adjust.delta) : 0;
   const adjustErrors = adjust
     ? {
-        who: adjust.who ? "" : "Pilih peserta",
+        who: adjust.who.length ? "" : "Pilih minimal satu peserta",
         delta: !adjust.delta || !Number.isInteger(delta) || delta === 0 ? "Jumlah wajib bilangan bulat ≠ 0" : "",
         reason: adjust.reason.trim().length < 5 ? "Alasan wajib, minimal 5 karakter" : "",
       }
@@ -137,8 +137,9 @@ export function LoyaltyManager() {
     }
     setBusy(true);
     try {
-      await adminFetch("/api/admin/loyalty", "POST", { userId: adjust.who!.id, delta, reason: adjust.reason.trim(), requestId: adjust.requestId });
-      toast(`${signed(delta)} poin untuk ${adjust.who!.name} tercatat di ledger & audit log`, "success");
+      await adminFetch("/api/admin/loyalty", "POST", { userIds: adjust.who.map((p) => p.id), delta, reason: adjust.reason.trim(), requestId: adjust.requestId });
+      const target = adjust.who.length === 1 ? adjust.who[0].name : `${adjust.who.length} peserta`;
+      toast(`${signed(delta)} poin untuk ${target} tercatat di ledger & audit log`, "success");
       setAdjust(null);
       await load();
     } catch (e) {
@@ -227,7 +228,7 @@ export function LoyaltyManager() {
           {loading ? "Memuat…" : "Muat ulang"}
         </AdminButton>
         <AdminButton variant="primary" icon="plus" onClick={() => openAdjust()}>
-          Penyesuaian manual
+          Penyesuaian manual / massal
         </AdminButton>
       </PageHeader>
 
@@ -239,7 +240,7 @@ export function LoyaltyManager() {
       </section>
 
       <Note>
-        Poin otomatis: menyelesaikan ujian (loyalty.points_per_exam) dan aktivasi VIP (vip.initial_loyalty_points); besarannya diatur di
+        Poin otomatis: menyelesaikan ujian (loyalty.points_per_exam) dan aktivasi VIP (+5 setiap pendaftaran event jalur VIP, bukan sekali per akun); besarannya diatur di
         Pengaturan Sistem. Nilai final masih menunggu keputusan DEC-15.
       </Note>
 
@@ -308,36 +309,53 @@ export function LoyaltyManager() {
       >
         {adjust && adjustErrors && (
           <div className="flex flex-col gap-4">
-            {adjust.who ? (
-              <div className="flex items-center justify-between gap-3 rounded-2xl bg-canvas px-4 py-3">
-                <span className="flex min-w-0 flex-col">
-                  <span className="font-medium">{adjust.who.name}</span>
-                  <span className="truncate text-xs text-ink-muted">{adjust.who.email}</span>
-                </span>
-                <AdminButton variant="ghost" onClick={() => setAdjust({ ...adjust, who: null })}>
-                  Ganti
-                </AdminButton>
+            {adjust.who.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <span className="text-[13px] font-medium">Peserta terpilih ({adjust.who.length})</span>
+                <ul className="flex flex-wrap gap-2">
+                  {adjust.who.map((p) => (
+                    <li key={p.id} className="flex items-center gap-1.5 rounded-full bg-canvas py-1 pr-1 pl-3 text-sm">
+                      <span className="max-w-[180px] truncate font-medium" title={p.email}>{p.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Hapus ${p.name}`}
+                        onClick={() => setAdjust({ ...adjust, who: adjust.who.filter((x) => x.id !== p.id) })}
+                        className="flex size-7 items-center justify-center rounded-full text-ink-muted hover:bg-line-soft hover:text-ink"
+                      >
+                        <Icon name="close" size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
-            ) : (
-              <Field label="Peserta" hint={adjust.touched && adjustErrors.who ? <span className="text-danger">{adjustErrors.who}</span> : "Ketik minimal 2 huruf nama, email, atau sekolah."}>
+            )}
+            {(
+              <Field label={adjust.who.length ? "Tambah peserta lain" : "Peserta"} hint={adjust.touched && adjustErrors.who ? <span className="text-danger">{adjustErrors.who}</span> : "Ketik minimal 2 huruf nama, email, atau sekolah. Bisa memilih lebih dari satu peserta."}>
                 {(id) => (
                   <div className="flex flex-col gap-2">
                     <TextInput id={id} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cari peserta…" autoComplete="off" />
                     {search.trim().length >= 2 && (
                       <ul className="flex flex-col divide-y divide-line-soft rounded-2xl border border-line-soft">
                         {matches.length ? (
-                          matches.map((m) => (
-                            <li key={m.id}>
-                              <button
-                                type="button"
-                                onClick={() => setAdjust({ ...adjust, who: m })}
-                                className="flex min-h-11 w-full flex-col px-4 py-2 text-left hover:bg-canvas"
-                              >
-                                <span className="text-sm font-medium">{m.name}</span>
-                                <span className="text-xs text-ink-muted">{m.email}</span>
-                              </button>
-                            </li>
-                          ))
+                          matches.map((m) => {
+                            const picked = adjust.who.some((x) => x.id === m.id);
+                            return (
+                              <li key={m.id}>
+                                <button
+                                  type="button"
+                                  aria-pressed={picked}
+                                  onClick={() => setAdjust({ ...adjust, who: picked ? adjust.who.filter((x) => x.id !== m.id) : [...adjust.who, m] })}
+                                  className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2 text-left hover:bg-canvas"
+                                >
+                                  <span className="flex min-w-0 flex-col">
+                                    <span className="text-sm font-medium">{m.name}</span>
+                                    <span className="truncate text-xs text-ink-muted">{m.email}</span>
+                                  </span>
+                                  {picked && <Icon name="check" size={16} className="flex-none text-success" />}
+                                </button>
+                              </li>
+                            );
+                          })
                         ) : (
                           <li className="px-4 py-3 text-sm text-ink-muted">Tidak ada peserta cocok.</li>
                         )}

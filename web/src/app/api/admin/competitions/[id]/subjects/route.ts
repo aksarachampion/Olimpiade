@@ -3,17 +3,12 @@ import { getCurrentActor, STAFF_ROLES } from "@/server/auth/session";
 import { db } from "@/server/db";
 import { writeAudit } from "@/server/lib/audit";
 import { AppError, errorResponse } from "@/server/lib/errors";
-import { isCatalogSubject } from "@/lib/subject-catalog";
+import { isEventSubject } from "@/lib/subject-catalog";
 
-const levelMap = {
-  SD: "SD/MI",
-  SMP: "SMP/MTs",
-  SMA: "SMA/MA/SMK",
-  UNIVERSITAS: "Universitas",
-} as const;
 const wib = (d: Date) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(d);
 const schema = z.object({
-  levelCode: z.enum(["SD", "SMP", "SMA", "UNIVERSITAS"]),
+  // Kode jenjang dari tabel education_levels (termasuk jenjang tambahan admin).
+  levelCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,20}$/),
   subjectId: z.string().uuid(),
   windowStartAt: z.string().datetime().transform((value) => new Date(value)),
   startCloseAt: z.string().datetime().transform((value) => new Date(value)),
@@ -42,8 +37,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         include: { educationLevel: { select: { name: true } } },
       });
       if (!master) throw new AppError("VALIDATION", "Pilih mata pelajaran aktif yang sesuai dengan jenjang.");
-      if (!isCatalogSubject(input.levelCode, master.name)) {
-        throw new AppError("VALIDATION", `"${master.name}" bukan mata pelajaran resmi untuk ${levelMap[input.levelCode]}.`);
+      if (!isEventSubject(input.levelCode, master.name, master.code)) {
+        throw new AppError("VALIDATION", `"${master.name}" bukan mata pelajaran resmi atau tambahan untuk ${master.educationLevel.name}.`);
       }
       // Peserta hanya mengikuti mapel jenjangnya sendiri, jadi bentrok dicek per jenjang dalam event yang sama.
       const clash = await tx.competitionSubject.findFirst({

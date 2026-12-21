@@ -108,6 +108,7 @@ export const adminNavGroups: AdminNavGroup[] = [
       { href: "/admin/leaderboard", label: "Kelola Leaderboard", icon: "flag", staffOnly: true },
       { href: "/admin/medali", label: "Distribusi Medal", icon: "medal", ui: "UI-ADM-13B", staffOnly: true },
       { href: "/admin/sertifikat", label: "Sertifikat", icon: "card", ui: "UI-ADM-14", staffOnly: true },
+      { href: "/admin/pembahasan", label: "Pembahasan Soal", icon: "book", staffOnly: true },
     ],
   },
   {

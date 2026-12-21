@@ -12,6 +12,7 @@ import { getProfile, isProfileComplete } from "@/server/modules/profile/service"
 import { awardPoints } from "@/server/modules/loyalty/service";
 import { SETTING_DEFAULTS } from "@/server/lib/settings";
 import { freeTotal, vipTotal, type VipPricing } from "@/lib/pricing";
+import { openLevelIdsFor } from "@/server/modules/master/eligibility";
 import { consentMatchesEvent, hasSubjectsForCheckout, isSubjectForEducationLevel } from "@/lib/registration-flow";
 import { grantKisiSlots } from "@/server/modules/kisi/service";
 import {
@@ -148,12 +149,13 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
     const max = isVip ? c.maxSubjectsVip : c.maxSubjectsFree;
     if (subjectIds.length > max) throw new AppError("VALIDATION", `Maksimal ${max} mata pelajaran.`);
 
-    // Mapel harus milik event ini & sesuai jenjang peserta (DV-09).
+    // Mapel harus milik event ini & sesuai jenjang peserta (DV-09), termasuk jenjang tambahan yang mengizinkan jenjangnya.
     const byId = new Map(c.subjects.map((s) => [s.id, s]));
+    const openLevelIds = await openLevelIdsFor(profile!.educationLevelId!, tx);
     for (const id of subjectIds) {
       const cs = byId.get(id);
       if (!cs || !cs.subject.isActive) throw new AppError("VALIDATION", "Mata pelajaran tidak tersedia di event ini.");
-      if (!isSubjectForEducationLevel(cs.subject.educationLevelId, profile!.educationLevelId!)) {
+      if (!isSubjectForEducationLevel(cs.subject.educationLevelId, profile!.educationLevelId!, openLevelIds)) {
         throw new AppError("VALIDATION", `${cs.subject.name} tidak sesuai jenjang di profilmu.`);
       }
     }
