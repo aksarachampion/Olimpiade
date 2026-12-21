@@ -3,6 +3,8 @@ import { getCurrentActor, STAFF_ROLES } from "@/server/auth/session";
 import { errorResponse } from "@/server/lib/errors";
 import {
   changeLeaderboardStatus,
+  deleteLeaderboardConfig,
+  deleteLeaderboardPrize,
   listLeaderboardConfigs,
   saveLeaderboardConfig,
   getPrizeEligibility,
@@ -45,6 +47,21 @@ export async function POST(request: Request) {
     leaderboardConfigSchema.parse(body);
     const leaderboard = await saveLeaderboardConfig(auth.actor!, body, typeof body.id === "string" ? body.id : undefined);
     return Response.json(jsonSafe({ leaderboard }), { status: 201 });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+const deleteSchema = z.object({ kind: z.enum(["LEADERBOARD", "PRIZE"]).default("LEADERBOARD"), id: z.string().uuid() });
+
+/** Hapus konfigurasi leaderboard atau hadiah utama (yang belum punya pemenang). Ber-audit. */
+export async function DELETE(request: Request) {
+  const auth = await admin();
+  if (auth.response) return auth.response;
+  try {
+    const body = deleteSchema.parse(await request.json());
+    const result = body.kind === "PRIZE" ? await deleteLeaderboardPrize(auth.actor!, body.id) : await deleteLeaderboardConfig(auth.actor!, body.id);
+    return Response.json(jsonSafe(result));
   } catch (error) {
     return errorResponse(error);
   }

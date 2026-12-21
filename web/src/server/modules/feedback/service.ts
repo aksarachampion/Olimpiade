@@ -5,15 +5,13 @@ import { db } from "@/server/db";
 import { invalidState, notFound } from "@/server/lib/errors";
 
 /**
- * Masukan (feedback) opsional peserta setelah mengumpulkan ujian.
+ * Masukan (feedback) opsional peserta setelah mengumpulkan ujian — teks saja (rating ditiadakan atas permintaan klien;
+ * kolom `rating` di tabel dibiarkan kosong).
  * Satu masukan per sesi ujian; mengirim lagi memperbarui isi sebelumnya.
  */
-export const feedbackSchema = z
-  .object({
-    rating: z.number().int().min(1).max(5).nullish(),
-    message: z.string().trim().max(2000, "Masukan maksimal 2.000 karakter").nullish(),
-  })
-  .refine((v) => !!v.rating || !!v.message, { path: ["message"], message: "Isi rating atau tulis masukan terlebih dahulu." });
+export const feedbackSchema = z.object({
+  message: z.string().trim().min(1, "Tulis masukan terlebih dahulu.").max(2000, "Masukan maksimal 2.000 karakter"),
+});
 
 export async function saveExamFeedback(actor: Actor, sessionId: string, raw: unknown) {
   const input = feedbackSchema.parse(raw);
@@ -21,24 +19,23 @@ export async function saveExamFeedback(actor: Actor, sessionId: string, raw: unk
   if (!session || session.userId !== actor.id) throw notFound("Sesi ujian");
   // Waktu habis: sesi mungkin belum ditutup job otomatis, tetapi masukan tetap boleh dikirim.
   if (session.status === "IN_PROGRESS" && session.deadlineAt > new Date()) throw invalidState("Masukan bisa dikirim setelah ujian dikumpulkan.");
-  const data = { rating: input.rating ?? null, message: input.message || null };
+  const data = { message: input.message };
   return db.examFeedback.upsert({
     where: { examSessionId: session.id },
     create: { examSessionId: session.id, competitionSubjectId: session.competitionSubjectId, userId: actor.id, ...data },
     update: data,
-    select: { id: true, rating: true, message: true, updatedAt: true },
+    select: { id: true, message: true, updatedAt: true },
   });
 }
 
 /** Daftar masukan untuk admin (terbaru dulu), opsional per event. */
 export async function listExamFeedback(competitionId?: string, take = 500) {
   const rows = await db.examFeedback.findMany({
-    where: competitionId ? { examSession: { competitionSubject: { competitionId } } } : undefined,
+    where: { message: { not: null }, ...(competitionId ? { examSession: { competitionSubject: { competitionId } } } : {}) },
     orderBy: { createdAt: "desc" },
     take,
     select: {
       id: true,
-      rating: true,
       message: true,
       createdAt: true,
       examSession: {
@@ -51,8 +48,7 @@ export async function listExamFeedback(competitionId?: string, take = 500) {
   });
   return rows.map((r) => ({
     id: r.id,
-    rating: r.rating,
-    message: r.message,
+    message: r.message ?? "",
     createdAt: r.createdAt.toISOString(),
     eventId: r.examSession.competitionSubject.competition.id,
     event: r.examSession.competitionSubject.competition.name,
