@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasKisiEntitlement, kisiAllowance } from "../src/server/modules/registrations/policies.ts";
+import { extraPaidSubjects, hasKisiEntitlement, kisiAllowance } from "../src/server/modules/registrations/policies.ts";
+
+test("each paid extra subject adds one kisi on top of the package base", () => {
+  assert.equal(kisiAllowance("FREE", 1, 0), 1);
+  assert.equal(kisiAllowance("FREE", 1, 2), 3);
+  assert.equal(kisiAllowance("VIP", 2, 1), 3);
+  assert.equal(kisiAllowance("VIP", 10, 1), 3);
+  assert.equal(kisiAllowance("FREE", 1, -3), 1);
+  assert.equal(extraPaidSubjects("FREE", 6, 5), 1);
+  assert.equal(extraPaidSubjects("FREE", 3, 5), 0);
+  assert.equal(extraPaidSubjects("VIP", 7, 5), 2);
+  assert.equal(extraPaidSubjects("VIP", 4, 3), 1);
+});
 
 test("kisi package caps cannot be raised by event settings", () => {
   assert.equal(kisiAllowance("FREE", 10), 1);

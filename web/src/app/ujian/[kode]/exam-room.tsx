@@ -572,11 +572,15 @@ function ExamRunning({
 
   const answeredCount = Object.keys(answers).length;
   const flaggedCount = Object.values(flags).filter(Boolean).length;
+  // Semua soal sudah dijawab → tombol Kumpulkan berubah hijau agar peserta tahu bisa mengumpulkan.
+  const allAnswered = total > 0 && answeredCount >= total;
+  const isLast = cur === total;
   const saving = pendingCount > 0 || submitting;
 
   if (finished) {
     return (
       <Finished
+        sessionId={sessionId}
         exam={exam}
         timeUp={timeUp && !submitted}
         answered={answeredCount}
@@ -660,8 +664,12 @@ function ExamRunning({
             <button
               type="button"
               onClick={() => setConfirmOpen(true)}
-              className="min-h-11 rounded-xl bg-brand-navy px-4 text-sm font-bold text-white hover:bg-[#1b1e33] sm:px-[18px]"
+              className={cx(
+                "inline-flex min-h-11 items-center gap-1.5 rounded-xl px-4 text-sm font-bold text-white sm:px-[18px]",
+                allAnswered ? "bg-success hover:brightness-95" : "bg-brand-navy hover:bg-[#1b1e33]",
+              )}
             >
+              {allAnswered && <Icon name="check" size={16} strokeWidth={2.5} />}
               Kumpulkan
             </button>
           </div>
@@ -832,14 +840,26 @@ function ExamRunning({
               <Icon name="flag" size={18} />
               {isFlagged ? "Ditandai ragu-ragu" : "Tandai ragu-ragu"}
             </button>
-            <button
-              type="button"
-              onClick={() => go(cur + 1)}
-              disabled={cur === total}
-              className="hidden min-h-12 items-center gap-1.5 rounded-xl bg-brand-blue px-[22px] text-sm font-bold text-white hover:bg-brand-blue-deep disabled:opacity-40 lg:inline-flex"
-            >
-              Selanjutnya <Icon name="chevronRight" size={18} />
-            </button>
+            {isLast ? (
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(true)}
+                className={cx(
+                  "hidden min-h-12 items-center gap-1.5 rounded-xl px-[22px] text-sm font-bold text-white lg:inline-flex",
+                  allAnswered ? "bg-success hover:brightness-95" : "bg-brand-navy hover:bg-[#1b1e33]",
+                )}
+              >
+                <Icon name="check" size={18} strokeWidth={2.5} /> Kumpulkan
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => go(cur + 1)}
+                className="hidden min-h-12 items-center gap-1.5 rounded-xl bg-brand-blue px-[22px] text-sm font-bold text-white hover:bg-brand-blue-deep lg:inline-flex"
+              >
+                Selanjutnya <Icon name="chevronRight" size={18} />
+              </button>
+            )}
           </div>
         </section>
 
@@ -883,15 +903,28 @@ function ExamRunning({
             </span>
           )}
         </button>
-        <button
-          type="button"
-          onClick={() => go(cur + 1)}
-          disabled={cur === total}
-          aria-label="Soal selanjutnya"
-          className="flex size-12 flex-none items-center justify-center rounded-xl bg-brand-blue text-white disabled:opacity-40"
-        >
-          <Icon name="chevronRight" />
-        </button>
+        {isLast ? (
+          <button
+            type="button"
+            onClick={() => setConfirmOpen(true)}
+            aria-label="Kumpulkan jawaban"
+            className={cx(
+              "flex size-12 flex-none items-center justify-center rounded-xl text-white",
+              allAnswered ? "bg-success" : "bg-brand-navy",
+            )}
+          >
+            <Icon name="check" strokeWidth={2.5} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => go(cur + 1)}
+            aria-label="Soal selanjutnya"
+            className="flex size-12 flex-none items-center justify-center rounded-xl bg-brand-blue text-white"
+          >
+            <Icon name="chevronRight" />
+          </button>
+        )}
       </nav>
 
       <Modal open={navOpen} onClose={() => setNavOpen(false)} variant="sheet" title="Nomor soal">
@@ -1124,13 +1157,88 @@ function Modal({
   );
 }
 
+/** Masukan opsional setelah ujian: rating 1–5 dan/atau teks bebas. Tidak wajib diisi. */
+function FeedbackForm({ sessionId }: { sessionId: string }) {
+  const [rating, setRating] = useState(0);
+  const [message, setMessage] = useState("");
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [error, setError] = useState("");
+  const send = async (event: { preventDefault(): void }) => {
+    event.preventDefault();
+    if (!rating && !message.trim()) { setError("Pilih rating atau tulis masukan dulu."); return; }
+    setState("sending");
+    setError("");
+    try {
+      const res = await fetch(`/api/exam/sessions/${sessionId}/feedback`, {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ rating: rating || null, message: message.trim() || null }),
+      });
+      const body = await readJson(res);
+      if (!res.ok) throw new Error(body.error?.message ?? "Masukan gagal dikirim.");
+      setState("sent");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Masukan gagal dikirim.");
+      setState("idle");
+    }
+  };
+  if (state === "sent") {
+    return (
+      <p className="flex w-full items-center gap-2 rounded-2xl bg-success-soft px-4 py-3 text-sm font-semibold text-success">
+        <Icon name="check" size={18} /> Terima kasih, masukanmu sudah terkirim.
+      </p>
+    );
+  }
+  return (
+    <form onSubmit={send} className="flex w-full flex-col gap-3 rounded-2xl border border-line p-4">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-sm font-bold">Masukkan feedback <span className="font-medium text-ink-muted">(opsional)</span></span>
+        <span className="text-xs text-ink-muted">Bagaimana pengalamanmu mengerjakan ujian ini?</span>
+      </div>
+      <div role="radiogroup" aria-label="Rating" className="flex gap-1">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={rating === n}
+            aria-label={`${n} bintang`}
+            onClick={() => setRating(rating === n ? 0 : n)}
+            className={cx("flex size-10 items-center justify-center rounded-xl transition", n <= rating ? "text-[#f5b301]" : "text-line hover:text-ink-muted")}
+          >
+            <Icon name="star" size={24} strokeWidth={n <= rating ? 2.4 : 1.8} />
+          </button>
+        ))}
+      </div>
+      <textarea
+        value={message}
+        onChange={(e) => setMessage(e.target.value)}
+        maxLength={2000}
+        rows={3}
+        placeholder="Tulis kesan, kendala, atau saran untuk panitia…"
+        className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm outline-none focus:border-brand-blue"
+      />
+      {error && <p className="text-xs font-semibold text-danger">{error}</p>}
+      <button
+        type="submit"
+        disabled={state === "sending"}
+        className="inline-flex min-h-11 items-center justify-center self-start rounded-xl bg-brand-blue px-[18px] text-sm font-bold text-white hover:bg-brand-blue-deep disabled:opacity-50"
+      >
+        {state === "sending" ? "Mengirim…" : "Kirim feedback"}
+      </button>
+    </form>
+  );
+}
+
 function Finished({
+  sessionId,
   exam,
   timeUp,
   answered,
   total,
   leftCount,
 }: {
+  sessionId: string;
   exam: ExamView;
   timeUp: boolean;
   answered: number;
@@ -1164,6 +1272,7 @@ function Finished({
             Hasil diumumkan H+1 di menu Hasil &amp; Sertifikat.
           </p>
         </div>
+        <FeedbackForm sessionId={sessionId} />
         <div className="flex w-full flex-col gap-2.5 sm:flex-row">
           <ButtonLink href="/kompetisi" variant="navy" className="w-full sm:w-auto">
             Kembali ke Kompetisi Saya

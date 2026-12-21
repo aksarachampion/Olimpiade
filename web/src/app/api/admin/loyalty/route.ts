@@ -8,7 +8,13 @@ export async function GET() {
   return adminRoute(STAFF_ROLES, () => loyaltyOverview());
 }
 
-/** Penyesuaian manual: `{ userId, delta, reason, requestId }` (wajib alasan, ber-audit, idempoten per requestId). */
+/**
+ * Penyesuaian manual: `{ userId | userIds[], delta, reason, requestId }` (wajib alasan, ber-audit, idempoten per requestId).
+ * `userIds` dipakai untuk menambah/mengurangi poin banyak peserta sekaligus.
+ */
 export async function POST(request: Request) {
-  return adminRoute(STAFF_ROLES, async (actor) => ({ transaction: await adjustPoints(actor, await request.json().catch(() => ({}))) }), 201);
+  return adminRoute(STAFF_ROLES, async (actor) => {
+    const transactions = await adjustPoints(actor, await request.json().catch(() => ({})));
+    return { transaction: transactions[0], transactions, count: transactions.length };
+  }, 201);
 }

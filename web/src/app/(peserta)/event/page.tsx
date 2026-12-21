@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { Icon } from "@/components/ui/icon";
 import { Badge, IconTile } from "@/components/ui/primitives";
 import { formatRupiah, type LevelKey } from "@/lib/sample/event";
+import { isHttpGroupLink } from "@/lib/competition-policies";
 import { db } from "@/server/db";
 import { getCurrentActor } from "@/server/auth/session";
 import { getSetting } from "@/server/lib/settings";
@@ -65,7 +66,7 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
       : db.competition.findFirst({
           where: { ...(requestedEventId ? { id: requestedEventId } : { id: { in: openEvents.map((e) => e.id) } }), status: "PUBLISHED", registrationOpenAt: { lte: now }, registrationCloseAt: { gt: now } },
           orderBy: { registrationOpenAt: "asc" },
-          include: { subjects: { where: { status: "SCHEDULED", subject: { isActive: true } }, select: { id: true, durationMinutes: true, questionCount: true, windowStartAt: true, startCloseAt: true, windowEndAt: true, subject: { select: { name: true, educationLevel: { select: { code: true } } } } } } },
+          include: { subjects: { where: { status: "SCHEDULED", subject: { isActive: true } }, select: { id: true, durationMinutes: true, questionCount: true, windowStartAt: true, startCloseAt: true, windowEndAt: true, subject: { select: { name: true, educationLevel: { select: { code: true, name: true, eligibleLevelCodes: true } } } } } } },
         }),
     actor ? db.participantProfile.findUnique({ where: { userId: actor.id }, select: { educationLevel: { select: { code: true, name: true } } } }) : Promise.resolve(null),
     actor && listed.length > 0
@@ -87,10 +88,16 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
   const activeReg = competition ? myRegByEvent.get(competition.id) : undefined;
   const registered = activeReg?.status === "ACTIVE";
   const myExamIds: Record<string, string> = Object.fromEntries(myRegs.map((r) => [r.competitionSubjectId, r.id]));
+  const levelKeyOf = (code: string): LevelKey | null => (code === "SD" || code === "SMP" || code === "SMA" ? code : code === "UNIVERSITAS" ? "PT" : null);
   for (const item of competition?.subjects ?? []) {
-    const code = item.subject.educationLevel.code;
-    const key: LevelKey | null = code === "SD" || code === "SMP" || code === "SMA" ? code : code === "UNIVERSITAS" ? "PT" : null;
-    if (key) subjectsByLevel[key].push({ id: item.id, name: item.subject.name, durationMinutes: item.durationMinutes, questionCount: item.questionCount, windowStartAt: item.windowStartAt.toISOString(), startCloseAt: item.startCloseAt.toISOString(), windowEndAt: item.windowEndAt.toISOString() });
+    const level = item.subject.educationLevel;
+    const key = levelKeyOf(level.code);
+    const times = { durationMinutes: item.durationMinutes, questionCount: item.questionCount, windowStartAt: item.windowStartAt.toISOString(), startCloseAt: item.startCloseAt.toISOString(), windowEndAt: item.windowEndAt.toISOString() };
+    if (key) subjectsByLevel[key].push({ id: item.id, name: item.subject.name, ...times });
+    // Jenjang tambahan (mis. "Umum"): tampil di tab tiap jenjang yang boleh ikut, dengan nama jenjangnya.
+    else for (const k of new Set(level.eligibleLevelCodes.map(levelKeyOf).filter((x): x is LevelKey => !!x))) {
+      subjectsByLevel[k].push({ id: item.id, name: `${item.subject.name} (${level.name})`, ...times });
+    }
   }
   const formatDate = (date: Date | null) => date ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Jakarta" }).format(date) : "Belum ditentukan";
   const facts = [
@@ -169,6 +176,16 @@ export default async function EventPage({ searchParams }: PageProps<"/event">) {
           <div className="bg-hero-gradient relative flex flex-col gap-2.5 overflow-hidden p-6 text-white sm:p-7">
             <span aria-hidden="true" className="absolute -top-[70px] -right-[50px] size-60 rounded-full bg-white/12" />
             <Badge tone={competition ? "lime" : "blue"} className="relative self-start">{registered ? "Kamu sudah terdaftar" : competition ? "Pendaftaran dibuka" : "Belum ada event aktif"}</Badge>
+            {competition?.groupLink && isHttpGroupLink(competition.groupLink) && (
+              <a
+                href={competition.groupLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="relative inline-flex min-h-9 items-center gap-1.5 self-start rounded-full bg-white/15 px-3.5 text-sm font-bold text-white underline-offset-4 hover:bg-white/25 hover:underline"
+              >
+                <Icon name="chat" size={16} /> Gabung grup WhatsApp event <Icon name="arrowUpRight" size={14} />
+              </a>
+            )}
             <h2 className="relative text-2xl font-semibold tracking-tight sm:text-[28px]">
               {competition?.name ?? "Belum ada event yang dibuka"}
             </h2>

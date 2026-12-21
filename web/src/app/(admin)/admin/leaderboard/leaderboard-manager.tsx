@@ -234,6 +234,10 @@ export function LeaderboardManager() {
         <AdminStat label="Publik" value={leaderboards.filter((r) => r.status === "PUBLISHED").length} icon="check" />
         <AdminStat label="Hadiah" value={prizes.length} icon="star" />
       </div>
+      <p className="rounded-2xl bg-brand-blue-soft px-4 py-3 text-sm text-brand-blue-deep">
+        <b>Leaderboard per mata pelajaran muncul otomatis</b> di halaman peserta begitu ranking mapel tersebut dipublikasikan (menu Ranking) — tidak perlu dibuat manual.
+        Konfigurasi di bawah ini opsional: dipakai untuk judul/deskripsi dan kolom yang ditampilkan; yang paling spesifik (mapel &gt; jenjang &gt; event) diutamakan.
+      </p>
       <div className="flex justify-end">
         <AdminButton icon="plus" variant="primary" onClick={() => setDraft(emptyDraft())}>Tambah leaderboard</AdminButton>
       </div>

@@ -148,7 +148,7 @@ export async function publishRanking(actor: Actor, rankingRunId: string, reason?
 
 export const leaderboardSchema = z.object({
   eventId: z.string().uuid().optional(),
-  level: z.enum(["SD", "SMP", "SMA", "UNIVERSITAS"]).optional(),
+  level: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,20}$/).optional(),
   subjectId: z.string().uuid().optional(),
   medal: z.enum(MEDAL_CATEGORIES).optional(),
   q: z.string().trim().max(100).optional(),
@@ -194,38 +194,24 @@ export async function listPublicLeaderboard(raw: unknown, currentUserId?: string
       orderBy: [{ rank: "asc" }, { id: "asc" }],
       skip: (f.page - 1) * f.pageSize,
       take: f.pageSize,
-      select: {
-        id: true,
-        rank: true,
-        isTied: true,
-        awardCategory: true,
-        userId: true,
-        rankingRun: {
-          select: {
-            participantCount: true,
-            competitionSubject: {
-              select: {
-                competition: { select: { name: true } },
-                subject: { select: { name: true, educationLevel: { select: { code: true, name: true } } } },
-              },
-            },
-          },
-        },
-        examSession: { select: { registrationSubject: { select: { registration: { select: { registrationType: true, fullNameSnapshot: true, schoolNameSnapshot: true, user: { select: { profile: { select: { gender: true } } } } } } } } } },
-      },
+      select: publicRowSelect,
     }),
   ]);
+  // Baris milik peserta yang sedang masuk (tanpa filter medal/cari/halaman) untuk kartu pencapaian.
+  const mineRow = currentUserId
+    ? await db.rankingResult.findFirst({
+        where: { userId: currentUserId, rankingRun: { status: "PUBLISHED", competitionSubject: subjectFilter } },
+        orderBy: [{ rank: "asc" }, { id: "asc" }],
+        select: publicRowSelect,
+      })
+    : null;
   const loyalty = await db.loyaltyTransaction.groupBy({
     by: ["userId"],
     where: { userId: { in: rows.map((row) => row.userId) } },
     _sum: { delta: true },
   });
   const loyaltyByUser = new Map(loyalty.map((row) => [row.userId, row._sum.delta ?? 0]));
-  return {
-    total,
-    page: f.page,
-    pageSize: f.pageSize,
-    rows: rows.map((r) => {
+  const toRow = (r: (typeof rows)[number]) => {
       const medal = resolveMedal(r.awardCategory, r.rank, r.rankingRun.participantCount)!;
       const reg = r.examSession.registrationSubject.registration;
       return {
@@ -245,9 +231,35 @@ export async function listPublicLeaderboard(raw: unknown, currentUserId?: string
         isTied: r.isTied,
         isMe: !!currentUserId && r.userId === currentUserId,
       };
-    }),
+  };
+  return {
+    total,
+    page: f.page,
+    pageSize: f.pageSize,
+    rows: rows.map(toRow),
+    mine: mineRow ? toRow(mineRow) : null,
   };
 }
+
+const publicRowSelect = {
+  id: true,
+  rank: true,
+  isTied: true,
+  awardCategory: true,
+  userId: true,
+  rankingRun: {
+    select: {
+      participantCount: true,
+      competitionSubject: {
+        select: {
+          competition: { select: { name: true } },
+          subject: { select: { name: true, educationLevel: { select: { code: true, name: true } } } },
+        },
+      },
+    },
+  },
+  examSession: { select: { registrationSubject: { select: { registration: { select: { registrationType: true, fullNameSnapshot: true, schoolNameSnapshot: true, user: { select: { profile: { select: { gender: true } } } } } } } } } },
+} as const;
 
 export function listRankingRuns(competitionSubjectId: string) {
   return db.rankingRun.findMany({

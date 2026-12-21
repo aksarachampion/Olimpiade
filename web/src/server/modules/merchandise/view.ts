@@ -9,6 +9,8 @@ export type MerchView = {
   description: string | null;
   priceLabel: string;
   imageUrl: string | null;
+  /** Semua foto produk (foto pertama = sampul). */
+  imageUrls: string[];
   /** Tautan internal: catat klik lalu arahkan ke Orderonline.id. */
   buyHref: string;
 };
@@ -37,6 +39,7 @@ export function toMerchView(p: Product): MerchView {
     description: p.description,
     priceLabel: formatRupiah(p.displayPrice),
     imageUrl: productImageUrl(p),
+    imageUrls: imageKeysOf(p).map((_, i) => productImageUrl(p, i)).filter((u): u is string => !!u),
     buyHref: `/api/merchandise/${p.id}/beli`,
   };
 }

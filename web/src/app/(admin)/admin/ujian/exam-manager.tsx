@@ -18,8 +18,9 @@ import { fetchExamOverview } from "./exam-utils";
 import type { ExamSession, ExamWindow, SeriesPoint } from "./exam-types";
 import { LiveMonitor } from "./live-monitor";
 import { ReminderButton } from "./reminder-button";
+import { FeedbackList } from "./feedback-list";
 
-type View = "jendela" | "monitor";
+type View = "jendela" | "monitor" | "feedback";
 
 /** Data monitor dari server. `loaded` false sebelum pemuatan pertama berhasil. */
 export type Sim = {
@@ -220,10 +221,13 @@ export function ExamManager() {
         options={[
           { value: "monitor", label: "Monitor langsung", count: open.length },
           { value: "jendela", label: "Jendela ujian", count: windows.length },
+          { value: "feedback", label: "Feedback peserta" },
         ]}
       />
 
-      {view === "jendela" ? (
+      {view === "feedback" ? (
+        <FeedbackList />
+      ) : view === "jendela" ? (
         <DataTable
           rows={windows}
           columns={columns}

@@ -35,6 +35,26 @@ export function isCatalogSubject(levelCode: string, name: string) {
   return isCatalogLevel(levelCode) && SUBJECT_CATALOG[levelCode].includes(name);
 }
 
+/** Prefiks kode mapel yang ditambahkan admin lewat menu Mata Pelajaran (di luar daftar resmi). */
+export const CUSTOM_SUBJECT_PREFIX = "MP-";
+export function isCustomSubjectCode(code: string) {
+  return code.toUpperCase().startsWith(CUSTOM_SUBJECT_PREFIX);
+}
+
+/**
+ * Mapel yang boleh dijadwalkan di event: daftar resmi per jenjang, ditambah mapel
+ * yang dibuat admin (kode berawalan "MP-"). Data lama/contoh di luar keduanya tetap disembunyikan.
+ */
+export function isEventSubject(levelCode: string, name: string, code: string) {
+  return isCatalogSubject(levelCode, name) || isCustomSubjectCode(code);
+}
+
+/** Kode otomatis untuk mapel tambahan, mis. "MP-SMA-ASTRONOMI". */
+export function customSubjectCode(levelCode: string, name: string) {
+  const slug = name.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toUpperCase().slice(0, 24) || "MAPEL";
+  return `${CUSTOM_SUBJECT_PREFIX}${levelCode.toUpperCase()}-${slug}`.slice(0, 40);
+}
+
 /**
  * Durasi ujian per mapel. Semua 120 menit, kecuali Penalaran Skolastik (Perguruan Tinggi)
  * yang memakai 90 menit sesuai konfigurasi mapel yang sudah ada. Dipakai server saat

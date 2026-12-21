@@ -195,7 +195,8 @@ export function MerchandiseManager() {
     setUploading(true);
     try {
       const form = new FormData();
-      form.set("file", file);
+      // Sampul katalog berasio 1:1 — foto dipotong otomatis ke persegi (tengah) sebelum diunggah.
+      form.set("file", await cropToSquare(file));
       const res = await fetch("/api/admin/merchandise/images", { method: "POST", body: form });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error?.message ?? "Foto gagal diunggah.");
@@ -436,7 +437,7 @@ export function MerchandiseManager() {
                   </label>
                 )}
               </div>
-              <span className="text-xs text-ink-muted">JPG, PNG, atau WebP maksimal 4 MB. Foto pertama menjadi sampul katalog.</span>
+              <span className="text-xs text-ink-muted">JPG, PNG, atau WebP maksimal 4 MB. Foto otomatis dipotong persegi (rasio 1:1) dari tengah. Foto pertama menjadi sampul katalog.</span>
             </div>
           </div>
         )}
@@ -455,4 +456,31 @@ export function MerchandiseManager() {
       />
     </>
   );
+}
+
+/**
+ * Potong foto ke persegi (rasio 1:1, bagian tengah) dan perkecil sisi maksimal 1200 px.
+ * Bila browser gagal membaca gambar, berkas asli dikirim apa adanya (validasi tetap di server).
+ */
+async function cropToSquare(file: File): Promise<File> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const side = Math.min(bitmap.width, bitmap.height);
+    if (bitmap.width === bitmap.height && side <= 1200) { bitmap.close(); return file; }
+    const out = Math.min(side, 1200);
+    const canvas = document.createElement("canvas");
+    canvas.width = out;
+    canvas.height = out;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) { bitmap.close(); return file; }
+    ctx.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, out, out);
+    bitmap.close();
+    const type = file.type === "image/jpeg" ? "image/jpeg" : "image/png";
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.9));
+    if (!blob) return file;
+    const name = file.name.replace(/\.[^.]+$/, "") + (type === "image/jpeg" ? ".jpg" : ".png");
+    return new File([blob], name, { type });
+  } catch {
+    return file;
+  }
 }

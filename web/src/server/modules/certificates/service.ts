@@ -13,6 +13,8 @@ import { resolveIssuingTemplate } from "./templates";
  * Hak sertifikat berasal dari medal hasil ranking PUBLISHED pada setiap mapel: satu
  * peserta dapat memiliki satu sertifikat untuk setiap mapel dalam satu event.
  * Peserta Aktif juga menerima sertifikat (predikat Peserta Aktif, nilai B).
+ * E-Sertifikat & E-Piagam adalah benefit jalur VIP: pendaftaran Gratis tidak diterbitkan sertifikat
+ * (peringkat & medal tetap tampil di Hasil/Leaderboard).
  * File PDF dibuat saat diunduh dari data ini (lihat /api/sertifikat/[id]/pdf).
  */
 
@@ -28,7 +30,7 @@ export async function issueCertificates(actor: Actor, competitionSubjectId: stri
       competitionSubject: { include: { subject: true } },
       results: {
         include: {
-          examSession: { select: { registrationSubject: { select: { registration: { select: { fullNameSnapshot: true, schoolNameSnapshot: true } } } } } },
+          examSession: { select: { registrationSubject: { select: { registration: { select: { fullNameSnapshot: true, schoolNameSnapshot: true, registrationType: true } } } } } },
         },
       },
     },
@@ -42,9 +44,14 @@ export async function issueCertificates(actor: Actor, competitionSubjectId: stri
 
   let issued = 0;
   let skippedActive = 0;
+  let skippedFree = 0;
   for (const r of run.results) {
     const medal = resolveMedal(r.awardCategory, r.rank, run.participantCount);
     if (!medal) continue;
+    if (r.examSession.registrationSubject.registration.registrationType !== "VIP") {
+      skippedFree++;
+      continue;
+    }
     const type = certificateTypeForMedal(medal);
     // Satu sertifikat aktif per peserta per mapel. Perubahan hasil setelah terbit harus lewat koreksi resmi.
     const active = await db.certificate.findFirst({
@@ -79,9 +86,9 @@ export async function issueCertificates(actor: Actor, competitionSubjectId: stri
     issued++;
   }
   await db.$transaction((tx) =>
-    writeAudit(tx, { actor, action: "CERTIFICATE.ISSUE", entityType: "competition_subjects", entityId: competitionSubjectId, after: { issued, skippedActive } }),
+    writeAudit(tx, { actor, action: "CERTIFICATE.ISSUE", entityType: "competition_subjects", entityId: competitionSubjectId, after: { issued, skippedActive, skippedFree } }),
   );
-  return { issued, skippedActive };
+  return { issued, skippedActive, skippedFree };
 }
 
 /** Verifikasi publik lewat QR (F-036). Hanya data minimum yang ditampilkan. */

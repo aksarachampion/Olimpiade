@@ -544,8 +544,59 @@ function Features({ t }: { t: LandingDict }) {
             <ChatMini t={t} />
           </article>
         </div>
+        <CompareTable c={t.features.compare} />
       </div>
     </section>
+  );
+}
+
+/** Tabel perbandingan keuntungan jalur VIP dan Gratis. */
+function CompareTable({ c }: { c: LandingDict["features"]["compare"] }) {
+  const cellValue = (v: boolean | string, vip: boolean) =>
+    v === true ? (
+      <span className={`inline-flex size-7 items-center justify-center rounded-full ${vip ? "bg-[#e3ff3b] text-[#252943]" : "bg-[#eef0ff] text-[#3a4efb]"}`}>
+        <Icon name="check" size={16} strokeWidth={2.5} />
+        <span className="sr-only">Ya</span>
+      </span>
+    ) : v === false ? (
+      <span className={`inline-flex size-7 items-center justify-center rounded-full bg-[#f6f8fc] text-[#9aa0b4] dark:bg-white/[0.06]`}>
+        <Icon name="close" size={14} strokeWidth={2.5} />
+        <span className="sr-only">Tidak</span>
+      </span>
+    ) : (
+      <span className={`text-[13.5px] font-semibold ${INK}`}>{v}</span>
+    );
+  return (
+    <div className={`rv mt-4 overflow-hidden p-0 ${CARD}`}>
+      <div className="flex flex-col gap-1 px-6 pt-6">
+        <h3 className={`text-[18px] font-semibold tracking-tight ${INK}`}>{c.title}</h3>
+        <p className={`text-[14px] ${MUTED}`}>{c.sub}</p>
+      </div>
+      <div className="overflow-x-auto px-2 pb-3 sm:px-4">
+        <table className="mt-4 w-full min-w-[420px] border-separate border-spacing-0 text-left">
+          <thead>
+            <tr>
+              <th scope="col" className={`px-4 py-3 text-[12px] font-semibold tracking-wide uppercase ${MUTED}`}>{c.feature}</th>
+              <th scope="col" className="w-[28%] px-4 py-3 text-center">
+                <span className="rounded-full bg-[#e3ff3b] px-3 py-1 text-[12px] font-bold text-[#252943]">{c.vip}</span>
+              </th>
+              <th scope="col" className="w-[28%] px-4 py-3 text-center">
+                <span className="rounded-full bg-[#eef0ff] px-3 py-1 text-[12px] font-bold text-[#3a4efb] dark:bg-white/10 dark:text-[#62e4d4]">{c.free}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.rows.map((row) => (
+              <tr key={row.label}>
+                <th scope="row" className={`border-t border-[#e6e8f2] px-4 py-3.5 text-[14px] font-medium dark:border-white/10 ${INK}`}>{row.label}</th>
+                <td className="border-t border-[#e6e8f2] bg-[#fbffe0]/60 px-4 py-3.5 text-center dark:border-white/10 dark:bg-white/[0.03]">{cellValue(row.vip, true)}</td>
+                <td className="border-t border-[#e6e8f2] px-4 py-3.5 text-center dark:border-white/10">{cellValue(row.free, false)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

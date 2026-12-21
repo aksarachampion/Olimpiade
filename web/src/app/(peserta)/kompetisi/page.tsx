@@ -12,6 +12,7 @@ import {
   registrationTypeLabel,
 } from "@/server/modules/registrations/current-registration";
 import { DeviceCheck } from "./device-check";
+import { KisiCard } from "./kisi-card";
 
 export const metadata: Metadata = { title: "Kompetisi Saya" };
 
@@ -228,6 +229,7 @@ export default async function KompetisiPage() {
               )}
             </Card>
           )}
+          {registration && <div className="md:col-span-2 xl:col-span-1"><KisiCard /></div>}
           <DeviceCheck />
 
           <Card id="panduan" className="flex scroll-mt-24 flex-col gap-3">

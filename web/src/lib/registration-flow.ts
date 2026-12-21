@@ -1,9 +1,13 @@
-export function isSubjectForEducationLevel(subjectLevelId: string, profileLevelId: string) {
-  return subjectLevelId === profileLevelId;
+/**
+ * Mapel boleh diikuti bila jenjangnya sama dengan jenjang profil, atau termasuk jenjang tambahan
+ * (kategori terbuka) yang mengizinkan jenjang profil tersebut (`openLevelIds`).
+ */
+export function isSubjectForEducationLevel(subjectLevelId: string, profileLevelId: string, openLevelIds: readonly string[] = []) {
+  return subjectLevelId === profileLevelId || openLevelIds.includes(subjectLevelId);
 }
 
-export function subjectsForEducationLevel<T extends { educationLevelId: string }>(subjects: T[], profileLevelId: string) {
-  return subjects.filter((subject) => isSubjectForEducationLevel(subject.educationLevelId, profileLevelId));
+export function subjectsForEducationLevel<T extends { educationLevelId: string }>(subjects: T[], profileLevelId: string, openLevelIds: readonly string[] = []) {
+  return subjects.filter((subject) => isSubjectForEducationLevel(subject.educationLevelId, profileLevelId, openLevelIds));
 }
 
 export function retainSelectedSubjects(selected: string[], available: string[]) {

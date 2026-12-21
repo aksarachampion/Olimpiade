@@ -99,9 +99,10 @@ export function CertificateManager() {
   async function issue(s: SubjectRow) {
     setBusy("issue");
     try {
-      const res = await apiFetch<{ issued: number; skippedActive: number }>("/api/admin/ranking", { method: "POST", body: { action: "issue", competitionSubjectId: s.id } });
+      const res = await apiFetch<{ issued: number; skippedActive: number; skippedFree?: number }>("/api/admin/ranking", { method: "POST", body: { action: "issue", competitionSubjectId: s.id } });
+      const free = res.skippedFree ? ` · ${res.skippedFree} peserta Gratis tidak mendapat sertifikat (benefit VIP)` : "";
       toast(
-        res.issued ? `${res.issued} sertifikat ${s.subject} diterbitkan${res.skippedActive ? ` (${res.skippedActive} sudah punya sertifikat aktif)` : ""}.` : "Tidak ada sertifikat baru: semua peserta sudah punya sertifikat aktif.",
+        res.issued ? `${res.issued} sertifikat ${s.subject} diterbitkan${res.skippedActive ? ` (${res.skippedActive} sudah punya sertifikat aktif)` : ""}${free}.` : `Tidak ada sertifikat baru: semua peserta VIP sudah punya sertifikat aktif${free}.`,
         res.issued ? "success" : "info",
       );
       await load(eventId);

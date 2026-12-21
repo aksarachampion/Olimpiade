@@ -6,6 +6,9 @@ type Item = { icon: IconName; title: string; text: string };
 type Faq = { q: string; a: string };
 type Testimonial = { name: string; role: string; quote: string };
 
+/** Tabel perbandingan jalur: true = termasuk, false = tidak, string = keterangan. */
+export type Compare = { title: string; sub: string; feature: string; vip: string; free: string; rows: { label: string; vip: boolean | string; free: boolean | string }[] };
+
 export type LandingDict = {
   nav: { about: string; features: string; levels: string; steps: string; faq: string; login: string; register: string; menu: string; close: string; langLabel: string };
   hero: { badge: string; line1: string; line2: string; accent: string; sub: string; ctaPrimary: string; ctaSecondary: string };
@@ -20,7 +23,7 @@ export type LandingDict = {
   marquee: string[];
   announce: { lead: string; close: string; items: { label: string; href: string }[] };
   about: { kicker: string; title: string; body: string; points: Item[] };
-  features: { kicker: string; title: string; sub: string; items: Item[] };
+  features: { kicker: string; title: string; sub: string; items: Item[]; compare: Compare };
   levels: { kicker: string; title: string; sub: string; items: { tag: string; title: string; text: string }[] };
   steps: { kicker: string; title: string; sub: string; items: { title: string; text: string }[]; cta: string };
   testimonials: { kicker: string; title: string; prev: string; next: string; items: Testimonial[] };
@@ -95,11 +98,24 @@ const id: LandingDict = {
     items: [
       { icon: "calendar", title: "Ujian online terjadwal", text: "Pilih event dan mapel, lalu kerjakan ujian sesuai jadwal dari perangkatmu." },
       { icon: "star", title: "Leaderboard & poin loyalti", text: "Pantau peringkatmu dan kumpulkan poin dari setiap event yang kamu ikuti." },
-      { icon: "medal", title: "Sertifikat digital", text: "Unduh sertifikat dalam PDF begitu hasil diumumkan." },
-      { icon: "book", title: "Buku panduan", text: "Kisi-kisi dan aturan lomba bisa dibaca sebelum kamu mendaftar." },
+      { icon: "medal", title: "Sertifikat digital", text: "Peserta VIP mengunduh e-sertifikat & e-piagam dalam PDF begitu hasil diumumkan." },
+      { icon: "book", title: "Buku panduan & kisi-kisi", text: "Aturan lomba bisa dibaca sebelum mendaftar. Kisi-kisi per mapel untuk peserta pertama (kuota terbatas), Gratis maupun VIP." },
       { icon: "card", title: "Jalur gratis & VIP", text: "Ikut lewat jalur Gratis dengan menyelesaikan syarat, atau pilih VIP tanpa syarat. Keduanya sudah termasuk 5 mapel." },
       { icon: "chat", title: "Admin siap membantu", text: "Ada kendala? Hubungi panitia langsung lewat WhatsApp." },
     ],
+    compare: {
+      title: "VIP vs Gratis",
+      sub: "Bandingkan keuntungan tiap jalur sebelum mendaftar.",
+      feature: "Keuntungan",
+      vip: "VIP",
+      free: "Gratis",
+      rows: [
+        { label: "Upload persyaratan", vip: "Tidak perlu", free: "Wajib" },
+        { label: "E-Sertifikat & E-Piagam", vip: true, free: false },
+        { label: "Pembahasan soal", vip: true, free: false },
+        { label: "Poin loyalti", vip: "+5 poin", free: false },
+      ],
+    },
   },
   levels: {
     kicker: "Untuk siapa",
@@ -215,11 +231,24 @@ const en: LandingDict = {
     items: [
       { icon: "calendar", title: "Scheduled online exams", text: "Pick an event and subject, then take the exam on schedule from your own device." },
       { icon: "star", title: "Leaderboard & loyalty points", text: "Track your rank and earn points from every event you join." },
-      { icon: "medal", title: "Digital certificates", text: "Download your PDF certificate as soon as results are announced." },
-      { icon: "book", title: "Guidebook", text: "Read the syllabus and rules before you register." },
+      { icon: "medal", title: "Digital certificates", text: "VIP participants download their e-certificate & e-award as PDF as soon as results are announced." },
+      { icon: "book", title: "Guidebook & syllabus", text: "Read the rules before you register. Per-subject syllabus for the first registrants (limited quota), Free or VIP." },
       { icon: "card", title: "Free & VIP tracks", text: "Join the Free track by completing the requirements, or go VIP with no requirements. Both include 5 subjects." },
       { icon: "chat", title: "Admins ready to help", text: "Stuck? Reach the committee directly on WhatsApp." },
     ],
+    compare: {
+      title: "VIP vs Free",
+      sub: "Compare what each track includes before you register.",
+      feature: "Benefit",
+      vip: "VIP",
+      free: "Free",
+      rows: [
+        { label: "Upload requirements", vip: "Not needed", free: "Required" },
+        { label: "E-Certificate & E-Award", vip: true, free: false },
+        { label: "Answer explanations", vip: true, free: false },
+        { label: "Loyalty points", vip: "+5 points", free: false },
+      ],
+    },
   },
   levels: {
     kicker: "Who it's for",

@@ -5,6 +5,7 @@ import { AdminButton, AdminStat, SidePanel, StatusPill } from "@/components/admi
 import { PageHeader } from "@/components/layout/page-header";
 import { FilePicker } from "@/components/ui/file-picker";
 import { readJson } from "@/lib/read-json";
+import { KisiManager } from "./kisi-manager";
 
 type EvidenceStatus = "SUBMITTED" | "APPROVED" | "REJECTED";
 type EvidenceRow = {
@@ -74,7 +75,7 @@ const accessLabel: Record<VipBenefit["accessStatus"], string> = {
 const dateTime = (value: string) => new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 
 export function EvidenceBenefitManager() {
-  const [tab, setTab] = useState<"evidence" | "vip">("evidence");
+  const [tab, setTab] = useState<"evidence" | "kisi" | "vip">("evidence");
   const [status, setStatus] = useState<EvidenceStatus | "ALL">("SUBMITTED");
   const [q, setQ] = useState("");
   const [competitionId, setCompetitionId] = useState("");
@@ -246,16 +247,19 @@ export function EvidenceBenefitManager() {
 
   return (
     <>
-      <PageHeader title="Verifikasi Bukti & Benefit VIP" subtitle="Tinjau bukti peserta Gratis dan kelola benefit 300 akun VIP pertama." showBack={false} />
+      <PageHeader title="Verifikasi Bukti & Benefit VIP" subtitle="Tinjau bukti peserta Gratis, kelola kisi-kisi per mapel, dan benefit VIP." showBack={false} />
       {reviewSuccess && <p role="status" className="rounded-xl bg-success-soft px-3 py-2 text-sm text-success">{reviewSuccess}</p>}
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Jenis pengelolaan">
         <button type="button" role="tab" aria-selected={tab === "evidence"} onClick={() => setTab("evidence")} className={`min-h-10 rounded-full px-4 text-sm font-semibold ${tab === "evidence" ? "bg-brand-navy text-white" : "border border-line bg-surface text-ink"}`}>Bukti Gratis</button>
-        <button type="button" role="tab" aria-selected={tab === "vip"} onClick={() => setTab("vip")} className={`min-h-10 rounded-full px-4 text-sm font-semibold ${tab === "vip" ? "bg-brand-navy text-white" : "border border-line bg-surface text-ink"}`}>Benefit VIP 300</button>
+        <button type="button" role="tab" aria-selected={tab === "kisi"} onClick={() => setTab("kisi")} className={`min-h-10 rounded-full px-4 text-sm font-semibold ${tab === "kisi" ? "bg-brand-navy text-white" : "border border-line bg-surface text-ink"}`}>Kisi-kisi per mapel</button>
+        <button type="button" role="tab" aria-selected={tab === "vip"} onClick={() => setTab("vip")} className={`min-h-10 rounded-full px-4 text-sm font-semibold ${tab === "vip" ? "bg-brand-navy text-white" : "border border-line bg-surface text-ink"}`}>Benefit VIP 300 (lama)</button>
       </div>
 
       {error && <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">{error}</p>}
 
-      {tab === "evidence" ? (
+      {tab === "kisi" ? (
+        <KisiManager />
+      ) : tab === "evidence" ? (
         <section className="flex flex-col gap-4 rounded-3xl bg-surface p-4 shadow-sm sm:p-5" aria-label="Antrean bukti pendaftaran Gratis">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-muted">Cari peserta

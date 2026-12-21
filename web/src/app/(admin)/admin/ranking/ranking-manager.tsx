@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Badge, Note, cx } from "@/components/ui/primitives";
 import type { MedalCategory } from "@/lib/medal";
+import { RankingBoard } from "./ranking-board";
 import { EventFilter, LoadError, MedalBadge, ReasonDialog, apiFetch, errorMessage, fmtDateTime, fmtDuration, type Competition } from "../_hasil/shared";
 
 type RunSummary = {
@@ -310,6 +311,8 @@ export function RankingManager() {
           );
         }}
       />
+
+      <RankingBoard subjects={subjects} />
 
       <SidePanel
         open={!!current}
