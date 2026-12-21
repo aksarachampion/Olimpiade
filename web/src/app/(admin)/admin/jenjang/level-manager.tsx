@@ -41,6 +41,22 @@ export function LevelManager() {
   const [toggle, setToggle] = useState<Level | null>(null);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [removing, setRemoving] = useState<Level | null>(null);
+
+  const remove = async (l: Level) => {
+    setBusy(true);
+    try {
+      const res = await adminFetch<{ deletedSubjects: number }>(`/api/admin/master/levels/${l.id}`, "DELETE");
+      toast(res.deletedSubjects ? `${l.name} dan ${res.deletedSubjects} mapelnya dihapus` : `${l.name} dihapus`, "warning");
+      setRemoving(null);
+      await load();
+    } catch (e) {
+      toast(errorMessage(e), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const editLevel = (l: Level) => setDraft({ id: l.id, name: l.name, code: l.code, codeTouched: true, eligible: l.eligibleLevelCodes, touched: false });
 
   const draftErrors = draft
     ? {
@@ -130,7 +146,6 @@ export function LevelManager() {
         ) : (
           <span className="flex flex-wrap items-center gap-1">
             {l.eligibleLevelCodes.map((c) => <span key={c} className="rounded-full bg-brand-blue-soft px-2 py-0.5 text-xs font-semibold text-brand-blue-deep">{baseLabel(c)}</span>)}
-            <button type="button" onClick={() => setDraft({ id: l.id, name: l.name, code: l.code, codeTouched: true, eligible: l.eligibleLevelCodes, touched: false })} className="ml-1 text-xs font-semibold text-brand-blue-deep hover:underline">Ubah</button>
           </span>
         ),
     },
@@ -145,6 +160,21 @@ export function LevelManager() {
       render: (l) => <Toggle checked={l.isActive} onChange={() => setToggle(l)} label={`${l.isActive ? "Nonaktifkan" : "Aktifkan"} ${l.name}`} />,
     },
     { key: "updated", header: "Diubah", secondary: true, value: (l) => fmtDate(l.updatedAt, true) },
+    {
+      key: "actions",
+      header: "Aksi",
+      align: "right",
+      value: () => "",
+      render: (l) =>
+        isBase(l.code) ? (
+          <span className="text-xs text-ink-muted">Bawaan · tidak bisa dihapus</span>
+        ) : (
+          <span className="flex justify-end gap-1.5">
+            <AdminButton variant="ghost" icon="edit" onClick={() => editLevel(l)}>Edit</AdminButton>
+            <AdminButton variant="ghost" icon="trash" disabled={busy} onClick={() => setRemoving(l)}>Hapus</AdminButton>
+          </span>
+        ),
+    },
   ];
 
   return (
@@ -167,7 +197,8 @@ export function LevelManager() {
       <Note>
         4 jenjang dasar (SD, SMP, SMA, Universitas) tidak berubah: pesertanya hanya mengikuti mapel jenjangnya sendiri. Jenjang tambahan (mis. &quot;Umum&quot;)
         bisa diikuti peserta dari jenjang yang dicentang, di samping mapel jenjangnya sendiri; tambahkan mapelnya di menu Mata Pelajaran lalu jadwalkan di
-        Event. Menonaktifkan jenjang menyembunyikannya dari pilihan baru tanpa menghapus data lama.
+        Event. Jenjang tambahan bisa diedit &amp; dihapus selama belum dipakai peserta/pendaftaran; 4 jenjang dasar tidak bisa dihapus. Menonaktifkan jenjang
+        menyembunyikannya dari pilihan baru tanpa menghapus data lama.
       </Note>
 
       {error ? (
@@ -242,6 +273,24 @@ export function LevelManager() {
           </div>
         )}
       </SidePanel>
+
+      <ConfirmDialog
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        danger
+        title={`Hapus jenjang ${removing?.name ?? ""}?`}
+        text={
+          removing && removing._count.profiles + removing._count.registrations > 0
+            ? `Jenjang ini sudah dipakai ${removing._count.profiles} profil peserta dan ${removing._count.registrations} pendaftaran, jadi tidak bisa dihapus. Nonaktifkan saja.`
+            : removing?._count.subjects
+              ? `${removing._count.subjects} mapel di jenjang ini ikut terhapus (hanya bisa bila belum dijadwalkan di event atau berisi soal). Tindakan tercatat di audit log.`
+              : "Jenjang dihapus permanen. Tindakan tercatat di audit log."
+        }
+        confirmLabel="Hapus"
+        onConfirm={() => {
+          if (removing && !busy) void remove(removing);
+        }}
+      />
 
       <ConfirmDialog
         open={!!toggle}

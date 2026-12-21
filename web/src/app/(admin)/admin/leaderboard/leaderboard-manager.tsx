@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
-import { AdminButton, AdminStat, DataTable, SidePanel, StatusPill, TextArea, TextInput, useToast, type Column } from "@/components/admin/kit";
+import { AdminButton, AdminStat, ConfirmDialog, DataTable, SidePanel, StatusPill, TextArea, TextInput, useToast, type Column } from "@/components/admin/kit";
 import { adminFetch, errorMessage } from "@/components/admin/admin-api";
 
 type Option = { id: string; name: string; code?: string };
@@ -83,6 +83,7 @@ export function LeaderboardManager() {
   const [winnerId, setWinnerId] = useState("");
   const [profileDraft, setProfileDraft] = useState<{ userId: string; fullName: string; schoolName: string; gender: "MALE" | "FEMALE"; reason: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState<{ kind: "LEADERBOARD" | "PRIZE"; id: string; name: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -105,6 +106,27 @@ export function LeaderboardManager() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- memuat konfigurasi saat panel dibuka
     void load();
   }, [load]);
+
+  const remove = async (target: { kind: "LEADERBOARD" | "PRIZE"; id: string; name: string }) => {
+    setBusy(true);
+    try {
+      await adminFetch("/api/admin/leaderboards", "DELETE", { kind: target.kind, id: target.id });
+      toast(`${target.name} dihapus.`, "warning");
+      setRemoving(null);
+      await load();
+    } catch (error) {
+      toast(errorMessage(error), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const editLeaderboard = (r: Leaderboard) => setDraft({
+    id: r.id, name: r.name, description: r.description ?? "", rankingMode: r.rankingMode,
+    participantCategory: r.participantCategory, competitionId: r.competitionId ?? "", educationLevelId: r.educationLevelId ?? "",
+    subjectId: r.subjectId ?? "", columns: r.columns, rankOrder: r.rankOrder,
+    minLoyaltyPoints: r.minLoyaltyPoints, minScorePoints: r.minScorePoints,
+  });
 
   const saveLeaderboard = async () => {
     if (!draft) return;
@@ -224,6 +246,18 @@ export function LeaderboardManager() {
   const leaderboardColumns: Column<Leaderboard>[] = [
     { key: "name", header: "Leaderboard", value: (r) => r.name, render: (r) => <span className="flex flex-col"><b>{r.name}</b><span className="text-xs text-ink-muted">{r.rankingMode === "SCORE" ? "Poin skor" : "Poin loyalti"} · {r.participantCategory}</span></span> },
     { key: "status", header: "Status", value: (r) => r.status, render: (r) => <StatusPill status={r.status === "PUBLISHED" ? "ACTIVE" : r.status} label={{ DRAFT: "Draft", PUBLISHED: "Publik", SUPERSEDED: "Digantikan", INACTIVE: "Nonaktif" }[r.status]} /> },
+    {
+      key: "actions",
+      header: "Aksi",
+      align: "right",
+      value: () => "",
+      render: (r) => (
+        <span className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <AdminButton variant="ghost" icon="edit" onClick={() => editLeaderboard(r)}>Edit</AdminButton>
+          <AdminButton variant="ghost" icon="trash" disabled={busy} onClick={() => setRemoving({ kind: "LEADERBOARD", id: r.id, name: r.name })}>Hapus</AdminButton>
+        </span>
+      ),
+    },
   ];
 
   return (
@@ -241,12 +275,7 @@ export function LeaderboardManager() {
       <div className="flex justify-end">
         <AdminButton icon="plus" variant="primary" onClick={() => setDraft(emptyDraft())}>Tambah leaderboard</AdminButton>
       </div>
-      <DataTable columns={leaderboardColumns} rows={leaderboards} getKey={(r) => r.id} emptyText="Belum ada leaderboard." onRowClick={(r) => setDraft({
-        id: r.id, name: r.name, description: r.description ?? "", rankingMode: r.rankingMode,
-        participantCategory: r.participantCategory, competitionId: r.competitionId ?? "", educationLevelId: r.educationLevelId ?? "",
-        subjectId: r.subjectId ?? "", columns: r.columns, rankOrder: r.rankOrder,
-        minLoyaltyPoints: r.minLoyaltyPoints, minScorePoints: r.minScorePoints,
-      })} />
+      <DataTable columns={leaderboardColumns} rows={leaderboards} getKey={(r) => r.id} emptyText="Belum ada leaderboard." onRowClick={editLeaderboard} />
       {leaderboards.map((row) => row.status !== "PUBLISHED" && (
         <AdminButton key={row.id} onClick={() => void publish(row)} disabled={busy}>Publikasikan {row.name}</AdminButton>
       ))}
@@ -264,7 +293,8 @@ export function LeaderboardManager() {
             <div className="flex flex-wrap items-end gap-2">
               <input className="h-10 rounded-xl border border-line px-3 text-sm" placeholder="UUID peserta pemenang" value={winnerId} onChange={(e) => setWinnerId(e.target.value)} />
               <AdminButton disabled={busy || !winnerId} onClick={() => void assignWinner(prize)}>Tetapkan</AdminButton>
-              <AdminButton onClick={() => setPrizeDraft(prize)}>Edit</AdminButton>
+              <AdminButton icon="edit" onClick={() => setPrizeDraft(prize)}>Edit</AdminButton>
+              {!prize.winnerUserId && <AdminButton variant="ghost" icon="trash" disabled={busy} onClick={() => setRemoving({ kind: "PRIZE", id: prize.id, name: prize.name })}>Hapus</AdminButton>}
               {prize.winnerUser && <AdminButton onClick={() => setProfileDraft({
                 userId: prize.winnerUser!.id,
                 fullName: prize.winnerUser!.profile?.fullName ?? prize.winnerUser!.name,
@@ -321,6 +351,19 @@ export function LeaderboardManager() {
           </div>
         )}
       </SidePanel>
+      <ConfirmDialog
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        danger
+        title={`Hapus ${removing?.name ?? ""}?`}
+        text={removing?.kind === "PRIZE"
+          ? "Hadiah ini dihapus permanen. Tindakan tercatat di audit log."
+          : "Konfigurasi ini dihapus permanen. Leaderboard otomatis per mapel (dari ranking yang dipublikasikan) tetap tampil dengan tampilan bawaan."}
+        confirmLabel="Hapus"
+        onConfirm={() => {
+          if (removing && !busy) void remove(removing);
+        }}
+      />
       <SidePanel open={!!profileDraft} onClose={() => setProfileDraft(null)} title="Edit Profil Juara" wide>
         {profileDraft && (
           <div className="flex flex-col gap-4">

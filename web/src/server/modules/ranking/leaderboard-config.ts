@@ -78,6 +78,32 @@ export async function changeLeaderboardStatus(actor: Actor, id: string, status: 
   });
 }
 
+/**
+ * Hapus konfigurasi leaderboard buatan admin. Leaderboard otomatis per mapel (dari ranking yang dipublikasikan)
+ * bukan konfigurasi dan tidak ikut terhapus — halaman peserta kembali memakai tampilan bawaan.
+ */
+export async function deleteLeaderboardConfig(actor: Actor, id: string) {
+  return db.$transaction(async (tx) => {
+    const before = await tx.leaderboardConfig.findUnique({ where: { id } });
+    if (!before) throw notFound("Leaderboard");
+    await tx.leaderboardConfig.delete({ where: { id } });
+    await writeAudit(tx, { actor, action: "LEADERBOARD.DELETE", entityType: "leaderboard_configs", entityId: id, before });
+    return { id };
+  });
+}
+
+/** Hapus hadiah utama yang belum punya pemenang. */
+export async function deleteLeaderboardPrize(actor: Actor, id: string) {
+  return db.$transaction(async (tx) => {
+    const before = await tx.leaderboardPrize.findUnique({ where: { id } });
+    if (!before) throw notFound("Hadiah");
+    if (before.winnerUserId) throw invalidState("Hadiah yang sudah punya pemenang tidak bisa dihapus. Nonaktifkan saja.");
+    await tx.leaderboardPrize.delete({ where: { id } });
+    await writeAudit(tx, { actor, action: "LEADERBOARD_PRIZE.DELETE", entityType: "leaderboard_prizes", entityId: id, before });
+    return { id };
+  });
+}
+
 export const prizeSchema = z.object({
   name: z.string().trim().min(3).max(150),
   description: z.string().trim().max(5000).optional(),

@@ -37,6 +37,45 @@ export function SubjectManager() {
   const [toggle, setToggle] = useState<Subject | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState<{ name: string; description: string; levelIds: string[]; touched: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ subject: Subject; name: string; description: string } | null>(null);
+  const [removing, setRemoving] = useState<Subject | null>(null);
+
+  const submitEdit = async () => {
+    if (!editing || editing.name.trim().length < 2) return;
+    const s = editing.subject;
+    setBusy(true);
+    try {
+      await adminFetch(`/api/admin/master/subjects/${s.id}`, "PATCH", {
+        educationLevelId: s.educationLevelId,
+        code: s.code,
+        name: editing.name.trim(),
+        description: editing.description.trim() || undefined,
+        sortOrder: s.sortOrder,
+        isActive: s.isActive,
+      });
+      toast(`${editing.name.trim()} (${s.educationLevel.name}) diperbarui`, "success");
+      setEditing(null);
+      await load();
+    } catch (e) {
+      toast(errorMessage(e), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (s: Subject) => {
+    setBusy(true);
+    try {
+      await adminFetch(`/api/admin/master/subjects/${s.id}`, "DELETE");
+      toast(`${s.name} (${s.educationLevel.name}) dihapus`, "warning");
+      setRemoving(null);
+      await load();
+    } catch (e) {
+      toast(errorMessage(e), "danger");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const addErrors = adding
     ? { name: adding.name.trim().length < 2 ? "Nama mapel minimal 2 karakter" : "", levels: adding.levelIds.length ? "" : "Pilih minimal satu jenjang" }
@@ -131,6 +170,21 @@ export function SubjectManager() {
       value: (s) => (s.isActive ? "Ya" : "Tidak"),
       render: (s) => <Toggle checked={s.isActive} onChange={() => setToggle(s)} label={`${s.isActive ? "Nonaktifkan" : "Aktifkan"} ${s.name} ${s.educationLevel.name}`} />,
     },
+    {
+      key: "actions",
+      header: "Aksi",
+      align: "right",
+      value: () => "",
+      render: (s) =>
+        custom(s) ? (
+          <span className="flex justify-end gap-1.5">
+            <AdminButton variant="ghost" icon="edit" onClick={() => setEditing({ subject: s, name: s.name, description: s.description ?? "" })}>Edit</AdminButton>
+            <AdminButton variant="ghost" icon="trash" disabled={busy} onClick={() => setRemoving(s)}>Hapus</AdminButton>
+          </span>
+        ) : (
+          <span className="text-xs text-ink-muted">Bawaan · tidak bisa dihapus</span>
+        ),
+    },
   ];
 
   return (
@@ -152,7 +206,8 @@ export function SubjectManager() {
 
       <Note>
         Form event menawarkan mapel dari daftar resmi per jenjang dan mapel yang ditambahkan lewat tombol &quot;Tambah mapel&quot;. Satu mapel bisa dibuat untuk
-        beberapa jenjang sekaligus (mis. SMA + Universitas); tiap jenjang tetap punya ranking sendiri. Mapel &quot;di luar katalog&quot; adalah data lama/contoh yang tidak muncul di form event.
+        beberapa jenjang sekaligus (mis. SMA + Universitas); tiap jenjang tetap punya ranking sendiri. Mapel tambahan admin bisa diedit &amp; dihapus (selama belum
+        dipakai event/soal); mapel bawaan tidak bisa dihapus, cukup dinonaktifkan. Mapel &quot;di luar katalog&quot; adalah data lama/contoh yang tidak muncul di form event.
       </Note>
 
       <Segmented
@@ -242,6 +297,50 @@ export function SubjectManager() {
           </div>
         )}
       </SidePanel>
+
+      <SidePanel
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={editing ? `Edit ${editing.subject.name}` : "Edit mapel"}
+        subtitle={editing ? `Jenjang ${editing.subject.educationLevel.name}` : undefined}
+        footer={
+          editing && (
+            <>
+              <AdminButton onClick={() => setEditing(null)}>Batal</AdminButton>
+              <AdminButton variant="primary" icon="check" disabled={busy || editing.name.trim().length < 2} onClick={() => void submitEdit()}>
+                {busy ? "Menyimpan…" : "Simpan perubahan"}
+              </AdminButton>
+            </>
+          )
+        }
+      >
+        {editing && (
+          <div className="flex flex-col gap-4">
+            <Field label="Nama mapel" hint={editing.name.trim().length < 2 ? <span className="text-danger">Nama mapel minimal 2 karakter</span> : "Nama baru langsung tampil di semua event yang memakai mapel ini."}>
+              {(id) => <TextInput id={id} value={editing.name} maxLength={80} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />}
+            </Field>
+            <Field label="Deskripsi (opsional)">
+              {(id) => <TextArea id={id} rows={3} maxLength={500} value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} />}
+            </Field>
+          </div>
+        )}
+      </SidePanel>
+
+      <ConfirmDialog
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        danger
+        title={`Hapus ${removing?.name ?? "mapel"} (${removing?.educationLevel.name ?? ""})?`}
+        text={
+          removing && removing._count.competitionSubjects + removing._count.questions > 0
+            ? `Mapel ini sudah dipakai ${removing._count.competitionSubjects} event dan ${removing._count.questions} butir soal, jadi tidak bisa dihapus. Nonaktifkan saja.`
+            : "Mapel dihapus permanen. Tindakan tercatat di audit log."
+        }
+        confirmLabel="Hapus"
+        onConfirm={() => {
+          if (removing && !busy) void remove(removing);
+        }}
+      />
 
       <ConfirmDialog
         open={!!toggle}

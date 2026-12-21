@@ -1157,22 +1157,21 @@ function Modal({
   );
 }
 
-/** Masukan opsional setelah ujian: rating 1–5 dan/atau teks bebas. Tidak wajib diisi. */
+/** Masukan opsional setelah ujian: teks bebas. Tidak wajib diisi. */
 function FeedbackForm({ sessionId }: { sessionId: string }) {
-  const [rating, setRating] = useState(0);
   const [message, setMessage] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
   const [error, setError] = useState("");
   const send = async (event: { preventDefault(): void }) => {
     event.preventDefault();
-    if (!rating && !message.trim()) { setError("Pilih rating atau tulis masukan dulu."); return; }
+    if (!message.trim()) { setError("Tulis masukan dulu."); return; }
     setState("sending");
     setError("");
     try {
       const res = await fetch(`/api/exam/sessions/${sessionId}/feedback`, {
         method: "POST",
         headers: JSON_HEADERS,
-        body: JSON.stringify({ rating: rating || null, message: message.trim() || null }),
+        body: JSON.stringify({ message: message.trim() }),
       });
       const body = await readJson(res);
       if (!res.ok) throw new Error(body.error?.message ?? "Masukan gagal dikirim.");
@@ -1195,22 +1194,8 @@ function FeedbackForm({ sessionId }: { sessionId: string }) {
         <span className="text-sm font-bold">Masukkan feedback <span className="font-medium text-ink-muted">(opsional)</span></span>
         <span className="text-xs text-ink-muted">Bagaimana pengalamanmu mengerjakan ujian ini?</span>
       </div>
-      <div role="radiogroup" aria-label="Rating" className="flex gap-1">
-        {[1, 2, 3, 4, 5].map((n) => (
-          <button
-            key={n}
-            type="button"
-            role="radio"
-            aria-checked={rating === n}
-            aria-label={`${n} bintang`}
-            onClick={() => setRating(rating === n ? 0 : n)}
-            className={cx("flex size-10 items-center justify-center rounded-xl transition", n <= rating ? "text-[#f5b301]" : "text-line hover:text-ink-muted")}
-          >
-            <Icon name="star" size={24} strokeWidth={n <= rating ? 2.4 : 1.8} />
-          </button>
-        ))}
-      </div>
       <textarea
+        aria-label="Feedback"
         value={message}
         onChange={(e) => setMessage(e.target.value)}
         maxLength={2000}
