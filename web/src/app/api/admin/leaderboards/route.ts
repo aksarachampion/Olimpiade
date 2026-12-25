@@ -10,7 +10,8 @@ import {
   getPrizeEligibility,
   saveLeaderboardPrize,
   assignPrizeWinner,
-  prizeSchema,
+  changePrizeStatus,
+  clearPrizeWinner,
   leaderboardConfigSchema,
 } from "@/server/modules/ranking/leaderboard-config";
 
@@ -40,8 +41,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     if (body.kind === "PRIZE") {
-      const parsed = prizeSchema.parse(body);
-      const prize = await saveLeaderboardPrize(auth.actor!, parsed, typeof body.id === "string" ? body.id : undefined);
+      const prize = await saveLeaderboardPrize(auth.actor!, { ...body, kind: body.prizeKind }, typeof body.id === "string" ? body.id : undefined);
       return Response.json(jsonSafe({ prize }), { status: 201 });
     }
     leaderboardConfigSchema.parse(body);
@@ -70,6 +70,8 @@ export async function DELETE(request: Request) {
 const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("publish"), id: z.string().uuid() }),
   z.object({ action: z.literal("status"), id: z.string().uuid(), status: z.enum(["DRAFT", "PUBLISHED", "INACTIVE"]) }),
+  z.object({ action: z.literal("prize-status"), id: z.string().uuid(), status: z.enum(["ACTIVE", "INACTIVE"]) }),
+  z.object({ action: z.literal("clear-winner"), id: z.string().uuid() }),
   z.object({ action: z.literal("assign-winner"), id: z.string().uuid(), userId: z.string().uuid(), note: z.string().trim().max(500).optional() }),
 ]);
 
@@ -83,6 +85,12 @@ export async function PATCH(request: Request) {
     }
     if (body.action === "status") {
       return Response.json(jsonSafe({ leaderboard: await changeLeaderboardStatus(auth.actor!, body.id, body.status) }));
+    }
+    if (body.action === "prize-status") {
+      return Response.json(jsonSafe({ prize: await changePrizeStatus(auth.actor!, body.id, body.status) }));
+    }
+    if (body.action === "clear-winner") {
+      return Response.json(jsonSafe({ prize: await clearPrizeWinner(auth.actor!, body.id) }));
     }
     return Response.json(jsonSafe({ prize: await assignPrizeWinner(auth.actor!, body.id, body.userId, body.note) }));
   } catch (error) {

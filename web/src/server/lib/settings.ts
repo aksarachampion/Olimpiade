@@ -26,6 +26,9 @@ export const SETTING_DEFAULTS = {
   "ranking.four_eyes": true, // DEC-39: penghitung ≠ penerbit ranking
   "leaderboard.grand_prize_title": "",
   "leaderboard.grand_prize_target_points": 0,
+  // Angka pada catatan di bawah leaderboard mapel; 0 = catatan disembunyikan.
+  "leaderboard.note_champion_participants": 0,
+  "leaderboard.note_multi_champion_participants": 0,
   "loyalty.points_per_exam": 10, // DEC-15 (contoh, menunggu keputusan)
   "loyalty.points_per_gold_medal": 3,
   "loyalty.points_per_silver_medal": 2,

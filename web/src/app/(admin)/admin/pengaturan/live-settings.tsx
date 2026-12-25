@@ -22,6 +22,8 @@ const LABELS: Record<string, string> = {
   "ranking.four_eyes": "Penghitung ≠ penerbit ranking (4 mata)",
   "leaderboard.grand_prize_title": "Nama hadiah utama leaderboard",
   "leaderboard.grand_prize_target_points": "Target poin hadiah utama",
+  "leaderboard.note_champion_participants": "Catatan leaderboard: jumlah peserta untuk Juara 1 mapel (0 = sembunyikan)",
+  "leaderboard.note_multi_champion_participants": "Catatan leaderboard: jumlah peserta untuk Juara 1 di minimal 5 mapel (0 = sembunyikan)",
   "loyalty.points_per_exam": "Poin loyalti per ujian",
   "loyalty.points_per_gold_medal": "Poin bonus Gold Medal",
   "loyalty.points_per_silver_medal": "Poin bonus Silver Medal",
