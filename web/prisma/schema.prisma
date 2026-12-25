@@ -225,6 +225,11 @@ enum LeaderboardParticipantCategory {
   FREE
 }
 
+enum LeaderboardPrizeKind {
+  SUBJECT
+  LOYALTY
+}
+
 enum LeaderboardPrizeStatus {
   ACTIVE
   INACTIVE
@@ -1290,6 +1295,9 @@ model LeaderboardPrize {
   name                String
   description         String?
   imageKey            String?                 @map("image_key")
+  kind                LeaderboardPrizeKind    @default(SUBJECT)
+  /// Bulan hadiah poin loyalti ("YYYY-MM"); null untuk hadiah utama mapel. Unik: satu hadiah per bulan.
+  periodMonth         String?                 @unique(map: "leaderboard_prizes_period_month_key") @map("period_month")
   tier                Int
   minimumParticipants Int                     @map("minimum_participants")
   status              LeaderboardPrizeStatus  @default(ACTIVE)

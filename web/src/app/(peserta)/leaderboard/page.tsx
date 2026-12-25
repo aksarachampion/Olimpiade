@@ -8,8 +8,10 @@ import { db } from "@/server/db";
 import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import { leaderboardSchema, listPublicLeaderboard } from "@/server/modules/ranking/service";
 import { getLoyaltyLeaderboard } from "@/server/modules/loyalty/leaderboard";
+import { currentPrizeMonth, prizeMonthLabel } from "@/lib/leaderboard-prize";
 import { getSetting } from "@/server/lib/settings";
 import { AutoSubmitForm } from "./auto-submit-form";
+import { PrizeCard } from "./prize-card";
 import { VictoryCard } from "./victory-card";
 
 export const metadata: Metadata = { title: "Leaderboard" };
@@ -33,6 +35,63 @@ const selectClass = "h-11 w-full min-w-0 rounded-xl border border-line bg-surfac
 
 type Option = { eventId: string; eventName: string; eventOrder: number; level: string; levelName: string; subjectId: string; subjectName: string };
 
+const winnerSelect = { select: { name: true, profile: { select: { fullName: true, schoolName: true } } } } as const;
+
+/** Hadiah utama aktif (semua event bila eventId kosong); mapel yang sedang dibuka tampil lebih dulu. */
+async function listSubjectPrizes(eventId?: string, subjectId?: string) {
+  const prizes = await db.leaderboardPrize.findMany({
+    where: { kind: "SUBJECT", status: "ACTIVE", ...(eventId ? { OR: [{ competitionId: eventId }, { competitionId: null }] } : {}) },
+    orderBy: [{ tier: "asc" }, { minimumParticipants: "desc" }],
+    include: { winnerUser: winnerSelect, subject: { select: { name: true, educationLevel: { select: { code: true, name: true } } } } },
+  });
+  return subjectId ? prizes.sort((a, b) => Number(b.subjectId === subjectId) - Number(a.subjectId === subjectId)) : prizes;
+}
+
+/** Hadiah loyalti bulan berjalan + juara terakhir dari bulan sebelumnya. */
+async function listLoyaltyPrizes() {
+  const month = currentPrizeMonth();
+  const [current, lastWinner] = await Promise.all([
+    db.leaderboardPrize.findFirst({ where: { kind: "LOYALTY", status: "ACTIVE", periodMonth: month }, include: { winnerUser: winnerSelect } }),
+    db.leaderboardPrize.findFirst({
+      where: { kind: "LOYALTY", status: "ACTIVE", periodMonth: { lt: month }, winnerUserId: { not: null } },
+      orderBy: { periodMonth: "desc" },
+      include: { winnerUser: winnerSelect },
+    }),
+  ]);
+  return [current, lastWinner].filter((prize) => prize !== null);
+}
+
+/** Catatan syarat hadiah di bawah leaderboard; angkanya diatur admin di Pengaturan. */
+async function PrizeNotes() {
+  const [single, multi] = await Promise.all([
+    getSetting("leaderboard.note_champion_participants"),
+    getSetting("leaderboard.note_multi_champion_participants"),
+  ]);
+  if (single <= 0 && multi <= 0) return null;
+  return (
+    <aside aria-label="Catatan hadiah" className="flex flex-col gap-1 text-xs text-ink-muted">
+      {single > 0 && <p>****Peserta VIP yang meraih Juara 1 pada mata pelajaran dengan jumlah peserta lebih dari {single.toLocaleString("id-ID")} peserta.</p>}
+      {multi > 0 && <p>***Peserta VIP yang meraih Juara 1 pada minimal 5 mata pelajaran berbeda dengan jumlah peserta lebih dari {multi.toLocaleString("id-ID")} peserta.</p>}
+    </aside>
+  );
+}
+
+function SubjectPrizes({ prizes }: { prizes: Awaited<ReturnType<typeof listSubjectPrizes>> }) {
+  if (prizes.length === 0) return null;
+  return (
+    <section aria-label="Hadiah utama" className="grid gap-3 md:grid-cols-3">
+      {prizes.map((prize) => (
+        <PrizeCard
+          key={prize.id}
+          prize={prize}
+          label={`Hadiah Utama ${prize.tier}${prize.subject ? ` · ${prize.subject.name} ${levelLabel(prize.subject.educationLevel.code, prize.subject.educationLevel.name)}` : ""}`}
+          note={`Untuk juara 1 mapel · target ${prize.minimumParticipants} peserta VIP`}
+        />
+      ))}
+    </section>
+  );
+}
+
 /**
  * Leaderboard: hanya hasil terpublikasi, per event dan mapel (peringkat hanya bermakna per mapel).
  * Pilihan filter diambil dari ranking yang sudah terbit, bukan dari seluruh data master.
@@ -52,9 +111,10 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
       getSetting("leaderboard.grand_prize_title"),
       getSetting("leaderboard.grand_prize_target_points"),
     ]);
-    const [board, prizeCandidates] = await Promise.all([
+    const [board, prizeCandidates, loyaltyPrizes] = await Promise.all([
       getLoyaltyLeaderboard(actor?.id ?? "", 10, level, targetPoints),
       getLoyaltyLeaderboard(actor?.id ?? "", 10, undefined, targetPoints),
+      listLoyaltyPrizes(),
     ]);
     const levelName = LEVELS.find((item) => item.code === level)?.label ?? level;
     return (
@@ -72,13 +132,22 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
             </Link>
           ))}
         </nav>
-        <Card className="flex flex-col gap-2 border-brand-lime">
-          <h2 className="font-bold">{prizeTitle || "Hadiah utama"}</h2>
-          <p className="text-sm text-ink-muted">{targetPoints > 0 ? `Target: ${targetPoints} poin` : "Target poin hadiah utama belum diatur."}</p>
-          {prizeCandidates.qualifiers.length === 0
-            ? <p className="text-sm font-semibold">Belum ada peserta yang menjadi pemenang hadiah utama.</p>
-            : <ul className="flex flex-col gap-1 text-sm">{prizeCandidates.qualifiers.map((row) => <li key={`${row.rank}-${row.name}`}>Peringkat {row.rank}: <b>{row.name}</b> · {row.points} poin</li>)}</ul>}
-        </Card>
+        {loyaltyPrizes.length > 0 && (
+          <section aria-label="Hadiah poin loyalti" className="grid gap-3 md:grid-cols-2">
+            {loyaltyPrizes.map((prize) => (
+              <PrizeCard key={prize.id} prize={prize} label={`Hadiah poin loyalti · ${prizeMonthLabel(prize.periodMonth ?? "")}`} note={prize.winnerUser ? undefined : "Untuk juara 1 poin loyalti bulan ini"} />
+            ))}
+          </section>
+        )}
+        {loyaltyPrizes.length === 0 && targetPoints > 0 && (
+          <Card className="flex flex-col gap-2 border-brand-lime">
+            <h2 className="font-bold">{prizeTitle || "Hadiah utama"}</h2>
+            <p className="text-sm text-ink-muted">{targetPoints > 0 ? `Target: ${targetPoints} poin` : "Target poin hadiah utama belum diatur."}</p>
+            {prizeCandidates.qualifiers.length === 0
+              ? <p className="text-sm font-semibold">Belum ada peserta yang menjadi pemenang hadiah utama.</p>
+              : <ul className="flex flex-col gap-1 text-sm">{prizeCandidates.qualifiers.map((row) => <li key={`${row.rank}-${row.name}`}>Peringkat {row.rank}: <b>{row.name}</b> · {row.points} poin</li>)}</ul>}
+          </Card>
+        )}
         <section aria-labelledby="loyalty-ranking-title" className="flex flex-col gap-3">
           <h2 id="loyalty-ranking-title" className="text-lg font-bold">Peringkat poin · {levelName}</h2>
           {board.totalRanked === 0
@@ -129,11 +198,14 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
 
   // Belum ada ranking terbit sama sekali: tampilkan kapan hasil diumumkan, bukan filter kosong.
   if (publishedRuns.length === 0) {
-    const next = await db.competition.findFirst({
-      where: { status: "PUBLISHED", resultAnnounceAt: { gte: new Date() } },
-      orderBy: { resultAnnounceAt: "asc" },
-      select: { name: true, resultAnnounceAt: true },
-    });
+    const [next, prizes] = await Promise.all([
+      db.competition.findFirst({
+        where: { status: "PUBLISHED", resultAnnounceAt: { gte: new Date() } },
+        orderBy: { resultAnnounceAt: "asc" },
+        select: { name: true, resultAnnounceAt: true },
+      }),
+      listSubjectPrizes(),
+    ]);
     return (
       <>
         <PageHeader title="Leaderboard" subtitle="Peringkat, predikat, dan nilai peserta per mata pelajaran" />
@@ -141,6 +213,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
           <Link href="/leaderboard" aria-current="page" className="rounded-full bg-brand-blue px-4 py-2 text-sm font-bold text-white">Hasil ujian</Link>
           <Link href="/leaderboard?mode=poin" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Poin loyalti</Link>
         </nav>
+        <SubjectPrizes prizes={prizes} />
         <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
           <span className="text-lg font-bold">Leaderboard belum dibuka</span>
           <p className="max-w-md text-sm text-ink-muted">
@@ -150,6 +223,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
           </p>
           <Link href="/hasil" className="mt-2 rounded-xl border border-line px-5 py-2.5 text-sm font-bold">Lihat Hasil Ujian saya</Link>
         </Card>
+        <PrizeNotes />
       </>
     );
   }
@@ -196,11 +270,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
       orderBy: { publishedAt: "desc" },
       select: { id: true, name: true, description: true, rankingMode: true, participantCategory: true, columns: true, rankOrder: true, minLoyaltyPoints: true, minScorePoints: true, competitionId: true, subjectId: true, educationLevel: { select: { code: true } } },
     }),
-    db.leaderboardPrize.findMany({
-      where: { status: "ACTIVE", OR: [{ competitionId: eventId }, { competitionId: null }] },
-      orderBy: [{ tier: "asc" }, { minimumParticipants: "desc" }],
-      include: { winnerUser: { select: { id: true, name: true, profile: { select: { fullName: true, schoolName: true } } } } },
-    }),
+    listSubjectPrizes(eventId, subjectId),
   ]);
 
   const queryFor = (overrides: Record<string, string | number | undefined>) => {
@@ -235,6 +305,10 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
   return (
     <>
       <PageHeader title="Leaderboard" subtitle="Peringkat, predikat, dan nilai peserta per mata pelajaran" />
+      <nav aria-label="Jenis leaderboard" className="flex flex-wrap gap-2">
+        <Link href="/leaderboard" aria-current="page" className="rounded-full bg-brand-blue px-4 py-2 text-sm font-bold text-white">Hasil ujian</Link>
+        <Link href="/leaderboard?mode=poin" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Poin loyalti</Link>
+      </nav>
 
       <AutoSubmitForm className="grid gap-3 rounded-3xl border border-line bg-surface p-5 sm:grid-cols-2 xl:grid-cols-5">
         <label className="flex min-w-0 flex-col gap-1.5 text-sm font-semibold">Event
@@ -289,22 +363,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         </section>
       )}
 
-      {activePrizes.length > 0 && (
-        <section aria-label="Hadiah utama" className="grid gap-3 md:grid-cols-3">
-          {activePrizes.map((prize) => (
-            <Card key={prize.id} className="flex flex-col gap-2">
-              {prize.imageKey && (
-                // eslint-disable-next-line @next/next/no-img-element -- gambar privat disajikan melalui route otorisasi
-                <img src={`/api/leaderboard-prizes/images?key=${encodeURIComponent(prize.imageKey)}`} alt={prize.name} className="aspect-video w-full rounded-2xl object-cover" />
-              )}
-              <b>{prize.name}</b>
-              {prize.description && <p className="text-sm text-ink-muted">{prize.description}</p>}
-              <span className="text-xs font-semibold text-brand-blue-deep">Hadiah Utama {prize.tier} · target {prize.minimumParticipants} peserta VIP</span>
-              {prize.winnerUser && <span className="text-sm font-semibold">Pemenang: {prize.winnerUser.profile?.fullName ?? prize.winnerUser.name}</span>}
-            </Card>
-          ))}
-        </section>
-      )}
+      <SubjectPrizes prizes={activePrizes} />
 
       {podium.length > 0 && (
         <section aria-label="Podium" className="grid gap-4 md:grid-cols-3">
@@ -378,6 +437,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
           {filters.page < pages ? <Link href={queryFor({ halaman: filters.page + 1 })} className="font-bold text-brand-blue-deep">Berikutnya</Link> : <span />}
         </nav>
       )}
+      <PrizeNotes />
     </>
   );
 }
