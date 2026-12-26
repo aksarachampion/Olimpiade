@@ -127,6 +127,7 @@ const sections: LegalSection[] = [
         items={[
           <>Halaman publik <Link href="/verifikasi-sertifikat" className="font-semibold text-brand-blue-deep underline underline-offset-2 hover:text-brand-blue">Verifikasi Sertifikat</Link> menampilkan nama penerima, asal sekolah, event, mata pelajaran, dan status/predikat sertifikat kepada siapa pun yang memiliki kode verifikasinya. Email, WhatsApp, alamat, dan tanggal lahir tidak ditampilkan.</>,
           "Nama, asal sekolah, nilai, dan peringkat dapat tampil di papan peringkat dan pengumuman hasil.",
+          <>Setelah panitia mengumumkan pemenang hadiah, halaman publik <Link href="/pemenang" className="font-semibold text-brand-blue-deep underline underline-offset-2 hover:text-brand-blue">Pemenang Resmi</Link> menampilkan poster pemenang (nama, asal sekolah, pencapaian) serta papan peringkat mata pelajaran terkait kepada siapa pun tanpa login.</>,
           "Data lain hanya dapat diakses panitia yang berwenang sesuai perannya.",
         ]}
       />

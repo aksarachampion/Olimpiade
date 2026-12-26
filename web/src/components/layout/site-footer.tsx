@@ -21,6 +21,9 @@ export function SiteFooter() {
         <Link href="/kompetisi#panduan" className="inline-flex min-h-11 items-center font-semibold hover:text-ink">
           Aturan ujian
         </Link>
+        <Link href="/pemenang" className="inline-flex min-h-11 items-center font-semibold hover:text-ink">
+          Pemenang Resmi
+        </Link>
         <Link href={LEGAL_PATHS.terms} className="inline-flex min-h-11 items-center font-semibold hover:text-ink">
           Syarat &amp; Ketentuan
         </Link>

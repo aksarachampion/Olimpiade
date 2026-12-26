@@ -1,6 +1,7 @@
 import "./registration-policies.test.mjs";
 import "./event-engagement.test.mjs";
 import "./leaderboard-engagement.test.mjs";
+import "./reward.test.mjs";
 import "./password-reset-email.test.mjs";
 import "./payment-calendar-policies.test.mjs";
 import "./free-requirements.test.mjs";
