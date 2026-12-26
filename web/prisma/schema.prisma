@@ -228,6 +228,17 @@ enum LeaderboardParticipantCategory {
 enum LeaderboardPrizeKind {
   SUBJECT
   LOYALTY
+  /// Big Reward: satu pengaturan, otomatis berlaku di semua leaderboard mapel yang mencapai target.
+  BIG
+  /// Main Reward: satu per jenjang, untuk juara 1 di beberapa mapel.
+  MAIN
+}
+
+enum RewardWinnerStatus {
+  DRAFT
+  PUBLISHED
+  /// Pernah dipublikasikan lalu ditarik; data tetap disimpan dan bisa dipublikasikan ulang.
+  REVERTED
 }
 
 enum LeaderboardPrizeStatus {
@@ -334,6 +345,10 @@ model User {
   leaderboardPrizesCreated LeaderboardPrize[]               @relation("PrizeCreatedBy")
   leaderboardPrizesUpdated LeaderboardPrize[]               @relation("PrizeUpdatedBy")
   leaderboardPrizeWins  LeaderboardPrize[]                 @relation("PrizeWinner")
+  rewardWins            RewardWinner[]                     @relation("RewardWinnerUser")
+  rewardWinnersConfirmed RewardWinner[]                    @relation("RewardWinnerConfirmedBy")
+  rewardWinnersPublished RewardWinner[]                    @relation("RewardWinnerPublishedBy")
+  rewardWinnerHistories RewardWinnerHistory[]
   auditLogs             AuditLog[]
   settingsUpdated       Setting[]
   evidenceHistory       RegistrationEvidenceHistory[] @relation("EvidenceHistoryActor")
@@ -444,6 +459,7 @@ model EducationLevel {
   announcements Announcement[]
   leaderboards  LeaderboardConfig[]
   leaderboardPrizes LeaderboardPrize[]
+  rewardWinners     RewardWinner[]
 
   @@map("education_levels")
 }
@@ -522,6 +538,7 @@ model Competition {
   announcements        Announcement[]
   leaderboards         LeaderboardConfig[]
   leaderboardPrizes    LeaderboardPrize[]
+  rewardWinners        RewardWinner[]
 
   @@index([status])
   @@map("competitions")
@@ -555,6 +572,7 @@ model CompetitionSubject {
   examSessions         ExamSession[]
   rankingRuns          RankingRun[]
   certificates         Certificate[]
+  rewardWinnerSubjects RewardWinnerSubject[]
 
   @@unique([competitionId, subjectId])
   @@map("competition_subjects")
@@ -1300,6 +1318,8 @@ model LeaderboardPrize {
   periodMonth         String?                 @unique(map: "leaderboard_prizes_period_month_key") @map("period_month")
   tier                Int
   minimumParticipants Int                     @map("minimum_participants")
+  /// Main Reward: jumlah juara 1 minimal. Selalu 1 untuk jenis lain.
+  minimumWins         Int                     @default(1) @map("minimum_wins")
   status              LeaderboardPrizeStatus  @default(ACTIVE)
   competitionId       String?                 @map("competition_id") @db.Uuid
   competition         Competition?             @relation(fields: [competitionId], references: [id], onDelete: Restrict)
@@ -1320,8 +1340,79 @@ model LeaderboardPrize {
   updatedAt           DateTime                @updatedAt @map("updated_at") @db.Timestamptz
 
   @@unique([tier, competitionId, educationLevelId, subjectId])
+  rewardWinners RewardWinner[]
+
   @@index([status, tier])
   @@map("leaderboard_prizes")
+}
+
+/// Pemenang Big/Main Reward yang ditetapkan admin. Tidak pernah dihapus: batal tayang = status REVERTED.
+model RewardWinner {
+  id               String             @id @default(uuid(7)) @db.Uuid
+  prizeId          String             @map("prize_id") @db.Uuid
+  prize            LeaderboardPrize   @relation(fields: [prizeId], references: [id], onDelete: Restrict)
+  /// Satu kursi juara: "BIG:<prize>:<jadwal mapel>" atau "MAIN:<event>:<jenjang>". Mencegah konfirmasi ganda.
+  slotKey          String             @unique @map("slot_key")
+  competitionId    String             @map("competition_id") @db.Uuid
+  competition      Competition        @relation(fields: [competitionId], references: [id], onDelete: Restrict)
+  educationLevelId String             @map("education_level_id") @db.Uuid
+  educationLevel   EducationLevel     @relation(fields: [educationLevelId], references: [id], onDelete: Restrict)
+  userId           String             @map("user_id") @db.Uuid
+  user             User               @relation("RewardWinnerUser", fields: [userId], references: [id], onDelete: Restrict)
+  status           RewardWinnerStatus @default(DRAFT)
+  /// Data yang tampil di poster & pengumuman (bisa dikoreksi admin tanpa mengubah profil peserta).
+  displayName      String             @map("display_name")
+  displaySchool    String             @map("display_school")
+  achievement      String?
+  /// Salinan hadiah saat dikonfirmasi, agar pengumuman tidak ikut berubah bila pengaturan hadiah diedit.
+  prizeName        String             @map("prize_name")
+  prizeImageKey    String?            @map("prize_image_key")
+  confirmedAt      DateTime           @map("confirmed_at") @db.Timestamptz
+  confirmedById    String             @map("confirmed_by") @db.Uuid
+  confirmedBy      User               @relation("RewardWinnerConfirmedBy", fields: [confirmedById], references: [id], onDelete: Restrict)
+  publishedAt      DateTime?          @map("published_at") @db.Timestamptz
+  publishedById    String?            @map("published_by") @db.Uuid
+  publishedBy      User?              @relation("RewardWinnerPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+
+  subjects  RewardWinnerSubject[]
+  histories RewardWinnerHistory[]
+
+  @@index([status, publishedAt(sort: Desc)])
+  @@index([competitionId, educationLevelId])
+  @@map("reward_winners")
+}
+
+/// Mapel yang dimenangkan beserta jumlah peserta saat dikonfirmasi.
+model RewardWinnerSubject {
+  rewardWinnerId       String             @map("reward_winner_id") @db.Uuid
+  rewardWinner         RewardWinner       @relation(fields: [rewardWinnerId], references: [id], onDelete: Cascade)
+  competitionSubjectId String             @map("competition_subject_id") @db.Uuid
+  competitionSubject   CompetitionSubject @relation(fields: [competitionSubjectId], references: [id], onDelete: Restrict)
+  participantCount     Int                @map("participant_count")
+
+  @@id([rewardWinnerId, competitionSubjectId])
+  @@index([competitionSubjectId])
+  @@map("reward_winner_subjects")
+}
+
+/// Riwayat konfirmasi, publikasi, penarikan, dan koreksi data pemenang.
+model RewardWinnerHistory {
+  id             BigInt              @id @default(autoincrement())
+  rewardWinnerId String              @map("reward_winner_id") @db.Uuid
+  rewardWinner   RewardWinner        @relation(fields: [rewardWinnerId], references: [id], onDelete: Restrict)
+  action         String
+  fromStatus     RewardWinnerStatus? @map("from_status")
+  toStatus       RewardWinnerStatus  @map("to_status")
+  actorId        String              @map("actor_id") @db.Uuid
+  actor          User                @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  detail         Json
+  reason         String?
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([rewardWinnerId, createdAt])
+  @@map("reward_winner_histories")
 }
 
 model AuditLog {

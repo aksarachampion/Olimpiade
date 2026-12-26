@@ -10,8 +10,10 @@ import { leaderboardSchema, listPublicLeaderboard } from "@/server/modules/ranki
 import { getLoyaltyLeaderboard } from "@/server/modules/loyalty/leaderboard";
 import { currentPrizeMonth, prizeMonthLabel } from "@/lib/leaderboard-prize";
 import { getSetting } from "@/server/lib/settings";
+import { getRewardCards, listRewardProgress, type RewardCardData } from "@/server/modules/rewards/board";
 import { AutoSubmitForm } from "./auto-submit-form";
 import { PrizeCard } from "./prize-card";
+import { RewardCards, RewardOverview } from "./reward-section";
 import { VictoryCard } from "./victory-card";
 
 export const metadata: Metadata = { title: "Leaderboard" };
@@ -61,8 +63,24 @@ async function listLoyaltyPrizes() {
   return [current, lastWinner].filter((prize) => prize !== null);
 }
 
-/** Catatan syarat hadiah di bawah leaderboard; angkanya diatur admin di Pengaturan. */
-async function PrizeNotes() {
+/**
+ * Catatan syarat hadiah di bawah leaderboard. Bila Big/Main Reward aktif, angkanya ikut pengaturan hadiah;
+ * jika tidak, memakai angka di Pengaturan.
+ */
+async function PrizeNotes({ rewards }: { rewards: Pick<RewardCardData, "key" | "kind" | "prizeName" | "levelLabel" | "minimumParticipants" | "minimumWins">[] }) {
+  if (rewards.length > 0) {
+    return (
+      <aside aria-label="Catatan hadiah" className="flex flex-col gap-1 text-xs text-ink-muted">
+        {rewards.map((r) => (
+          <p key={r.key}>
+            {r.kind === "BIG"
+              ? `****${r.prizeName}: peserta VIP yang meraih Juara 1 pada mata pelajaran dengan minimal ${r.minimumParticipants.toLocaleString("id-ID")} peserta (VIP + Gratis).`
+              : `***${r.prizeName} (${r.levelLabel}): peserta VIP yang meraih Juara 1 pada minimal ${r.minimumWins} mata pelajaran berbeda, masing-masing minimal ${r.minimumParticipants.toLocaleString("id-ID")} peserta (VIP + Gratis).`}
+          </p>
+        ))}
+      </aside>
+    );
+  }
   const [single, multi] = await Promise.all([
     getSetting("leaderboard.note_champion_participants"),
     getSetting("leaderboard.note_multi_champion_participants"),
@@ -198,14 +216,16 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
 
   // Belum ada ranking terbit sama sekali: tampilkan kapan hasil diumumkan, bukan filter kosong.
   if (publishedRuns.length === 0) {
-    const [next, prizes] = await Promise.all([
+    const [next, prizes, progress] = await Promise.all([
       db.competition.findFirst({
         where: { status: "PUBLISHED", resultAnnounceAt: { gte: new Date() } },
         orderBy: { resultAnnounceAt: "asc" },
         select: { name: true, resultAnnounceAt: true },
       }),
       listSubjectPrizes(),
+      listRewardProgress(),
     ]);
+    const noteRewards = [...new Map(progress.flatMap((e) => e.rewards).map((r) => [r.id, { ...r, key: r.id, prizeName: r.name, levelLabel: r.levelLabel ?? "" }])).values()];
     return (
       <>
         <PageHeader title="Leaderboard" subtitle="Peringkat, predikat, dan nilai peserta per mata pelajaran" />
@@ -223,7 +243,8 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
           </p>
           <Link href="/hasil" className="mt-2 rounded-xl border border-line px-5 py-2.5 text-sm font-bold">Lihat Hasil Ujian saya</Link>
         </Card>
-        <PrizeNotes />
+        <RewardOverview events={progress} open />
+        <PrizeNotes rewards={noteRewards} />
       </>
     );
   }
@@ -264,13 +285,15 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
 
   const filters = { ...requested, eventId, level, subjectId };
   const board = await listPublicLeaderboard(filters, actor?.id);
-  const [allConfigs, activePrizes] = await Promise.all([
+  const [allConfigs, activePrizes, rewardCards, rewardProgress] = await Promise.all([
     db.leaderboardConfig.findMany({
       where: { status: "PUBLISHED", OR: [{ competitionId: eventId }, { competitionId: null }] },
       orderBy: { publishedAt: "desc" },
       select: { id: true, name: true, description: true, rankingMode: true, participantCategory: true, columns: true, rankOrder: true, minLoyaltyPoints: true, minScorePoints: true, competitionId: true, subjectId: true, educationLevel: { select: { code: true } } },
     }),
     listSubjectPrizes(eventId, subjectId),
+    getRewardCards(eventId, subjectId, actor?.id),
+    listRewardProgress(),
   ]);
 
   const queryFor = (overrides: Record<string, string | number | undefined>) => {
@@ -363,6 +386,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         </section>
       )}
 
+      <RewardCards cards={rewardCards} />
       <SubjectPrizes prizes={activePrizes} />
 
       {podium.length > 0 && (
@@ -437,7 +461,8 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
           {filters.page < pages ? <Link href={queryFor({ halaman: filters.page + 1 })} className="font-bold text-brand-blue-deep">Berikutnya</Link> : <span />}
         </nav>
       )}
-      <PrizeNotes />
+      <RewardOverview events={rewardProgress} />
+      <PrizeNotes rewards={rewardCards} />
     </>
   );
 }

@@ -98,6 +98,8 @@ export async function deleteLeaderboardPrize(actor: Actor, id: string) {
     const before = await tx.leaderboardPrize.findUnique({ where: { id } });
     if (!before) throw notFound("Hadiah");
     if (before.winnerUserId) throw invalidState("Hadiah yang sudah punya juara tidak bisa dihapus. Batalkan juaranya dulu atau nonaktifkan hadiahnya.");
+    // Pemenang Big/Main Reward beserta riwayatnya tidak pernah dihapus.
+    if (await tx.rewardWinner.count({ where: { prizeId: id } })) throw invalidState("Hadiah ini punya data pemenang yang harus disimpan. Nonaktifkan saja hadiahnya.");
     await tx.leaderboardPrize.delete({ where: { id } });
     await writeAudit(tx, { actor, action: "LEADERBOARD_PRIZE.DELETE", entityType: "leaderboard_prizes", entityId: id, before });
     return { id };
@@ -154,6 +156,8 @@ export const prizeSchema = z
 
 export async function listLeaderboardPrizes() {
   return db.leaderboardPrize.findMany({
+    // Big & Main Reward dikelola terpisah (modules/rewards).
+    where: { kind: { in: ["SUBJECT", "LOYALTY"] } },
     orderBy: [{ kind: "asc" }, { periodMonth: "desc" }, { tier: "asc" }, { minimumParticipants: "desc" }],
     include: {
       competition: { select: { id: true, name: true } },
@@ -338,6 +342,7 @@ export async function searchPrizeCandidates(raw: unknown): Promise<{ candidates:
 export async function assignPrizeWinner(actor: Actor, prizeId: string, userId: string, note?: string) {
   const prize = await db.leaderboardPrize.findUnique({ where: { id: prizeId } });
   if (!prize) throw notFound("Hadiah");
+  if (prize.kind === "BIG" || prize.kind === "MAIN") throw invalidState("Pemenang Big/Main Reward dikonfirmasi dari menu Big & Main Reward.");
   if (prize.status !== "ACTIVE") throw invalidState("Hadiah tidak aktif.");
 
   let resultRank: number;

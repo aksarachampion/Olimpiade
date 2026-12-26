@@ -29,7 +29,7 @@ export type LandingDict = {
   testimonials: { kicker: string; title: string; prev: string; next: string; items: Testimonial[] };
   faq: { kicker: string; title: string; sub: string; contact: string; items: Faq[] };
   cta: { title: string; sub: string; primary: string; secondary: string };
-  footer: { blurb: string; explore: string; account: string; help: string; contactAdmin: string; verify: string; terms: string; privacy: string; rights: string };
+  footer: { blurb: string; explore: string; account: string; help: string; contactAdmin: string; winners: string; verify: string; terms: string; privacy: string; rights: string };
 };
 
 /*
@@ -166,7 +166,7 @@ const id: LandingDict = {
     ],
   },
   cta: { title: "Siap jadi juara berikutnya?", sub: "Buat akun sekarang dan ikuti event olimpiade terdekat.", primary: "Daftar Sekarang", secondary: "Masuk ke Akun" },
-  footer: { blurb: "Platform olimpiade akademik online untuk pelajar dan mahasiswa di seluruh Indonesia.", explore: "Jelajahi", account: "Akun", help: "Bantuan", contactAdmin: "WhatsApp admin", verify: "Verifikasi sertifikat", terms: "Syarat & Ketentuan", privacy: "Kebijakan Privasi", rights: "Hak cipta dilindungi." },
+  footer: { blurb: "Platform olimpiade akademik online untuk pelajar dan mahasiswa di seluruh Indonesia.", explore: "Jelajahi", account: "Akun", help: "Bantuan", contactAdmin: "WhatsApp admin", winners: "Pemenang resmi", verify: "Verifikasi sertifikat", terms: "Syarat & Ketentuan", privacy: "Kebijakan Privasi", rights: "Hak cipta dilindungi." },
 };
 
 const en: LandingDict = {
@@ -299,7 +299,7 @@ const en: LandingDict = {
     ],
   },
   cta: { title: "Ready to be the next champion?", sub: "Create your account and join the next olympiad event.", primary: "Sign Up Now", secondary: "Log In" },
-  footer: { blurb: "An online academic olympiad platform for students across Indonesia.", explore: "Explore", account: "Account", help: "Help", contactAdmin: "Admin WhatsApp", verify: "Verify certificate", terms: "Terms & Conditions", privacy: "Privacy Policy", rights: "All rights reserved." },
+  footer: { blurb: "An online academic olympiad platform for students across Indonesia.", explore: "Explore", account: "Account", help: "Help", contactAdmin: "Admin WhatsApp", winners: "Official winners", verify: "Verify certificate", terms: "Terms & Conditions", privacy: "Privacy Policy", rights: "All rights reserved." },
 };
 
 export const dictionaries: Record<Lang, LandingDict> = { id, en };

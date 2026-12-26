@@ -8,6 +8,10 @@ export function proxy(request: NextRequest) {
   const hasSession = request.cookies.has(SESSION_COOKIE);
   const { pathname } = request.nextUrl;
 
+  // Tautan leaderboard yang dibagikan ke orang luar: arahkan ke pengumuman pemenang publik.
+  if (!hasSession && pathname === "/leaderboard") {
+    return NextResponse.redirect(new URL("/pemenang", request.url));
+  }
   if (!hasSession && pathname !== "/login") {
     return NextResponse.redirect(new URL("/login", request.url));
   }
