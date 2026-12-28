@@ -46,7 +46,7 @@ export function fmtDuration(ms: number) {
 /** Tanggal + jam WIB; "-" bila kosong. */
 export function fmtDateTime(iso: string | null | undefined) {
   if (!iso) return "-";
-  return new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso));
+  return new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(new Date(iso));
 }
 
 export function EventFilter({ competitions, value, onChange }: { competitions: Competition[]; value: string; onChange: (id: string) => void }) {

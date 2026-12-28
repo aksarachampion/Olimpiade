@@ -23,7 +23,7 @@ const EMAIL_CONCURRENCY = 5;
 const BATCH = 1000;
 
 const fmtDate = new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" });
-const fmtTime = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jakarta" });
+const fmtTime = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" });
 const hm = (d: Date) => fmtTime.format(d).replace(".", ":");
 
 /** Peserta yang layak menerima: pendaftaran ACTIVE, akun peserta aktif, belum dianonimkan. */

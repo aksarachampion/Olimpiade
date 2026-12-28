@@ -26,20 +26,12 @@ type Leaderboard = {
 };
 type Prize = {
   id: string;
-  kind: "SUBJECT" | "LOYALTY";
+  kind: "LOYALTY";
   periodMonth: string | null;
-  competition: { name: string } | null;
-  educationLevel: { name: string } | null;
-  subject: { name: string } | null;
   name: string;
   description: string | null;
   imageKey: string | null;
-  tier: number;
-  minimumParticipants: number;
   status: "ACTIVE" | "INACTIVE";
-  competitionId: string | null;
-  educationLevelId: string | null;
-  subjectId: string | null;
   counts: { total: number; vip: number; free: number };
   eligible: boolean;
   statusLabel: string;
@@ -200,12 +192,7 @@ export function LeaderboardManager() {
         name: prizeDraft.name,
         description: prizeDraft.description,
         imageKey: prizeDraft.imageKey,
-        tier: prizeDraft.tier,
-        minimumParticipants: prizeDraft.minimumParticipants,
         status: prizeDraft.status,
-        competitionId: prizeDraft.competitionId || null,
-        educationLevelId: prizeDraft.educationLevelId || null,
-        subjectId: prizeDraft.subjectId || null,
       });
       toast("Hadiah tersimpan.", "success");
       setPrizeDraft(null);
@@ -272,21 +259,8 @@ export function LeaderboardManager() {
   const prizeCard = (prize: Prize) => (
     <article key={prize.id} className="grid gap-3 rounded-2xl border border-line bg-surface p-4 md:grid-cols-[1fr_auto]">
       <div className="flex flex-col gap-1">
-        {prize.kind === "LOYALTY" ? (
-          <>
-            <b>{prize.name} · {prizeMonthLabel(prize.periodMonth ?? "")}</b>
-            <span className="text-sm text-ink-muted">{prize.statusLabel}</span>
-          </>
-        ) : (
-          <>
-            <b>{prize.name} · Tingkat {prize.tier}</b>
-            <span className="text-sm text-ink-muted">{prize.statusLabel} · Target VIP {prize.minimumParticipants}</span>
-            {prize.competition && prize.subject
-              ? <span className="text-xs text-ink-muted">{prize.competition.name} · {prize.subject.name}{prize.educationLevel ? ` · ${prize.educationLevel.name}` : ""}</span>
-              : <span className="text-xs font-semibold">Event dan mapel belum dipilih. Klik Edit untuk melengkapi.</span>}
-            <span className="text-xs text-ink-muted">Peserta: {prize.counts.total} · VIP: {prize.counts.vip} · Gratis: {prize.counts.free}</span>
-          </>
-        )}
+        <b>{prize.name} · {prizeMonthLabel(prize.periodMonth ?? "")}</b>
+        <span className="text-sm text-ink-muted">{prize.statusLabel}</span>
         {prize.winnerUser && <span className="text-sm font-semibold">Juara 1: {prize.winnerUser.profile?.fullName ?? prize.winnerUser.name}</span>}
       </div>
       <div className="flex flex-wrap items-end gap-2">
@@ -308,11 +282,11 @@ export function LeaderboardManager() {
 
   return (
     <>
-      <PageHeader title="Kelola Leaderboard" subtitle="Konfigurasi ranking yang dipublikasikan, hadiah utama, dan profil juara" showBack={false} />
+      <PageHeader title="Kelola Leaderboard" subtitle="Konfigurasi ranking, hadiah poin loyalti, dan profil juara" showBack={false} />
       <div className="grid gap-3 sm:grid-cols-3">
         <AdminStat label="Leaderboard" value={leaderboards.length} icon="medal" />
         <AdminStat label="Publik" value={leaderboards.filter((r) => r.status === "PUBLISHED").length} icon="check" />
-        <AdminStat label="Hadiah" value={prizes.length} icon="star" />
+        <AdminStat label="Hadiah poin loyalti" value={prizes.length} icon="star" />
       </div>
       <p className="rounded-2xl bg-brand-blue-soft px-4 py-3 text-sm text-brand-blue-deep">
         <b>Leaderboard per mata pelajaran muncul otomatis</b> di halaman peserta begitu ranking mapel tersebut dipublikasikan (menu Ranking) — tidak perlu dibuat manual.
@@ -327,15 +301,9 @@ export function LeaderboardManager() {
       ))}
 
       <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-bold">Hadiah Utama</h2><AdminButton icon="plus" onClick={() => setPrizeDraft({ kind: "SUBJECT", name: "", description: "", tier: 3, minimumParticipants: 500, status: "ACTIVE", competitionId: "", educationLevelId: "", subjectId: "" })}>Tambah hadiah</AdminButton></div>
-        <p className="text-sm text-ink-muted">Untuk peringkat 1 leaderboard skor mapel, jika jumlah peserta VIP mapel itu mencapai target.</p>
-        {prizes.filter((prize) => prize.kind === "SUBJECT").map(prizeCard)}
-      </section>
-
-      <section className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-bold">Hadiah Poin Loyalti</h2><AdminButton icon="plus" onClick={() => setPrizeDraft({ kind: "LOYALTY", name: "", description: "", status: "ACTIVE", periodMonth: currentPrizeMonth() })}>Tambah hadiah bulanan</AdminButton></div>
         <p className="text-sm text-ink-muted">Satu hadiah per bulan untuk juara 1 leaderboard poin loyalti.</p>
-        {prizes.filter((prize) => prize.kind === "LOYALTY").map(prizeCard)}
+        {prizes.map(prizeCard)}
       </section>
 
       <SidePanel open={!!draft} onClose={() => setDraft(null)} title={draft?.id ? "Edit leaderboard" : "Leaderboard baru"} wide>
@@ -364,26 +332,16 @@ export function LeaderboardManager() {
         )}
       </SidePanel>
 
-      <SidePanel open={!!prizeDraft} onClose={() => setPrizeDraft(null)} title={prizeDraft?.kind === "LOYALTY" ? "Hadiah poin loyalti" : "Hadiah utama"} wide>
+      <SidePanel open={!!prizeDraft} onClose={() => setPrizeDraft(null)} title="Hadiah poin loyalti" wide>
         {prizeDraft && (
           <div className="flex flex-col gap-4">
             <label className="flex flex-col gap-1.5 text-sm font-semibold">Nama hadiah<TextInput value={prizeDraft.name ?? ""} onChange={(e) => setPrizeDraft({ ...prizeDraft, name: e.target.value })} /></label>
             <label className="flex flex-col gap-1.5 text-sm font-semibold">Deskripsi<TextArea value={prizeDraft.description ?? ""} onChange={(e) => setPrizeDraft({ ...prizeDraft, description: e.target.value })} /></label>
-            {prizeDraft.kind === "LOYALTY" ? (
-              <label className="flex flex-col gap-1.5 text-sm font-semibold">Bulan<TextInput type="month" value={prizeDraft.periodMonth ?? ""} onChange={(e) => setPrizeDraft({ ...prizeDraft, periodMonth: e.target.value })} /></label>
-            ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-sm font-semibold">Tingkat<select className="h-11 rounded-xl border border-line px-3" value={prizeDraft.tier ?? 3} onChange={(e) => { const tier = Number(e.target.value); setPrizeDraft({ ...prizeDraft, tier, minimumParticipants: tier === 1 ? 1500 : tier === 2 ? 1000 : 500 }); }}><option value={1}>Hadiah Utama 1 · 1500 peserta</option><option value={2}>Hadiah Utama 2 · 1000 peserta</option><option value={3}>Hadiah Utama 3 · 500 peserta</option></select></label>
-              <label className="flex flex-col gap-1.5 text-sm font-semibold">Minimal peserta VIP<TextInput type="number" min={1} value={prizeDraft.minimumParticipants ?? 500} onChange={(e) => setPrizeDraft({ ...prizeDraft, minimumParticipants: Number(e.target.value) })} /></label>
-              <label className="flex flex-col gap-1.5 text-sm font-semibold">Event<select className="h-11 rounded-xl border border-line px-3" value={prizeDraft.competitionId ?? ""} onChange={(e) => setPrizeDraft({ ...prizeDraft, competitionId: e.target.value })}><option value="">Pilih event</option>{competitions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-              <label className="flex flex-col gap-1.5 text-sm font-semibold">Jenjang<select className="h-11 rounded-xl border border-line px-3" value={prizeDraft.educationLevelId ?? ""} onChange={(e) => setPrizeDraft({ ...prizeDraft, educationLevelId: e.target.value, subjectId: "" })}><option value="">Pilih jenjang</option>{levels.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-              <label className="flex flex-col gap-1.5 text-sm font-semibold">Mata pelajaran<select className="h-11 rounded-xl border border-line px-3" value={prizeDraft.subjectId ?? ""} onChange={(e) => setPrizeDraft({ ...prizeDraft, subjectId: e.target.value })}><option value="">Pilih mapel</option>{subjects.filter((item) => !prizeDraft.educationLevelId || item.educationLevel.id === prizeDraft.educationLevelId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            </div>
-            )}
+            <label className="flex flex-col gap-1.5 text-sm font-semibold">Bulan<TextInput type="month" value={prizeDraft.periodMonth ?? ""} onChange={(e) => setPrizeDraft({ ...prizeDraft, periodMonth: e.target.value })} /></label>
             <label className="flex flex-col gap-2 text-sm font-semibold">Gambar hadiah
               <input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploading} onChange={(e) => { const file = e.target.files?.[0]; if (file) void uploadPrize(file); }} />
             </label>
-            <AdminButton variant="primary" disabled={busy || uploading || (prizeDraft.name ?? "").trim().length < 3 || (prizeDraft.kind === "LOYALTY" ? !prizeDraft.periodMonth : !prizeDraft.competitionId || !prizeDraft.educationLevelId || !prizeDraft.subjectId)} onClick={() => void savePrize()}>{busy ? "Menyimpan…" : "Simpan hadiah"}</AdminButton>
+            <AdminButton variant="primary" disabled={busy || uploading || (prizeDraft.name ?? "").trim().length < 3 || !prizeDraft.periodMonth} onClick={() => void savePrize()}>{busy ? "Menyimpan…" : "Simpan hadiah"}</AdminButton>
           </div>
         )}
       </SidePanel>

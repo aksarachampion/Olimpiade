@@ -13,9 +13,9 @@ export const metadata: Metadata = { title: "Dashboard Admin" };
 export const dynamic = "force-dynamic";
 
 const fmtShort = (d: Date) =>
-  new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(d);
+  new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(d);
 const fmtDay = (d: Date) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", timeZone: "Asia/Jakarta" }).format(d);
-const fmtTime = (d: Date) => new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(d);
+const fmtTime = (d: Date) => new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(d);
 const num = (n: number) => new Intl.NumberFormat("id-ID").format(n);
 
 /** UI-ADM-01 Dashboard: semua angka dibaca langsung dari database. */

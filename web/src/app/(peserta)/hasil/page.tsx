@@ -175,7 +175,7 @@ function PublishedResult({
             </div>
           </dl>
           <p className="relative text-sm font-medium">
-            {subject.subject} · {subject.level} · dari {result.participantCount} peserta
+            {subject.subject} · {subject.level}
             {result.publishedAt ? ` · diumumkan ${dateLabel(result.publishedAt)}` : ""}
           </p>
         </div>
@@ -305,6 +305,9 @@ function Leaderboard({ rows, title }: { rows: MyResultBoardRow[]; title: string 
               <span className="tabular w-12 flex-none text-center font-semibold">
                 {r.rank}
                 {r.isTied && <span className="sr-only"> (peringkat sama)</span>}
+              </span>
+              <span aria-hidden="true" className="flex size-12 flex-none items-center justify-center rounded-full bg-brand-blue-soft text-sm font-bold text-brand-blue-deep">
+                {r.name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]!.toUpperCase()).join("")}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-sm font-bold">

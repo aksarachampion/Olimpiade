@@ -25,7 +25,7 @@ type Preview = {
 const fmtDay = (ymd: string) =>
   new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${ymd}T00:00:00Z`));
 const fmtTime = (iso: string) =>
-  new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jakarta" }).format(new Date(iso));
+  new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(new Date(iso));
 
 /** Tombol "Kirim pengingat H-1": pratinjau jumlah penerima, lalu kirim (in-app + email, idempoten). */
 export function ReminderButton() {

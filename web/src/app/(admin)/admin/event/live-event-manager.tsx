@@ -46,7 +46,7 @@ const toWibInput = (iso: string | null) => iso ? new Date(new Date(iso).getTime(
 /** Nilai datetime-local (WIB) → ISO UTC. */
 const fromWibInput = (value: string) => new Date(`${value}:00+07:00`).toISOString();
 const wibParts = (iso: string) => { const d = toWibInput(iso); return { date: d.slice(0, 10), time: d.slice(11, 16) }; };
-const fmtWib = (iso: string | null, withTime = true) => iso ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}), timeZone: "Asia/Jakarta" }).format(new Date(iso)) + (withTime ? " WIB" : "") : "Belum diisi";
+const fmtWib = (iso: string | null, withTime = true) => iso ? new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" as const } : {}), timeZone: "Asia/Jakarta" }).format(new Date(iso)) + (withTime ? " WIB" : "") : "Belum diisi";
 const minutesBetween = (start: string, end: string) => {
   const [sh, sm] = start.split(":").map(Number);
   const [eh, em] = end.split(":").map(Number);
@@ -510,8 +510,8 @@ export function LiveEventManager() {
             })()}
             <Field label="Tanggal ujian">{(id) => <TextInput id={id} required type="date" value={subjectPanel.date} onChange={(e) => setSubjectPanel({ ...subjectPanel, date: e.target.value })} />}</Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Mulai (WIB)">{(id) => <TextInput id={id} required type="time" value={subjectPanel.start} onChange={(e) => setSubjectPanel({ ...subjectPanel, start: e.target.value })} />}</Field>
-              <Field label="Selesai (WIB)">{(id) => <TextInput id={id} required type="time" value={subjectPanel.end} onChange={(e) => setSubjectPanel({ ...subjectPanel, end: e.target.value })} />}</Field>
+              <Field label="Mulai (WIB)">{(id) => <TextInput id={id} required type="time" lang="en-GB" value={subjectPanel.start} onChange={(e) => setSubjectPanel({ ...subjectPanel, start: e.target.value })} />}</Field>
+              <Field label="Selesai (WIB)">{(id) => <TextInput id={id} required type="time" lang="en-GB" value={subjectPanel.end} onChange={(e) => setSubjectPanel({ ...subjectPanel, end: e.target.value })} />}</Field>
             </div>
             <Field label="Jumlah soal">{(id) => <TextInput id={id} required type="number" min={1} max={200} value={subjectPanel.questionCount} onChange={(e) => setSubjectPanel({ ...subjectPanel, questionCount: Number(e.target.value) })} />}</Field>
             <p className="rounded-2xl bg-canvas p-3 text-[13px] text-ink-muted">Durasi: <b className="text-ink">{Math.max(0, minutesBetween(subjectPanel.start, subjectPanel.end))} menit</b>. Standar 120 menit (08.00–10.00); Penalaran Skolastik 90 menit. Peserta bisa mulai sampai 15 menit setelah jam mulai.</p>
@@ -538,7 +538,7 @@ function EventFields({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
       <div className="flex flex-col gap-2">
         <span className="text-[13px] font-semibold text-ink-muted uppercase tracking-wide">Jadwal (WIB)</span>
         <div className="grid gap-4 sm:grid-cols-2">
-          {dates.map(([key, label]) => <Field key={key} label={label}>{(id) => <TextInput id={id} required type="datetime-local" value={draft[key] as string} onChange={(e) => set(key, e.target.value as never)} />}</Field>)}
+          {dates.map(([key, label]) => <Field key={key} label={label}>{(id) => <TextInput id={id} required type="datetime-local" lang="en-GB" value={draft[key] as string} onChange={(e) => set(key, e.target.value as never)} />}</Field>)}
         </div>
       </div>
       <div className="flex flex-col gap-2">

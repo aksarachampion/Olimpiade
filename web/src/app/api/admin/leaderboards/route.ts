@@ -29,7 +29,7 @@ export async function GET() {
   if (auth.response) return auth.response;
   try {
     const [leaderboards, prizes] = await Promise.all([listLeaderboardConfigs(auth.actor!), getPrizeEligibility()]);
-    return Response.json(jsonSafe({ leaderboards, prizes }));
+    return Response.json(jsonSafe({ leaderboards, prizes: prizes.filter((prize) => prize.kind === "LOYALTY") }));
   } catch (error) {
     return errorResponse(error);
   }
@@ -41,7 +41,8 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     if (body.kind === "PRIZE") {
-      const prize = await saveLeaderboardPrize(auth.actor!, { ...body, kind: body.prizeKind }, typeof body.id === "string" ? body.id : undefined);
+      const prizeKind = z.literal("LOYALTY").parse(body.prizeKind);
+      const prize = await saveLeaderboardPrize(auth.actor!, { ...body, kind: prizeKind }, typeof body.id === "string" ? body.id : undefined);
       return Response.json(jsonSafe({ prize }), { status: 201 });
     }
     leaderboardConfigSchema.parse(body);
@@ -54,7 +55,7 @@ export async function POST(request: Request) {
 
 const deleteSchema = z.object({ kind: z.enum(["LEADERBOARD", "PRIZE"]).default("LEADERBOARD"), id: z.string().uuid() });
 
-/** Hapus konfigurasi leaderboard atau hadiah utama (yang belum punya pemenang). Ber-audit. */
+/** Hapus konfigurasi leaderboard atau hadiah poin loyalti (yang belum punya pemenang). Ber-audit. */
 export async function DELETE(request: Request) {
   const auth = await admin();
   if (auth.response) return auth.response;

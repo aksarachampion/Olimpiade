@@ -7,7 +7,7 @@ import { AccountSettings, type Consent } from "./account-settings";
 export const metadata: Metadata = { title: "Pengaturan Akun" };
 
 const fmtWib = (d: Date) =>
-  new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })
+  new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" })
     .format(d)
     .replace(/(\d{2})[:.](\d{2})$/, "$1.$2") + " WIB";
 
