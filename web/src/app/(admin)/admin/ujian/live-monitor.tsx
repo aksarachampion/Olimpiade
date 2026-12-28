@@ -105,7 +105,7 @@ export function LiveMonitor({
         <p className="max-w-md text-sm text-ink-muted">
           Monitor aktif saat jendela ujian dibuka.{" "}
           {next
-            ? `Jadwal terdekat: ${next.subjectName} ${next.levelName} · ${next.eventName}, ${new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(next.windowStart))} WIB.`
+            ? `Jadwal terdekat: ${next.subjectName} ${next.levelName} · ${next.eventName}, ${new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(new Date(next.windowStart))} WIB.`
             : "Belum ada jadwal ujian berikutnya."}
         </p>
         <AdminButton icon="calendar" onClick={onShowWindows}>

@@ -5,7 +5,7 @@ import { writeAudit } from "@/server/lib/audit";
 import { AppError, errorResponse } from "@/server/lib/errors";
 import { isEventSubject } from "@/lib/subject-catalog";
 
-const wib = (d: Date) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(d);
+const wib = (d: Date) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(d);
 const schema = z.object({
   // Kode jenjang dari tabel education_levels (termasuk jenjang tambahan admin).
   levelCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{2,20}$/),

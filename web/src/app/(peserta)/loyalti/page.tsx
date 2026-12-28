@@ -91,7 +91,7 @@ export default async function LoyaltiPage() {
           </dl>
           <span className="relative text-[13px] text-brand-mist">
             {board.me
-              ? `Dari ${formatNumber(board.totalRanked)} peserta yang memiliki poin`
+              ? "Kamu memiliki peringkat loyalti"
               : "Kumpulkan poin untuk masuk peringkat loyalti"}
           </span>
         </SpotlightCard>
@@ -113,9 +113,6 @@ export default async function LoyaltiPage() {
         <Card className="flex min-w-0 flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-[17px] font-bold">Leaderboard loyalti</h2>
-            <span className="text-xs font-semibold text-ink-muted">
-              {formatNumber(board.totalRanked)} peserta
-            </span>
           </div>
           {board.top.length === 0 ? (
             <p className="py-6 text-center text-sm text-ink-muted">Belum ada peserta yang memiliki poin.</p>
@@ -202,7 +199,7 @@ function LoyaltyItem({ row }: { row: BoardRow }) {
       <span className="tabular w-8 flex-none font-semibold">{row.rank}</span>
       <span
         aria-hidden="true"
-        className="flex size-9 flex-none items-center justify-center rounded-full bg-brand-blue-soft text-[13px] font-semibold text-brand-blue-deep dark:text-ink"
+        className="flex size-12 flex-none items-center justify-center rounded-full bg-brand-blue-soft text-sm font-semibold text-brand-blue-deep dark:text-ink"
       >
         {initialsOf(row.name)}
       </span>

@@ -26,7 +26,7 @@ import {
 import { canConsentAfterPdfClose, registrationHandoffUrl } from "@/lib/policy-reading";
 import { readJson } from "@/lib/read-json";
 
-const fmtConsentDate = (iso: string) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso));
+const fmtConsentDate = (iso: string) => new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(new Date(iso));
 
 /** Kartu panduan menahan alur event sampai PDF dibuka, ditutup, dan persetujuan tercatat server-side. */
 export function GuideCard({ eventId, initialPackage, alreadyConsented, consentedAt = null, guidebookAvailable = true }: { eventId: string | null; initialPackage: "FREE" | "VIP" | null; alreadyConsented: boolean; consentedAt?: string | null; guidebookAvailable?: boolean }) {
@@ -130,7 +130,7 @@ export function GuideCard({ eventId, initialPackage, alreadyConsented, consented
 /** Daftar mapel per jenjang dengan tab. */
 type ScheduleItem = { id: string; name: string; durationMinutes: number; questionCount: number; windowStartAt: string; startCloseAt: string; windowEndAt: string };
 
-const fmtTime = (iso: string) => new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date(iso));
+const fmtTime = (iso: string) => new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(new Date(iso));
 /** Hitung mundur ramah dibaca: "309 hari 21 jam" bila ≥ 1 hari, selain itu HH:MM:SS. */
 function countdownLabel(totalSeconds: number) {
   const days = Math.floor(totalSeconds / 86_400);

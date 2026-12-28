@@ -994,7 +994,7 @@ export function fmtDate(iso: string, withTime = false) {
     day: "numeric",
     month: "short",
     year: "numeric",
-    ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
+    ...(withTime ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" as const } : {}),
     timeZone: "Asia/Jakarta",
   }).format(new Date(iso));
 }

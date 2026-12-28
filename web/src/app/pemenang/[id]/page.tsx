@@ -36,7 +36,6 @@ export default async function PemenangDetailPage({ params, searchParams }: PageP
   const subject = winner.subjectList.find((s) => s.id === one(sp.mapel)) ?? winner.subjectList[0];
   const page = Math.min(1000, Math.max(1, Number.parseInt(one(sp.halaman) ?? "1", 10) || 1));
   const board = subject ? await listPublicLeaderboard({ eventId: winner.competitionId, subjectId: subject.id, page }) : null;
-  const pages = board ? Math.max(1, Math.ceil(board.total / board.pageSize)) : 1;
   const level = rewardLevelLabel(winner.levelCode, winner.levelName);
   const href = (mapel: string, halaman = 1) => `/pemenang/${id}?mapel=${mapel}${halaman > 1 ? `&halaman=${halaman}` : ""}#leaderboard`;
   const poster = `/pemenang/${id}/poster?v=${winner.version}`;
@@ -82,7 +81,6 @@ export default async function PemenangDetailPage({ params, searchParams }: PageP
               ))}
             </nav>
           )}
-          <p className="text-sm text-ink-muted">{subject.participants.toLocaleString("id-ID")} peserta terdaftar</p>
           {board.rows.length === 0 ? (
             <Card className="px-4 py-8 text-center text-sm text-ink-muted">Belum ada data peringkat di halaman ini.</Card>
           ) : (
@@ -104,11 +102,11 @@ export default async function PemenangDetailPage({ params, searchParams }: PageP
               </table>
             </Card>
           )}
-          {pages > 1 && (
+          {(page > 1 || board.hasNextPage) && (
             <nav aria-label="Halaman" className="flex items-center justify-between gap-3 text-sm">
               {page > 1 ? <Link href={href(subject.id, page - 1)} className="font-bold text-brand-blue-deep">Sebelumnya</Link> : <span />}
-              <span className="text-ink-muted">Halaman {page} dari {pages}</span>
-              {page < pages ? <Link href={href(subject.id, page + 1)} className="font-bold text-brand-blue-deep">Berikutnya</Link> : <span />}
+              <span className="text-ink-muted">Halaman {page}</span>
+              {board.hasNextPage ? <Link href={href(subject.id, page + 1)} className="font-bold text-brand-blue-deep">Berikutnya</Link> : <span />}
             </nav>
           )}
         </section>

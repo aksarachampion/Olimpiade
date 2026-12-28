@@ -42,7 +42,7 @@ export async function sendEventReminders(now = new Date()) {
           channel: "IN_APP" as const,
           templateCode,
           title: `Event ${competition.name} dimulai sekitar satu jam lagi`,
-          body: `Persiapkan diri. Event ${competition.name} dimulai pukul ${eventStartAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB.`,
+          body: `Persiapkan diri. Event ${competition.name} dimulai pukul ${eventStartAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" })} WIB.`,
           linkUrl: "/event",
           deliveryStatus: "SENT" as const,
           sentAt: createdAt,

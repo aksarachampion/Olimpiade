@@ -42,6 +42,7 @@ const fmtShort = new Intl.DateTimeFormat("id-ID", {
 const fmtTime = new Intl.DateTimeFormat("id-ID", {
   hour: "2-digit",
   minute: "2-digit",
+  hourCycle: "h23",
   ...tz,
 });
 const time = (ms: number) => fmtTime.format(ms).replace(":", ".") + " WIB";

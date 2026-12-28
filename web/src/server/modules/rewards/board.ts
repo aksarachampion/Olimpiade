@@ -4,22 +4,41 @@ import { excludeDemoCompetitions } from "@/lib/demo-event";
 import { bigRewardCandidates, bigSlotKey, mainRewardCandidates, mainSlotKey, rewardLevelLabel, targetReached, type RewardKind } from "@/lib/reward";
 import { countParticipants, listActiveRewards, listChampions, mainRewardFor } from "./eligibility";
 
-/** Status hadiah untuk halaman leaderboard: LOCKED → UNLOCKED → WINNER (setelah admin memublikasikan). */
+/** Data hadiah yang memang boleh ditampilkan pada leaderboard peserta. */
 export type RewardCardData = {
   key: string;
   kind: RewardKind;
-  state: "LOCKED" | "UNLOCKED" | "WINNER";
   prizeName: string;
   imageKey: string | null;
   levelLabel: string;
+  winner: { id: string; name: string; school: string } | null;
+};
+
+export async function listActiveRewardCards(): Promise<RewardCardData[]> {
+  const rewards = await listActiveRewards(db);
+  const levelIds = [...new Set(rewards.flatMap((reward) => reward.educationLevelId ? [reward.educationLevelId] : []))];
+  const levels = levelIds.length
+    ? await db.educationLevel.findMany({ where: { id: { in: levelIds } }, select: { id: true, code: true, name: true } })
+    : [];
+  const levelById = new Map(levels.map((level) => [level.id, rewardLevelLabel(level.code, level.name)]));
+  return rewards.map((reward) => ({
+    key: reward.id,
+    kind: reward.kind,
+    prizeName: reward.name,
+    imageKey: reward.imageKey,
+    levelLabel: reward.educationLevelId ? levelById.get(reward.educationLevelId) ?? "" : "",
+    winner: null,
+  }));
+}
+
+/** Data hitung internal hadiah; hanya field aman dari RewardCardData yang dikirim ke halaman peserta. */
+type InternalRewardCardData = RewardCardData & {
+  state: "LOCKED" | "UNLOCKED" | "WINNER";
   subjectName: string;
   participants: number;
   minimumParticipants: number;
   minimumWins: number;
-  /** Main Reward: jumlah mapel jenjang ini yang sudah mencapai target. */
   openSubjects: number;
-  winner: { id: string; name: string; school: string } | null;
-  /** Calon juara VIP dari ranking terbaru, terlihat peserta sebelum admin mengonfirmasi. `wins` = juara 1 yang sah. */
   contenders: Array<{ name: string; school: string; wins: number; eligible: boolean; isMe: boolean }>;
 };
 
@@ -54,7 +73,7 @@ export async function getRewardCards(competitionId: string, subjectId: string, c
   const base = { levelLabel: rewardLevelLabel(level.code, level.name), subjectName: current.subject.name, participants: total(current.id) };
 
   // Pemenang resmi tetap tampil walaupun pengaturan hadiahnya kemudian dinonaktifkan.
-  const cards: RewardCardData[] = winners.map((w) => ({
+  const cards: InternalRewardCardData[] = winners.map((w) => ({
     ...base,
     key: w.slotKey,
     kind: w.prize.kind as RewardKind,
@@ -96,7 +115,14 @@ export async function getRewardCards(competitionId: string, subjectId: string, c
         .map(({ person, wins }) => ({ name: person.name, school: person.school, wins, eligible: wins >= reward.minimumWins, isMe: person.userId === currentUserId })),
     });
   }
-  return cards.sort((a, b) => a.kind.localeCompare(b.kind));
+  return cards.sort((a, b) => a.kind.localeCompare(b.kind)).map(({ key, kind, prizeName, imageKey, levelLabel, winner }) => ({
+    key,
+    kind,
+    prizeName,
+    imageKey,
+    levelLabel,
+    winner,
+  }));
 }
 
 export type RewardProgress = {
