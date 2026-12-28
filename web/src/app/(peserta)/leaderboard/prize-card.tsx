@@ -15,7 +15,7 @@ export function PrizeCard({ prize, label, note }: { prize: PrizeCardData; label:
     <Card className="flex flex-col gap-2">
       {prize.imageKey && (
         // eslint-disable-next-line @next/next/no-img-element -- gambar privat disajikan melalui route otorisasi
-        <img src={`/api/leaderboard-prizes/images?key=${encodeURIComponent(prize.imageKey)}`} alt={prize.name} className="aspect-video w-full rounded-2xl object-cover" />
+        <img src={`/api/leaderboard-prizes/images?key=${encodeURIComponent(prize.imageKey)}`} alt={prize.name} className="aspect-square w-full rounded-2xl object-cover" />
       )}
       <span className="text-xs font-semibold text-brand-blue-deep">{label}</span>
       <b>{prize.name}</b>

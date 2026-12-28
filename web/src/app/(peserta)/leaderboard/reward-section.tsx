@@ -12,9 +12,9 @@ function RewardCard({ card }: { card: RewardCardData }) {
       <div className="relative overflow-hidden rounded-2xl bg-canvas">
         {card.imageKey ? (
           // eslint-disable-next-line @next/next/no-img-element -- gambar privat disajikan melalui route otorisasi
-          <img src={imageUrl(card.imageKey)} alt={card.prizeName} className="aspect-video max-h-72 w-full object-contain" />
+          <img src={imageUrl(card.imageKey)} alt={card.prizeName} className="aspect-square w-full object-contain" />
         ) : (
-          <span className="flex aspect-video w-full items-center justify-center text-ink-muted"><Icon name="star" size={48} /></span>
+          <span className="flex aspect-square w-full items-center justify-center text-ink-muted"><Icon name="star" size={48} /></span>
         )}
       </div>
       <span className="flex flex-wrap items-center gap-2">
