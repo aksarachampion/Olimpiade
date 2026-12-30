@@ -46,11 +46,11 @@ export async function ParticipantAgenda({ userId, levelCode, levelName }: { user
       orderBy: { startAt: "asc" }, take: 10,
     }),
     db.competition.findMany({
-      where: excludeDemoCompetitions, take: 100,
+      where: { ...excludeDemoCompetitions, status: { in: ["PUBLISHED", "REGISTRATION_CLOSED", "ONGOING", "COMPLETED"] } }, take: 100,
       select: { id: true, name: true, status: true, registrationOpenAt: true, registrationCloseAt: true, eventStartAt: true, eventEndAt: true, resultAnnounceAt: true },
     }),
     db.competitionSubject.findMany({
-      where: { competition: excludeDemoCompetitions }, take: 500,
+      where: { competition: { ...excludeDemoCompetitions, status: { in: ["PUBLISHED", "REGISTRATION_CLOSED", "ONGOING", "COMPLETED"] } } }, take: 500,
       select: { id: true, competitionId: true, windowStartAt: true, windowEndAt: true, status: true, subject: { select: { name: true, educationLevel: { select: { code: true, name: true } } } }, competition: { select: { name: true, status: true } } },
     }),
     userId

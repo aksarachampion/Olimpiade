@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Button, Card, cx } from "@/components/ui/primitives";
-import { SIZE, TWIBBON_TEXT, WINDOW, drawFrame, drawName } from "@/lib/twibbon";
+import { SIZE, TWIBBON_TEXT, drawName } from "@/lib/twibbon";
 import { saveDraftFiles } from "@/lib/wizard-draft";
 
 /** Jalur kembali ke wizard pendaftaran (sudah divalidasi di server: hanya /event/daftar…). */
@@ -22,8 +22,8 @@ ${TWIBBON_TEXT.hashtag} #OlimpiadeOnline #SiapJadiJuara`;
  * Semua diproses di browser; foto tidak dikirim ke server.
  */
 export function TwibbonMaker({ defaultName, returnTo, frameUrl }: { defaultName: string; returnTo?: TwibbonReturn; frameUrl?: string }) {
-  // Bingkai khusus event (PNG dari admin) menutupi seluruh kanvas; foto mengisi seluruh area di bawahnya.
-  const photoWindow = useMemo(() => (frameUrl ? { x: 0, y: 0, w: SIZE, h: SIZE, r: 0 } : WINDOW), [frameUrl]);
+  // PNG event dari admin menutupi seluruh kanvas; foto mengisi area di bawah bingkai.
+  const photoWindow = useMemo(() => ({ x: 0, y: 0, w: SIZE, h: SIZE, r: 0 }), []);
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<HTMLCanvasElement | null>(null);
@@ -31,6 +31,7 @@ export function TwibbonMaker({ defaultName, returnTo, frameUrl }: { defaultName:
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
 
   const [ready, setReady] = useState(false);
+  const [frameError, setFrameError] = useState("");
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [off, setOff] = useState({ x: 0, y: 0 });
@@ -51,19 +52,24 @@ export function TwibbonMaker({ defaultName, returnTo, frameUrl }: { defaultName:
       fontRef.current = getComputedStyle(document.body).fontFamily || "sans-serif";
       const f = document.createElement("canvas");
       f.width = f.height = SIZE;
-      let custom = false;
-      if (frameUrl) {
-        const frame = await new Promise<HTMLImageElement | null>((resolve) => {
-          const image = new Image();
-          image.onload = () => resolve(image);
-          image.onerror = () => resolve(null);
-          image.src = frameUrl;
-        });
-        if (!alive) return;
-        if (frame) { f.getContext("2d")!.drawImage(frame, 0, 0, SIZE, SIZE); custom = true; }
+      if (!frameUrl) {
+        setFrameError("Bingkai Twibbon untuk event ini belum tersedia. Silakan coba lagi setelah panitia mengunggah bingkai.");
+        return;
       }
-      if (!custom) drawFrame(f.getContext("2d")!, fontRef.current);
+      const frame = await new Promise<HTMLImageElement | null>((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => resolve(null);
+        image.src = frameUrl;
+      });
+      if (!alive) return;
+      if (!frame) {
+        setFrameError("Bingkai Twibbon gagal dimuat. Muat ulang halaman atau coba lagi nanti.");
+        return;
+      }
+      f.getContext("2d")!.drawImage(frame, 0, 0, SIZE, SIZE);
       frameRef.current = f;
+      setFrameError("");
       setReady(true);
     })();
     return () => {
@@ -97,9 +103,9 @@ export function TwibbonMaker({ defaultName, returnTo, frameUrl }: { defaultName:
       }
       ctx.restore();
       if (frameRef.current) ctx.drawImage(frameRef.current, 0, 0);
-      if (!frameUrl && showName && name.trim()) drawName(ctx, name, fontRef.current);
+      if (showName && name.trim()) drawName(ctx, name, fontRef.current);
     },
-    [img, zoom, off, name, showName, frameUrl, photoWindow],
+    [img, zoom, off, name, showName, photoWindow],
   );
 
   useEffect(() => {
@@ -180,6 +186,7 @@ export function TwibbonMaker({ defaultName, returnTo, frameUrl }: { defaultName:
     )}
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
       <Card className="flex flex-col gap-3 p-3 sm:p-4">
+        {frameError && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger">{frameError}</p>}
         <canvas
           ref={canvasRef}
           width={SIZE}
@@ -245,10 +252,8 @@ export function TwibbonMaker({ defaultName, returnTo, frameUrl }: { defaultName:
             </button>
           </div>
 
-          {!frameUrl && <div className="flex flex-col gap-2">
-            <label htmlFor="tw-name" className="text-[13px] font-semibold">
-              Nama di twibbon (opsional)
-            </label>
+          <div className="flex flex-col gap-2">
+            <label htmlFor="tw-name" className="text-[13px] font-semibold">Nama di twibbon (opsional)</label>
             <div className="flex gap-2">
               <input
                 id="tw-name"
@@ -258,19 +263,11 @@ export function TwibbonMaker({ defaultName, returnTo, frameUrl }: { defaultName:
                 onChange={(e) => setName(e.target.value)}
                 className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3.5 text-sm outline-none focus:border-brand-blue"
               />
-              {!name && (
-                <Button variant="outline" className="min-h-11 px-3.5 text-[13px]" onClick={() => setName(defaultName)}>
-                  Pakai namaku
-                </Button>
-              )}
+              {!name && <Button variant="outline" className="min-h-11 px-3.5 text-[13px]" onClick={() => setName(defaultName)}>Pakai namaku</Button>}
             </div>
-            {name && (
-              <label className="flex items-center gap-2 text-[13px] text-ink-muted">
-                <input type="checkbox" checked={showName} onChange={(e) => setShowName(e.target.checked)} className="accent-brand-blue" />
-                Tampilkan nama
-              </label>
-            )}
-          </div>}
+            {name && <label className="flex items-center gap-2 text-[13px] text-ink-muted"><input type="checkbox" checked={showName} onChange={(e) => setShowName(e.target.checked)} className="accent-brand-blue" /> Tampilkan nama</label>}
+          </div>
+
         </Card>
 
         {returnTo && canUseAsProof && (

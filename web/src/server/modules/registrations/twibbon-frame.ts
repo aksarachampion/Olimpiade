@@ -14,6 +14,16 @@ export async function hasTwibbonFrame(competitionId: string) {
   }
 }
 
+/** Versi file untuk cache-busting saat PNG event ditimpa. */
+export async function twibbonFrameVersion(competitionId: string) {
+  try {
+    const blob = await head(twibbonFramePath(competitionId));
+    return String(blob.uploadedAt.getTime());
+  } catch {
+    return null;
+  }
+}
+
 /** Baca ukuran PNG dari header IHDR; null bila bukan PNG. */
 export function pngSize(bytes: Buffer) {
   const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];

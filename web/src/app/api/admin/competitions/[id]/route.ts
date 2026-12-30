@@ -49,7 +49,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!origin || origin !== new URL(request.url).origin) return Response.json({ error: { code: "FORBIDDEN", message: "Origin tidak valid." } }, { status: 403 });
   const actor = await getCurrentActor();
   if (!actor) return Response.json({ error: { code: "UNAUTHENTICATED", message: "Silakan masuk terlebih dahulu." } }, { status: 401 });
-  if (!STAFF_ROLES.includes(actor.role)) return Response.json({ error: { code: "FORBIDDEN", message: "Akses khusus admin." } }, { status: 403 });
+  if (actor.role !== "SUPER_ADMIN") return Response.json({ error: { code: "FORBIDDEN", message: "Hanya Super Admin yang dapat menghapus event." } }, { status: 403 });
   try {
     const { id } = await context.params;
     return Response.json(await deleteCompetition(actor, id));
