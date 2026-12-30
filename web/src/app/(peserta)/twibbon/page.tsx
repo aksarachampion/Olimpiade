@@ -5,7 +5,7 @@ import { isUuid, safeReturnPath } from "@/lib/wizard-draft";
 import { TwibbonMaker } from "./twibbon-maker";
 import { db } from "@/server/db";
 import { excludeDemoCompetitions } from "@/lib/demo-event";
-import { hasTwibbonFrame } from "@/server/modules/registrations/twibbon-frame";
+import { twibbonFrameVersion } from "@/server/modules/registrations/twibbon-frame";
 
 export const metadata: Metadata = { title: "Twibbon" };
 
@@ -21,15 +21,27 @@ export default async function TwibbonPage({ searchParams }: PageProps<"/twibbon"
   const actor = await getCurrentActor();
   let frameEventId = eventId;
   if (!frameEventId) {
-    const [reg, comp] = await Promise.all([
+    const [registrations, comp] = await Promise.all([
       actor
-        ? db.registration.findFirst({ where: { userId: actor.id, status: { not: "CANCELLED" } }, orderBy: { createdAt: "desc" }, select: { competitionId: true } })
-        : Promise.resolve(null),
+        ? db.registration.findMany({
+            where: { userId: actor.id, status: { not: "CANCELLED" } },
+            orderBy: { createdAt: "desc" },
+            take: 20,
+            select: { competitionId: true, status: true, competition: { select: { eventEndAt: true } } },
+          })
+        : Promise.resolve([]),
       db.competition.findFirst({ where: { ...excludeDemoCompetitions, status: "PUBLISHED", registrationCloseAt: { gt: now } }, orderBy: { registrationOpenAt: "asc" }, select: { id: true } }),
     ]);
-    frameEventId = reg?.competitionId ?? comp?.id;
+    const running = registrations.filter((registration) => !registration.competition.eventEndAt || registration.competition.eventEndAt > now);
+    const pool = running.length > 0 ? running : registrations;
+    const current = pool.find((registration) => registration.status === "ACTIVE") ?? pool[0];
+    frameEventId = current?.competitionId ?? comp?.id;
   }
-  const frameUrl = frameEventId && await hasTwibbonFrame(frameEventId) ? `/api/twibbon/frame?eventId=${frameEventId}` : undefined;
+  // File disimpan dengan path tetap per event; versi unik mencegah browser memakai respons lama setelah admin menimpa PNG.
+  const frameVersion = frameEventId ? await twibbonFrameVersion(frameEventId) : null;
+  const frameUrl = frameEventId && frameVersion
+    ? `/api/twibbon/frame?eventId=${frameEventId}&v=${frameVersion}`
+    : undefined;
   return (
     <>
       <PageHeader

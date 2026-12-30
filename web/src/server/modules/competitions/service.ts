@@ -164,18 +164,44 @@ export async function deleteCompetition(actor: Actor, id: string) {
   return db.$transaction(async (tx) => {
     const c = await tx.competition.findUnique({
       where: { id },
-      include: { _count: { select: { registrations: true, certificates: true, announcements: { where: { deletedAt: null } } } } },
+      include: {
+        _count: { select: {
+          registrations: true,
+          certificates: true,
+          announcements: { where: { deletedAt: null } },
+          leaderboards: true,
+          leaderboardPrizes: true,
+          rewardWinners: true,
+          pembahasanKeys: true,
+        } },
+      },
     });
     if (!c) throw notFound("Event");
     if (c.status !== "DRAFT" && c.status !== "ARCHIVED") throw invalidState("Hanya event Draf atau Arsip yang bisa dihapus. Tutup pendaftaran lalu arsipkan dulu.");
     if (c._count.registrations > 0) throw invalidState(`Event ini punya ${c._count.registrations} pendaftaran, jadi tidak bisa dihapus permanen. Arsipkan saja agar riwayat pembayaran & sertifikat tetap aman.`);
     if (c._count.certificates > 0) throw invalidState("Event ini sudah punya sertifikat terbit. Arsipkan saja.");
     if (c._count.announcements > 0) throw invalidState("Masih ada pengumuman yang terhubung ke event ini. Hapus atau pindahkan pengumumannya dulu.");
+    if (c._count.rewardWinners > 0 || c._count.leaderboardPrizes > 0) throw invalidState("Event ini memiliki data hadiah atau pemenang. Arsipkan agar riwayat reward tetap aman.");
+    if (c._count.leaderboards > 0) throw invalidState("Event ini masih terhubung ke konfigurasi leaderboard. Arsipkan saja agar konfigurasi dan riwayat tetap aman.");
+    if (c._count.pembahasanKeys > 0) throw invalidState("Event ini memiliki kunci atau riwayat akses pembahasan. Arsipkan saja agar riwayat tetap aman.");
     const subjectIds = (await tx.competitionSubject.findMany({ where: { competitionId: id }, select: { id: true } })).map((s) => s.id);
     if (subjectIds.length) {
-      const sessions = await tx.examSession.count({ where: { competitionSubjectId: { in: subjectIds } } });
-      if (sessions > 0) throw invalidState("Event ini sudah punya sesi ujian. Arsipkan saja.");
-      await tx.rankingRun.deleteMany({ where: { competitionSubjectId: { in: subjectIds } } });
+      const subjects = await tx.competitionSubject.findMany({
+        where: { id: { in: subjectIds } },
+        select: { _count: { select: {
+          registrationSubjects: true,
+          kisiClaims: true,
+          pembahasanKeys: true,
+          pembahasanUnlocks: true,
+          examSessions: true,
+          rankingRuns: true,
+          certificates: true,
+          rewardWinnerSubjects: true,
+        } } },
+      });
+      if (subjects.some((subject) => Object.values(subject._count).some((count) => count > 0))) {
+        throw invalidState("Jadwal event ini memiliki pendaftaran, klaim, sesi ujian, hasil, atau data hadiah. Arsipkan saja agar data historis tetap aman.");
+      }
       await tx.competitionSubjectQuestion.deleteMany({ where: { competitionSubjectId: { in: subjectIds } } });
     }
     // Pengumuman yang sudah dihapus (soft delete) tidak boleh mengunci event; lepaskan tautannya.

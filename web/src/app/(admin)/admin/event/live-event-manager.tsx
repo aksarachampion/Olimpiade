@@ -106,7 +106,7 @@ async function request<T = unknown>(url: string, method: string, body?: unknown)
   return result as T;
 }
 
-export function LiveEventManager() {
+export function LiveEventManager({ canDelete }: { canDelete: boolean }) {
   const toast = useToast();
   const [rows, setRows] = useState<Competition[]>([]);
   const [catalog, setCatalog] = useState<CatalogSubject[]>([]);
@@ -262,7 +262,7 @@ export function LiveEventManager() {
   };
 
   const removeEvent = (row: Competition) => setConfirm({
-    title: "Hapus event permanen?", text: `${row.name} beserta jadwal mapel dan persyaratannya dihapus permanen dan tidak bisa dikembalikan.`, label: "Hapus permanen", danger: true,
+    title: "Hapus Event?", text: `${row.name}. Apakah Anda yakin ingin menghapus event ini? Tindakan ini dapat memengaruhi data yang terkait dengan event dan tidak dapat dibatalkan.`, label: "Ya, Hapus Event", danger: true,
     run: async () => { await run(() => request(`/api/admin/competitions/${row.id}`, "DELETE"), "Event dihapus."); },
   });
   const archiveEvent = (row: Competition) => setConfirm({
@@ -351,8 +351,8 @@ export function LiveEventManager() {
                     <p className="text-sm text-ink-muted">Pendaftaran {fmtWib(active.registrationOpenAt)} – {fmtWib(active.registrationCloseAt)} · Ujian {fmtWib(active.eventStartAt, false)} – {fmtWib(active.eventEndAt, false)}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {canDelete && <AdminButton variant="danger" icon="trash" disabled={busy} onClick={() => removeEvent(active)}>Hapus Event</AdminButton>}
                     {active.status === "DRAFT" && <>
-                      {active._count.registrations === 0 && <AdminButton variant="ghost" icon="trash" disabled={busy} onClick={() => removeEvent(active)}>Hapus</AdminButton>}
                       <AdminButton variant="ghost" icon="eyeOff" disabled={busy} onClick={() => archiveEvent(active)}>Arsipkan</AdminButton>
                       <AdminButton variant="lime" icon="send" disabled={busy || !ready} onClick={() => setConfirm({ title: "Terbitkan event?", text: `${active.name} akan muncul di halaman Pilih Event peserta. Mapel tidak bisa diubah setelah terbit (kembalikan ke draf dulu bila perlu).`, label: "Terbitkan", run: async () => { await setStatus("PUBLISHED", "Event terbit dan terlihat oleh peserta."); } })}>Terbitkan</AdminButton>
                     </>}
@@ -364,9 +364,10 @@ export function LiveEventManager() {
                       <AdminButton variant="ghost" icon="eyeOff" disabled={busy} onClick={() => archiveEvent(active)}>Arsipkan</AdminButton>
                       <AdminButton variant="primary" icon="refresh" disabled={busy} onClick={() => void setStatus("PUBLISHED", "Pendaftaran dibuka kembali.")}>Buka lagi pendaftaran</AdminButton>
                     </>}
-                    {active.status === "COMPLETED" && <AdminButton variant="ghost" icon="eyeOff" disabled={busy} onClick={() => archiveEvent(active)}>Arsipkan</AdminButton>}
+                    {active.status === "COMPLETED" && <>
+                      <AdminButton variant="ghost" icon="eyeOff" disabled={busy} onClick={() => archiveEvent(active)}>Arsipkan</AdminButton>
+                    </>}
                     {active.status === "ARCHIVED" && <>
-                      {active._count.registrations === 0 && <AdminButton variant="danger" icon="trash" disabled={busy} onClick={() => removeEvent(active)}>Hapus permanen</AdminButton>}
                       <AdminButton variant="primary" icon="refresh" disabled={busy} onClick={() => void setStatus("DRAFT", "Event dipulihkan sebagai draf.")}>Pulihkan jadi draf</AdminButton>
                     </>}
                   </div>
