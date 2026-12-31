@@ -105,6 +105,12 @@ export function RegistrationWizard({
   const [step, setStep] = useState<WizardStep>(typeChosen ? 2 : 1);
   const [picked, setPicked] = useState<string[]>([]);
   const [type, setType] = useState<RegType>(initialType);
+  const [referralInput, setReferralInput] = useState("");
+  const [appliedReferralCode, setAppliedReferralCode] = useState("");
+  const [referralDiscount, setReferralDiscount] = useState(0);
+  const [referralBusy, setReferralBusy] = useState(false);
+  const [referralMessage, setReferralMessage] = useState("");
+  const [referralError, setReferralError] = useState("");
   const [freeConfig, setFreeConfig] = useState<FreeConfig | null>(null);
   const twibbonHref = freeConfig?.requirements.find((requirement) => requirement.sortOrder === 2)?.actionUrl || twibbonUrl || TWIBBON_URL;
   const [freeConfigError, setFreeConfigError] = useState("");
@@ -435,7 +441,7 @@ export function RegistrationWizard({
         const subjectIds = freeConfig.subjects.filter((subject) => picked.includes(subject.name)).map((subject) => subject.id);
         const response = await fetch("/api/registrations", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ competitionId: freeConfig.competition.id, registrationType: "VIP", competitionSubjectIds: subjectIds, agreeTerms: true, requirements: [] }),
+          body: JSON.stringify({ competitionId: freeConfig.competition.id, registrationType: "VIP", competitionSubjectIds: subjectIds, agreeTerms: true, requirements: [], ...(appliedReferralCode ? { referralCode: appliedReferralCode } : {}) }),
         });
         const body = await readJson<{ registration?: { id: string } }>(response);
         if (!response.ok || !body.registration) throw new Error(apiError(body, "Pendaftaran VIP gagal dibuat."));
@@ -588,7 +594,35 @@ export function RegistrationWizard({
   // Keep the summary from implying a payable amount for an empty selection.
   const total = picked.length === 0
     ? null
-    : effType === "VIP" ? vip.total : freeRegistrationAmount ?? freeAmount;
+    : effType === "VIP" ? Math.max(0, vip.total - referralDiscount) : freeRegistrationAmount ?? freeAmount;
+
+  const applyReferral = async () => {
+    const code = referralInput.trim().toUpperCase();
+    if (!code || referralBusy) return;
+    setReferralBusy(true);
+    setReferralError("");
+    setReferralMessage("");
+    try {
+      const response = await fetch("/api/affiliate/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ competitionId, code }),
+      });
+      const body = await readJson<{ valid?: boolean; discountAmount?: string; error?: unknown }>(response);
+      if (!response.ok || !body.valid) throw new Error(apiError(body, "Kode referral tidak dapat digunakan."));
+      const amount = Number(body.discountAmount ?? 0);
+      setAppliedReferralCode(code);
+      setReferralDiscount(amount);
+      setReferralInput(code);
+      setReferralMessage(`Kode aktif. Diskon ${formatRupiah(amount)} diterapkan pada harga dasar VIP.`);
+    } catch (error) {
+      setAppliedReferralCode("");
+      setReferralDiscount(0);
+      setReferralError(error instanceof Error ? error.message : "Kode referral tidak dapat digunakan.");
+    } finally {
+      setReferralBusy(false);
+    }
+  };
 
   const loadingConfig = !draftReady && !freeConfigError;
 
@@ -705,7 +739,7 @@ export function RegistrationWizard({
                           : `Masih termasuk harga dasar (${vip.includedSubjects} mapel)`}
                       </span>
                     </span>
-                    <span className="tabular text-2xl font-semibold text-brand-blue-deep">{!freeConfig ? "—" : picked.length === 0 ? "Pilih mapel" : formatRupiah(vip.total)}</span>
+                    <span className="tabular text-2xl font-semibold text-brand-blue-deep">{!freeConfig ? "—" : picked.length === 0 ? "Pilih mapel" : formatRupiah(Math.max(0, vip.total - referralDiscount))}</span>
                   </div>
                 )}
                 <p className="text-[13px] text-ink-muted">
@@ -713,6 +747,35 @@ export function RegistrationWizard({
                     ? `Jalur Gratis maksimal ${MAX_FREE} mapel. Setelah disetujui, mapel lain bisa ditambah di halaman Event.`
                     : "Pilihan mapel dapat diubah sampai pendaftaran aktif."}
                 </p>
+                {effType === "VIP" && (
+                  <section aria-label="Kode referral Sobat Aksara" className="flex flex-col gap-2 rounded-2xl border border-line bg-canvas p-4">
+                    <label htmlFor="affiliate-referral-code" className="text-sm font-bold">Punya kode referral Sobat Aksara?</label>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        id="affiliate-referral-code"
+                        value={referralInput}
+                        onChange={(event) => {
+                          setReferralInput(event.target.value.toUpperCase());
+                          setAppliedReferralCode("");
+                          setReferralDiscount(0);
+                          setReferralMessage("");
+                          setReferralError("");
+                        }}
+                        placeholder="Masukkan kode referral"
+                        maxLength={32}
+                        autoCapitalize="characters"
+                        className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-sm font-semibold uppercase outline-none focus:border-brand-blue focus:ring-4 focus:ring-brand-blue/10"
+                      />
+                      <Button variant="outline" className="min-h-11 px-5" disabled={referralBusy || !referralInput.trim()} onClick={() => void applyReferral()}>
+                        {referralBusy ? "Memeriksa…" : "Gunakan"}
+                      </Button>
+                    </div>
+                    <p className="text-xs text-ink-muted">Gunakan kode Sobat Aksara untuk mendapatkan diskon referral pada harga dasar VIP.</p>
+                    {referralMessage && <p role="status" className="text-sm font-semibold text-success">{referralMessage}</p>}
+                    {referralError && <p role="alert" className="text-sm font-semibold text-danger">{referralError} Kamu tetap bisa melanjutkan dengan harga normal.</p>}
+                    {referralDiscount > 0 && <p className="text-sm font-bold text-brand-blue-deep">Perkiraan total setelah diskon: {formatRupiah(Math.max(0, vip.total - referralDiscount))}</p>}
+                  </section>
+                )}
                 <NavRow
                   onBack={() => {
                     if (typeChosen) router.push(`/event?eventId=${encodeURIComponent(competitionId)}&jenis=${type === "FREE" ? "gratis" : "vip"}`);
@@ -745,6 +808,9 @@ export function RegistrationWizard({
                     selected={effType === "FREE"}
                     onSelect={() => {
                       setType("FREE");
+                      setAppliedReferralCode("");
+                      setReferralDiscount(0);
+                      setReferralMessage("");
                       // Sesuaikan pilihan dengan mapel yang tersedia di event Gratis (data server).
                       if (freeConfig?.subjects.length) {
                         const names = freeConfig.subjects.map((subject) => subject.name);
@@ -1045,9 +1111,9 @@ export function RegistrationWizard({
                   <div className="flex flex-col gap-0.5">
                     <span className="text-[13px] text-ink-muted">Total pembayaran</span>
                     <span className="tabular text-[30px] leading-tight font-semibold">
-                      {formatRupiah(vip.total)}
+                      {formatRupiah(Math.max(0, vip.total - referralDiscount))}
                     </span>
-                    <PriceLines vip={vip} />
+                    <PriceLines vip={vip} referralDiscount={referralDiscount} />
                   </div>
                   {vipPayment && <span className="self-start rounded-[10px] bg-warning-soft px-3 py-2 text-[13px] font-bold text-warning">Status: {paymentStatusLabel(vipPayment.status)}</span>}
                   <ol className="list-decimal pl-[18px] text-[13px] leading-[1.7] text-ink-muted">
@@ -1119,7 +1185,7 @@ export function RegistrationWizard({
           </div>
           {effType === "VIP" && picked.length > 0 && (
             <div className="border-t border-line-soft pt-3.5">
-              <PriceLines vip={vip} />
+              <PriceLines vip={vip} referralDiscount={referralDiscount} />
             </div>
           )}
           <div className="flex items-center justify-between border-t border-line-soft pt-3.5">
@@ -1281,13 +1347,19 @@ function NavRow({ onBack, next }: { onBack: () => void; next: React.ReactNode })
 }
 
 /** Rincian harga VIP: dasar + mapel tambahan. */
-function PriceLines({ vip }: { vip: ReturnType<typeof vipPriceBreakdown> }) {
+function PriceLines({ vip, referralDiscount = 0 }: { vip: ReturnType<typeof vipPriceBreakdown>; referralDiscount?: number }) {
   return (
     <dl className="flex flex-col gap-1.5 text-[13px]">
       <div className="flex justify-between gap-3">
         <dt className="text-ink-muted">VIP (termasuk {vip.includedSubjects} mapel)</dt>
         <dd className="tabular font-semibold">{formatRupiah(vip.base)}</dd>
       </div>
+      {referralDiscount > 0 && (
+        <div className="flex justify-between gap-3">
+          <dt className="text-ink-muted">Diskon referral pada harga dasar</dt>
+          <dd className="tabular font-semibold text-success">−{formatRupiah(referralDiscount)}</dd>
+        </div>
+      )}
       {vip.extraSubjects > 0 && (
         <div className="flex justify-between gap-3">
           <dt className="text-ink-muted">

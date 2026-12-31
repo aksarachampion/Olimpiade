@@ -23,6 +23,8 @@ import {
   isCurrentFreeEvidenceConfiguration,
 } from "./policies";
 import { findEventConsentAt } from "./policy-consent";
+import { recordReferral, validateCodeForRegistration } from "@/server/modules/affiliate/service";
+import { calculateReferralVipPrice } from "@/lib/affiliate-pricing";
 
 const MAX_EVIDENCE_SIZE = 4 * 1024 * 1024;
 const ALLOWED_EVIDENCE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -87,6 +89,7 @@ export const registerSchema = z.object({
   competitionSubjectIds: z.array(z.string().uuid()).refine(hasSubjectsForCheckout, "Pilih minimal satu mata pelajaran"),
   agreeTerms: z.literal(true, { error: "Setujui syarat & ketentuan" }),
   requirements: z.array(requirementInput).default([]),
+  referralCode: z.string().trim().min(5).max(32).optional(),
 });
 
 export async function register(actor: Actor, raw: unknown, policyReadSessionId?: string, consentCompetitionId?: string) {
@@ -96,6 +99,8 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
   const receiptId = policyReadSessionId && consentMatchesEvent(consentCompetitionId, input.competitionId) ? policyReadSessionId : null;
   const subjectIds = [...new Set(input.competitionSubjectIds)];
   const requestedVip = input.registrationType === "VIP";
+
+  if (!requestedVip && input.referralCode) throw new AppError("VALIDATION", "Kode Sobat Aksara hanya berlaku untuk pendaftaran VIP.");
 
   if (requestedVip && input.requirements.length > 0) {
     throw new AppError("VALIDATION", "Pendaftaran VIP tidak memerlukan bukti promosi.");
@@ -189,6 +194,17 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
     // FREE evidence always waits for a human review, regardless of legacy event settings.
     const status: RegistrationStatus = isVip ? "AWAITING_PAYMENT" : "PENDING_REVIEW";
 
+    const originalVipAmount = isVip ? vipPriceOf(c, subjectIds.length) : BigInt(0);
+    const referralCode = isVip && input.referralCode
+      ? await validateCodeForRegistration(tx, actor.id, c.id, input.referralCode)
+      : null;
+    // Diskon hanya mengurangi harga paket dasar VIP; biaya mapel tambahan tetap utuh.
+    const discountedVipPrice = referralCode
+      ? calculateReferralVipPrice(c.vipPrice, originalVipAmount > c.vipPrice ? originalVipAmount - c.vipPrice : BigInt(0), referralCode.program.referralDiscount)
+      : null;
+    const referralDiscount = discountedVipPrice?.discountAmount ?? BigInt(0);
+    const finalPrice = isVip ? discountedVipPrice?.finalAmount ?? originalVipAmount : BigInt(freeTotal(subjectIds.length, 5, Number(c.vipExtraSubjectPrice)));
+
     const data = {
       registrationType: input.registrationType,
       status,
@@ -196,7 +212,7 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
       schoolNameSnapshot: profile!.schoolName,
       fullNameSnapshot: profile!.fullName,
       // VIP: harga dasar + mapel tambahan (mis. Rp30.000 termasuk 5 mapel, +Rp10.000/mapel).
-      priceAmount: isVip ? vipPriceOf(c, subjectIds.length) : BigInt(freeTotal(subjectIds.length, 5, Number(c.vipExtraSubjectPrice))),
+      priceAmount: finalPrice,
       submittedAt: now,
       activatedAt: null,
       subjectsLockedAt: null,
@@ -212,6 +228,20 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
       reg = await tx.registration.update({ where: { id: existing.id }, data });
     } else {
       reg = await tx.registration.create({ data: { ...data, userId: actor.id, competitionId: c.id } });
+    }
+
+    if (referralCode) {
+      await recordReferral(tx, {
+        registrationId: reg.id,
+        buyerUserId: actor.id,
+        codeId: referralCode.id,
+        affiliateId: referralCode.affiliateId,
+        originalAmount: originalVipAmount,
+        discountAmount: referralDiscount,
+        finalAmount: finalPrice,
+      });
+    } else {
+      await tx.affiliateReferral.updateMany({ where: { registrationId: reg.id, status: { not: "VALID" } }, data: { status: "CANCELLED" } });
     }
 
     await tx.registrationSubject.createMany({

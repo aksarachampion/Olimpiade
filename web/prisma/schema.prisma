@@ -86,6 +86,32 @@ enum RegistrationType {
   VIP
 }
 
+enum AffiliateApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AffiliateStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum AffiliateReferralStatus {
+  WAITING_PAYMENT
+  WAITING_VERIFICATION
+  VALID
+  CANCELLED
+  REVERSED
+}
+
+enum AffiliatePayoutStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PAID
+}
+
 enum Gender {
   MALE
   FEMALE
@@ -319,6 +345,13 @@ model User {
   sessions         UserSession[]
   authTokens       AuthToken[]
   registrations    Registration[]       @relation("RegistrationOwner")
+  affiliateApplications AffiliateApplication[] @relation("AffiliateApplicant")
+  affiliates       Affiliate[]
+  affiliateReferralPurchases AffiliateReferral[] @relation("AffiliateReferralBuyer")
+  affiliateReviews AffiliateApplication[] @relation("AffiliateApplicationReviewer")
+  affiliateConfigHistory AffiliateConfigHistory[]
+  affiliatePayoutReviews AffiliatePayout[] @relation("AffiliatePayoutReviewer")
+  affiliatePayoutHistory AffiliatePayoutHistory[]
   vipEarlyBenefits VipEarlyBenefit[]
   examSessions     ExamSession[]
   certificates     Certificate[]
@@ -539,6 +572,7 @@ model Competition {
   leaderboards         LeaderboardConfig[]
   leaderboardPrizes    LeaderboardPrize[]
   rewardWinners        RewardWinner[]
+  affiliateProgram     AffiliateProgram?
 
   @@index([status])
   @@map("competitions")
@@ -635,6 +669,7 @@ model Registration {
   submissions     RegistrationRequirementSubmission[]
   payments        Payment[]
   vipEarlyBenefit VipEarlyBenefit?
+  affiliateReferral AffiliateReferral?
 
   @@unique([userId, competitionId])
   @@index([competitionId, status, registrationType])
@@ -813,6 +848,205 @@ model PaymentStatusHistory {
   @@index([paymentId, createdAt])
   @@index([actorUserId, createdAt])
   @@map("payment_status_history")
+}
+
+// Sobat Aksara: setiap konfigurasi dan transaksi affiliate terikat ke satu event.
+model AffiliateProgram {
+  id                     String   @id @default(uuid(7)) @db.Uuid
+  competitionId          String   @unique @map("competition_id") @db.Uuid
+  competition            Competition @relation(fields: [competitionId], references: [id], onDelete: Restrict)
+  name                   String
+  referralDiscount       BigInt   @default(5000) @map("referral_discount")
+  minimumPayoutReferrals Int      @default(5) @map("minimum_payout_referrals")
+  whatsappGroupUrl       String?  @map("whatsapp_group_url")
+  isActive               Boolean  @default(false) @map("is_active")
+  configVersion          Int      @default(1) @map("config_version")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  applications AffiliateApplication[]
+  affiliates   Affiliate[]
+  codes        AffiliateCode[]
+  feeTiers     AffiliateFeeTier[]
+  bonusTiers   AffiliateBonusTier[]
+  configHistory AffiliateConfigHistory[]
+
+  @@map("affiliate_programs")
+}
+
+model AffiliateFeeTier {
+  id               String @id @default(uuid(7)) @db.Uuid
+  programId        String @map("program_id") @db.Uuid
+  program          AffiliateProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  minimumReferrals Int @map("minimum_referrals")
+  maximumReferrals Int? @map("maximum_referrals")
+  feeAmount        BigInt @map("fee_amount")
+  isActive         Boolean @default(true) @map("is_active")
+  sortOrder        Int @default(0) @map("sort_order")
+
+  @@index([programId, sortOrder])
+  @@map("affiliate_fee_tiers")
+}
+
+model AffiliateBonusTier {
+  id               String @id @default(uuid(7)) @db.Uuid
+  programId        String @map("program_id") @db.Uuid
+  program          AffiliateProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  minimumReferrals Int @map("minimum_referrals")
+  maximumReferrals Int? @map("maximum_referrals")
+  bonusPerReferral BigInt @map("bonus_per_referral")
+  isActive         Boolean @default(true) @map("is_active")
+  sortOrder        Int @default(0) @map("sort_order")
+
+  @@index([programId, sortOrder])
+  @@map("affiliate_bonus_tiers")
+}
+
+model AffiliateApplication {
+  id           String @id @default(uuid(7)) @db.Uuid
+  programId    String @map("program_id") @db.Uuid
+  program      AffiliateProgram @relation(fields: [programId], references: [id], onDelete: Restrict)
+  userId       String @map("user_id") @db.Uuid
+  user         User @relation("AffiliateApplicant", fields: [userId], references: [id], onDelete: Restrict)
+  status       AffiliateApplicationStatus @default(PENDING)
+  submittedAt  DateTime @default(now()) @map("submitted_at") @db.Timestamptz
+  reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz
+  reviewedById String? @map("reviewed_by") @db.Uuid
+  reviewedBy   User? @relation("AffiliateApplicationReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  reviewNote   String? @map("review_note")
+  affiliate    Affiliate?
+
+  @@unique([programId, userId])
+  @@index([programId, status, submittedAt])
+  @@map("affiliate_applications")
+}
+
+model Affiliate {
+  id               String @id @default(uuid(7)) @db.Uuid
+  programId        String @map("program_id") @db.Uuid
+  program          AffiliateProgram @relation(fields: [programId], references: [id], onDelete: Restrict)
+  userId           String @map("user_id") @db.Uuid
+  user             User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  applicationId    String @unique @map("application_id") @db.Uuid
+  application      AffiliateApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  status           AffiliateStatus @default(ACTIVE)
+  joinedAt         DateTime @default(now()) @map("joined_at") @db.Timestamptz
+  code             AffiliateCode?
+  referrals        AffiliateReferral[]
+  earningSnapshots AffiliateEarningSnapshot[]
+  payouts          AffiliatePayout[]
+
+  @@unique([programId, userId])
+  @@index([programId, status])
+  @@map("affiliates")
+}
+
+model AffiliateCode {
+  id             String @id @default(uuid(7)) @db.Uuid
+  affiliateId    String @unique @map("affiliate_id") @db.Uuid
+  affiliate      Affiliate @relation(fields: [affiliateId], references: [id], onDelete: Restrict)
+  programId      String @map("program_id") @db.Uuid
+  program        AffiliateProgram @relation(fields: [programId], references: [id], onDelete: Restrict)
+  code           String
+  normalizedCode String @map("normalized_code")
+  isConfirmed    Boolean @default(false) @map("is_confirmed")
+  isActive       Boolean @default(false) @map("is_active")
+  confirmedAt    DateTime? @map("confirmed_at") @db.Timestamptz
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  referrals      AffiliateReferral[]
+
+  @@unique([programId, normalizedCode])
+  @@index([programId, isConfirmed, isActive])
+  @@map("affiliate_codes")
+}
+
+model AffiliateReferral {
+  id             String @id @default(uuid(7)) @db.Uuid
+  affiliateId    String @map("affiliate_id") @db.Uuid
+  affiliate      Affiliate @relation(fields: [affiliateId], references: [id], onDelete: Restrict)
+  codeId         String @map("code_id") @db.Uuid
+  code           AffiliateCode @relation(fields: [codeId], references: [id], onDelete: Restrict)
+  registrationId String @unique @map("registration_id") @db.Uuid
+  registration   Registration @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+  buyerUserId    String @map("buyer_user_id") @db.Uuid
+  buyer          User @relation("AffiliateReferralBuyer", fields: [buyerUserId], references: [id], onDelete: Restrict)
+  status         AffiliateReferralStatus @default(WAITING_PAYMENT)
+  originalAmount BigInt @map("original_amount")
+  discountAmount BigInt @map("discount_amount")
+  finalAmount    BigInt @map("final_amount")
+  validAt        DateTime? @map("valid_at") @db.Timestamptz
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([affiliateId, status, createdAt])
+  @@index([codeId, status])
+  @@map("affiliate_referrals")
+}
+
+model AffiliateEarningSnapshot {
+  id                 String @id @default(uuid(7)) @db.Uuid
+  affiliateId        String @map("affiliate_id") @db.Uuid
+  affiliate          Affiliate @relation(fields: [affiliateId], references: [id], onDelete: Restrict)
+  validReferralCount Int @map("valid_referral_count")
+  feeAmount          BigInt @map("fee_amount")
+  bonusPerReferral   BigInt @map("bonus_per_referral")
+  bonusAmount        BigInt @map("bonus_amount")
+  totalAmount        BigInt @map("total_amount")
+  configVersion      Int @map("config_version")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([affiliateId, createdAt])
+  @@map("affiliate_earning_snapshots")
+}
+
+model AffiliateConfigHistory {
+  id          String @id @default(uuid(7)) @db.Uuid
+  programId   String @map("program_id") @db.Uuid
+  program     AffiliateProgram @relation(fields: [programId], references: [id], onDelete: Restrict)
+  actorUserId String @map("actor_user_id") @db.Uuid
+  actor       User @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  version     Int
+  snapshot    Json
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([programId, version])
+  @@map("affiliate_config_history")
+}
+
+model AffiliatePayout {
+  id             String @id @default(uuid(7)) @db.Uuid
+  affiliateId    String @map("affiliate_id") @db.Uuid
+  affiliate      Affiliate @relation(fields: [affiliateId], references: [id], onDelete: Restrict)
+  status         AffiliatePayoutStatus @default(REQUESTED)
+  amount         BigInt
+  requestedAt    DateTime @default(now()) @map("requested_at") @db.Timestamptz
+  reviewedAt     DateTime? @map("reviewed_at") @db.Timestamptz
+  reviewedById   String? @map("reviewed_by") @db.Uuid
+  reviewedBy     User? @relation("AffiliatePayoutReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  paidAt         DateTime? @map("paid_at") @db.Timestamptz
+  paymentNote    String? @map("payment_note")
+  paymentProofKey String? @map("payment_proof_key")
+  history        AffiliatePayoutHistory[]
+
+  @@index([status, requestedAt])
+  @@index([affiliateId, status])
+  @@map("affiliate_payouts")
+}
+
+model AffiliatePayoutHistory {
+  id          String @id @default(uuid(7)) @db.Uuid
+  payoutId    String @map("payout_id") @db.Uuid
+  payout      AffiliatePayout @relation(fields: [payoutId], references: [id], onDelete: Restrict)
+  actorUserId String @map("actor_user_id") @db.Uuid
+  actor       User @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  fromStatus  AffiliatePayoutStatus? @map("from_status")
+  toStatus    AffiliatePayoutStatus @map("to_status")
+  note        String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([payoutId, createdAt])
+  @@map("affiliate_payout_history")
 }
 
 enum CalendarAgendaCategory {

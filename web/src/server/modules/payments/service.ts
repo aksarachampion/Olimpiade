@@ -16,6 +16,7 @@ import { activateFreeRegistrationIfReady, activateRegistration, pricingOf } from
 import { getProvider } from "./provider";
 import { staticQrisConfigured } from "@/server/modules/payments/static-qris";
 import { canReviewUploadedProof, isAllowedPaymentTransition, type ReviewablePaymentStatus } from "./policies";
+import { markReferralPaymentRetry, markReferralValid } from "@/server/modules/affiliate/service";
 
 /**
  * M-07 Pembayaran VIP.
@@ -261,6 +262,7 @@ export async function markPaid(
       ? await activateRegistration(tx, p.registrationId, opts.paidAt)
       : await activateFreeRegistrationIfReady(tx, p.registrationId, opts.paidAt)
     : false;
+  if (activated && p.registration.registrationType === "VIP") await markReferralValid(tx, p.registrationId);
   if (!priceMatches || (p.registration.registrationType === "VIP" && !activated)) {
     // Mis. pendaftaran sudah dibatalkan peserta sebelum dana masuk → panitia tindak lanjuti (refund/aktivasi).
     await tx.payment.update({
@@ -494,7 +496,7 @@ export const paymentReviewSchema = z.discriminatedUnion("decision", [
 export async function reviewPaymentProof(actor: Actor, paymentId: string, raw: unknown) {
   const input = paymentReviewSchema.parse(raw);
   return db.$transaction(async (tx) => {
-    const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { registration: { select: { userId: true } } } });
+    const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { registration: { select: { id: true, userId: true } } } });
     if (!payment) throw notFound("Pembayaran");
     if (!canReviewUploadedProof(payment.status, Boolean(payment.manualProofFileKey))) throw invalidState("Pembayaran tidak sedang menunggu verifikasi bukti.");
     if (input.decision === "APPROVE") {
@@ -510,6 +512,7 @@ export async function reviewPaymentProof(actor: Actor, paymentId: string, raw: u
     const updated = await tx.payment.updateMany({ where: { id: payment.id, status: "PENDING_VERIFICATION" }, data: { status: "REJECTED", failureReason: input.note, manualProofUploadedAt: null } });
     if (updated.count !== 1) throw invalidState("Pembayaran sudah berubah; muat ulang data.");
     await tx.paymentStatusHistory.create({ data: { paymentId: payment.id, actorUserId: actor.id, previous: payment.status, status: "REJECTED", method: "MANUAL", note: input.note } });
+    await markReferralPaymentRetry(tx, payment.registration.id);
     await writeAudit(tx, { actor, action: "PAYMENT.PROOF_REJECT", entityType: "payments", entityId: payment.id, before: { status: payment.status }, after: { status: "REJECTED" }, reason: input.note });
     await notify(tx, payment.registration.userId, "PAYMENT_REJECTED", `Bukti pembayaran ${payment.invoiceNumber} ditolak: ${input.note}. Silakan unggah ulang bukti yang benar.`);
     return { status: "REJECTED" as const, reason: input.note };
