@@ -8,6 +8,7 @@ import { excludeDemoCompetitions } from "@/lib/demo-event";
 import { twibbonFrameVersion } from "@/server/modules/registrations/twibbon-frame";
 
 export const metadata: Metadata = { title: "Twibbon" };
+export const dynamic = "force-dynamic";
 
 export default async function TwibbonPage({ searchParams }: PageProps<"/twibbon">) {
   const user = await requireParticipant();
@@ -16,7 +17,8 @@ export default async function TwibbonPage({ searchParams }: PageProps<"/twibbon"
   const returnPath = safeReturnPath(params.kembali);
   const eventId = isUuid(params.eventId) ? params.eventId : undefined;
   const requirementId = isUuid(params.syarat) ? params.syarat : undefined;
-  // Bingkai mengikuti event: dari tautan pendaftaran, pendaftaran terakhir peserta, atau event yang sedang dibuka.
+  // Tautan dari pendaftaran membawa eventId yang dipilih peserta. Untuk akses langsung,
+  // gunakan pendaftaran aktif terakhir sebelum mencari event yang sedang dibuka.
   const now = new Date();
   const actor = await getCurrentActor();
   let frameEventId = eventId;
@@ -33,9 +35,9 @@ export default async function TwibbonPage({ searchParams }: PageProps<"/twibbon"
       db.competition.findFirst({ where: { ...excludeDemoCompetitions, status: "PUBLISHED", registrationCloseAt: { gt: now } }, orderBy: { registrationOpenAt: "asc" }, select: { id: true } }),
     ]);
     const running = registrations.filter((registration) => !registration.competition.eventEndAt || registration.competition.eventEndAt > now);
-    const pool = running.length > 0 ? running : registrations;
-    const current = pool.find((registration) => registration.status === "ACTIVE") ?? pool[0];
-    frameEventId = current?.competitionId ?? comp?.id;
+    const activeRegistration = registrations.find((registration) => registration.status === "ACTIVE");
+    const current = running[0] ?? registrations[0];
+    frameEventId = activeRegistration?.competitionId ?? comp?.id ?? current?.competitionId;
   }
   // File disimpan dengan path tetap per event; versi unik mencegah browser memakai respons lama setelah admin menimpa PNG.
   const frameVersion = frameEventId ? await twibbonFrameVersion(frameEventId) : null;
