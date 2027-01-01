@@ -767,7 +767,7 @@ export function RegistrationWizard({
                         className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-sm font-semibold uppercase outline-none focus:border-brand-blue focus:ring-4 focus:ring-brand-blue/10"
                       />
                       <Button variant="outline" className="min-h-11 px-5" disabled={referralBusy || !referralInput.trim()} onClick={() => void applyReferral()}>
-                        {referralBusy ? "Memeriksa…" : "Gunakan"}
+                        {referralBusy ? "Memeriksa…" : appliedReferralCode && appliedReferralCode === referralInput.trim().toUpperCase() ? "Referral valid ✓" : "Cek referral"}
                       </Button>
                     </div>
                     <p className="text-xs text-ink-muted">Gunakan kode Sobat Aksara untuk mendapatkan diskon referral pada harga dasar VIP.</p>

@@ -12,6 +12,11 @@ export type RewardCardData = {
   imageKey: string | null;
   levelLabel: string;
   winner: { id: string; name: string; school: string } | null;
+  state: "LOCKED" | "UNLOCKED" | "WINNER";
+  participants: number | null;
+  minimumParticipants: number;
+  minimumWins: number;
+  openSubjects: number | null;
 };
 
 export async function listActiveRewardCards(): Promise<RewardCardData[]> {
@@ -28,6 +33,11 @@ export async function listActiveRewardCards(): Promise<RewardCardData[]> {
     imageKey: reward.imageKey,
     levelLabel: reward.educationLevelId ? levelById.get(reward.educationLevelId) ?? "" : "",
     winner: null,
+    state: "LOCKED",
+    participants: null,
+    minimumParticipants: reward.minimumParticipants,
+    minimumWins: reward.minimumWins,
+    openSubjects: null,
   }));
 }
 
@@ -115,13 +125,18 @@ export async function getRewardCards(competitionId: string, subjectId: string, c
         .map(({ person, wins }) => ({ name: person.name, school: person.school, wins, eligible: wins >= reward.minimumWins, isMe: person.userId === currentUserId })),
     });
   }
-  return cards.sort((a, b) => a.kind.localeCompare(b.kind)).map(({ key, kind, prizeName, imageKey, levelLabel, winner }) => ({
+  return cards.sort((a, b) => a.kind.localeCompare(b.kind)).map(({ key, kind, prizeName, imageKey, levelLabel, winner, state, participants, minimumParticipants, minimumWins, openSubjects }) => ({
     key,
     kind,
     prizeName,
     imageKey,
     levelLabel,
     winner,
+    state,
+    participants,
+    minimumParticipants,
+    minimumWins,
+    openSubjects,
   }));
 }
 

@@ -104,19 +104,88 @@ export async function validateReferralCode(userId: string, competitionId: string
   return { codeId: match.id, discountAmount: match.program.referralDiscount };
 }
 
-export async function applyForAffiliate(actor: Actor, competitionId: string) {
+type CodeChoice = { codeMode: "AUTO" | "CUSTOM"; requestedCode?: string };
+
+async function checkCustomCodeAvailable(tx: Tx, programId: string, normalizedCode: string, userId: string) {
+  const [usedCode, requestedCode] = await Promise.all([
+    tx.affiliateCode.findFirst({ where: { programId, normalizedCode }, select: { id: true } }),
+    tx.affiliateApplication.findFirst({ where: { programId, normalizedRequestedCode: normalizedCode, codeReviewStatus: { in: ["PENDING", "APPROVED"] }, userId: { not: userId } }, select: { id: true } }),
+  ]);
+  if (usedCode || requestedCode) throw new AppError("CONFLICT", "Kode sudah dipakai atau sedang diajukan peserta lain pada event ini.");
+}
+
+async function uniqueAutoCode(tx: Tx, affiliate: { id: string; programId: string; user: { name: string; profile: { fullName: string } | null }; program: { competition: { name: string } } }) {
+  const fullName = affiliate.user.profile?.fullName ?? affiliate.user.name;
+  const firstName = fullName.trim().split(/\s+/)[0] ?? "SOBAT";
+  const base = `${firstName}${affiliate.program.competition.name}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 26) || "SOBATAKSARA";
+  let normalizedCode = base.length >= 5 ? base : `${base}2027`;
+  let suffix = 2;
+  for (;;) {
+    const [usedCode, requestedCode] = await Promise.all([
+      tx.affiliateCode.findFirst({ where: { programId: affiliate.programId, normalizedCode, affiliateId: { not: affiliate.id } }, select: { id: true } }),
+      tx.affiliateApplication.findFirst({ where: { programId: affiliate.programId, normalizedRequestedCode: normalizedCode, codeReviewStatus: { in: ["PENDING", "APPROVED"] } }, select: { id: true } }),
+    ]);
+    if (!usedCode && !requestedCode) return normalizedCode;
+    normalizedCode = `${base.slice(0, 28 - String(suffix).length)}${suffix++}`;
+  }
+}
+
+async function issueAutoCode(tx: Tx, affiliateId: string, programId: string) {
+  const affiliate = await tx.affiliate.findUnique({ where: { id: affiliateId }, include: { user: { include: { profile: true } }, program: { include: { competition: true } }, code: true } });
+  if (!affiliate) throw notFound("Affiliate");
+  const normalizedCode = await uniqueAutoCode(tx, affiliate);
+  const now = new Date();
+  return tx.affiliateCode.upsert({
+    where: { affiliateId },
+    create: { affiliateId, programId, code: normalizedCode, normalizedCode, isConfirmed: true, isActive: true, confirmedAt: now },
+    update: { programId, code: normalizedCode, normalizedCode, isConfirmed: true, isActive: true, confirmedAt: now },
+  });
+}
+
+export async function applyForAffiliate(actor: Actor, competitionId: string, choice: CodeChoice) {
   return db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${competitionId}:${actor.id}`}, 770812))`;
     const program = await tx.affiliateProgram.findUnique({ where: { competitionId } });
     if (!program?.isActive) throw invalidState("Program Sobat Aksara untuk event ini belum dibuka.");
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${program.id}, 770815))`;
     if (!(await vipRegistration(tx, actor.id, competitionId))) throw invalidState("Program ini hanya untuk peserta VIP yang pendaftarannya sudah aktif.");
     if (await tx.affiliate.findUnique({ where: { programId_userId: { programId: program.id, userId: actor.id } } })) throw new AppError("CONFLICT", "Kamu sudah menjadi affiliate untuk event ini.");
+    const normalizedCode = choice.codeMode === "CUSTOM" ? normalizeCode(choice.requestedCode ?? "") : null;
+    if (normalizedCode) await checkCustomCodeAvailable(tx, program.id, normalizedCode, actor.id);
+    const existing = await tx.affiliateApplication.findUnique({ where: { programId_userId: { programId: program.id, userId: actor.id } } });
+    if (existing?.status === "PENDING") throw new AppError("CONFLICT", "Pengajuan Sobat Aksara kamu sedang menunggu pemeriksaan admin.");
     const app = await tx.affiliateApplication.upsert({
       where: { programId_userId: { programId: program.id, userId: actor.id } },
-      create: { programId: program.id, userId: actor.id },
-      update: { status: "PENDING", submittedAt: new Date(), reviewedAt: null, reviewedById: null, reviewNote: null },
+      create: { programId: program.id, userId: actor.id, codeMode: choice.codeMode, requestedCode: choice.codeMode === "CUSTOM" ? normalizedCode : null, normalizedRequestedCode: normalizedCode, codeReviewStatus: choice.codeMode === "CUSTOM" ? "PENDING" : "NOT_REQUIRED" },
+      update: { status: "PENDING", submittedAt: new Date(), reviewedAt: null, reviewedById: null, reviewNote: null, codeMode: choice.codeMode, requestedCode: choice.codeMode === "CUSTOM" ? normalizedCode : null, normalizedRequestedCode: normalizedCode, codeReviewStatus: choice.codeMode === "CUSTOM" ? "PENDING" : "NOT_REQUIRED", codeReviewedAt: null, codeReviewedById: null, codeReviewNote: null },
     });
-    await writeAudit(tx, { actor, action: "AFFILIATE.APPLY", entityType: "affiliate_applications", entityId: app.id, after: { programId: program.id, status: app.status } });
+    await writeAudit(tx, { actor, action: "AFFILIATE.APPLY", entityType: "affiliate_applications", entityId: app.id, after: { programId: program.id, status: app.status, codeMode: choice.codeMode, requestedCode: normalizedCode } });
+    return app;
+  });
+}
+
+export async function requestAffiliateCode(actor: Actor, affiliateId: string, choice: CodeChoice) {
+  return db.$transaction(async (tx) => {
+    const affiliate = await tx.affiliate.findFirst({ where: { id: affiliateId, userId: actor.id }, include: { program: true, application: true, code: true } });
+    if (!affiliate || affiliate.status !== "ACTIVE") throw notFound("Affiliate");
+    if (!affiliate.program.isActive) throw invalidState("Program event ini sedang tidak menerima permintaan kode baru.");
+    if (affiliate.code?.isConfirmed) throw new AppError("CONFLICT", "Kode referralmu sudah dikonfirmasi dan aktif.");
+    if (affiliate.application.codeReviewStatus === "PENDING") throw new AppError("CONFLICT", "Permintaan kode custom masih menunggu konfirmasi admin.");
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${affiliate.programId}, 770815))`;
+    const normalizedCode = choice.codeMode === "CUSTOM" ? normalizeCode(choice.requestedCode ?? "") : null;
+    if (normalizedCode) await checkCustomCodeAvailable(tx, affiliate.programId, normalizedCode, actor.id);
+    const app = await tx.affiliateApplication.update({ where: { id: affiliate.applicationId }, data: {
+      codeMode: choice.codeMode,
+      requestedCode: normalizedCode,
+      normalizedRequestedCode: normalizedCode,
+      codeReviewStatus: choice.codeMode === "CUSTOM" ? "PENDING" : "NOT_REQUIRED",
+      codeReviewedAt: null,
+      codeReviewedById: null,
+      codeReviewNote: null,
+    } });
+    if (choice.codeMode === "AUTO") {
+      await issueAutoCode(tx, affiliate.id, affiliate.programId);
+    }
+    await writeAudit(tx, { actor, action: "AFFILIATE.CODE_REQUEST", entityType: "affiliate_applications", entityId: app.id, after: { codeMode: choice.codeMode, requestedCode: normalizedCode } });
     return app;
   });
 }
@@ -136,6 +205,7 @@ export async function getParticipantPrograms(userId: string) {
     include: {
       affiliate: {
         include: {
+          application: true,
           code: true,
           referrals: { include: { registration: { select: { fullNameSnapshot: true, status: true, payments: { where: { purpose: "REGISTRATION" }, select: { status: true }, orderBy: { createdAt: "desc" }, take: 1 } } } } },
           earningSnapshots: { orderBy: { createdAt: "desc" }, take: 30 },
@@ -177,7 +247,7 @@ export async function getParticipantPrograms(userId: string) {
       feeTiers: program.feeTiers.map((t) => ({ minimumReferrals: t.minimumReferrals, maximumReferrals: t.maximumReferrals, amount: t.feeAmount.toString() })),
       bonusTiers: program.bonusTiers.map((t) => ({ minimumReferrals: t.minimumReferrals, maximumReferrals: t.maximumReferrals, amount: t.bonusPerReferral.toString() })),
       eligibleVip: vipEventIds.has(program.competitionId),
-      application: application ? { status: application.status, submittedAt: application.submittedAt, reviewNote: application.reviewNote } : null,
+      application: application ? { status: application.status, submittedAt: application.submittedAt, reviewNote: application.reviewNote, codeMode: application.codeMode, requestedCode: application.requestedCode, codeReviewStatus: application.codeReviewStatus, codeReviewNote: application.codeReviewNote } : null,
       affiliate: affiliate ? {
         id: affiliate.id,
         status: affiliate.status,
@@ -186,8 +256,6 @@ export async function getParticipantPrograms(userId: string) {
         codeConfirmed: affiliate.code?.isConfirmed ?? false,
         codeActive: Boolean(affiliate.code?.isConfirmed && affiliate.code.isActive),
         referrals: referrals.map((r) => ({ id: r.id, name: safeName(r.registration.fullNameSnapshot), status: r.status, paymentStatus: r.registration.payments[0]?.status ?? "PENDING", createdAt: r.createdAt, discountAmount: r.discountAmount.toString() })),
-        usageCount: referrals.length,
-        successfulVipCount: referrals.filter((r) => r.status === "VALID").length,
         validCount: snapshot?.validReferralCount ?? 0,
         pendingCount,
         feeAmount: (snapshot?.feeAmount ?? BigInt(0)).toString(),
@@ -261,6 +329,7 @@ const adminActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("createProgram"), competitionId: z.string().uuid() }),
   z.object({ action: z.literal("saveProgram"), ...configSchema.shape }),
   z.object({ action: z.literal("reviewApplication"), applicationId: z.string().uuid(), decision: z.enum(["APPROVED", "REJECTED"]), note: z.string().trim().max(500).optional() }),
+  z.object({ action: z.literal("reviewCustomCode"), applicationId: z.string().uuid(), decision: z.enum(["APPROVED", "REJECTED"]), note: z.string().trim().max(500).optional() }),
   z.object({ action: z.literal("autoCode"), affiliateId: z.string().uuid() }),
   z.object({ action: z.literal("saveCode"), affiliateId: z.string().uuid(), code: z.string().trim().min(5).max(32) }),
   z.object({ action: z.literal("confirmCode"), affiliateId: z.string().uuid() }),
@@ -297,31 +366,58 @@ export async function adminAffiliateAction(actor: Actor, raw: unknown) {
   }
   if (input.action === "reviewApplication") {
     return db.$transaction(async (tx) => {
-      const app = await tx.affiliateApplication.findUnique({ where: { id: input.applicationId }, include: { program: true } });
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.applicationId}, 770812))`;
+      const app = await tx.affiliateApplication.findUnique({ where: { id: input.applicationId }, include: { program: true, user: { include: { profile: true } }, affiliate: true } });
       if (!app || app.status !== "PENDING") throw invalidState("Pengajuan sudah diproses atau tidak ditemukan.");
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${app.programId}, 770815))`;
       if (input.decision === "APPROVED" && !(await vipRegistration(tx, app.userId, app.program.competitionId))) throw invalidState("Pengajuan tidak dapat disetujui: pendaftaran VIP peserta belum aktif.");
-      const changed = await tx.affiliateApplication.updateMany({ where: { id: app.id, status: "PENDING" }, data: { status: input.decision, reviewedAt: new Date(), reviewedById: actor.id, reviewNote: input.note || null } });
+      const changed = await tx.affiliateApplication.updateMany({ where: { id: app.id, status: "PENDING" }, data: {
+        status: input.decision,
+        reviewedAt: new Date(),
+        reviewedById: actor.id,
+        reviewNote: input.note || null,
+        ...(input.decision === "REJECTED" && app.codeMode === "CUSTOM" ? { normalizedRequestedCode: null, codeReviewStatus: "REJECTED", codeReviewNote: "Pengajuan affiliate ditolak." } : {}),
+      } });
       if (changed.count !== 1) throw invalidState("Pengajuan sudah diproses oleh admin lain.");
       const updated = await tx.affiliateApplication.findUniqueOrThrow({ where: { id: app.id } });
       if (input.decision === "APPROVED") {
-        await tx.affiliate.upsert({ where: { programId_userId: { programId: app.programId, userId: app.userId } }, create: { programId: app.programId, userId: app.userId, applicationId: app.id }, update: { status: "ACTIVE", applicationId: app.id } });
+        const affiliate = await tx.affiliate.upsert({ where: { programId_userId: { programId: app.programId, userId: app.userId } }, create: { programId: app.programId, userId: app.userId, applicationId: app.id }, update: { status: "ACTIVE", applicationId: app.id } });
+        if (app.codeMode === "AUTO") await issueAutoCode(tx, affiliate.id, app.programId);
       }
-      await writeAudit(tx, { actor, action: `AFFILIATE.APPLICATION_${input.decision}`, entityType: "affiliate_applications", entityId: app.id, after: { status: input.decision }, reason: input.note });
+      await writeAudit(tx, { actor, action: `AFFILIATE.APPLICATION_${input.decision}`, entityType: "affiliate_applications", entityId: app.id, after: { status: input.decision, codeMode: app.codeMode, requestedCode: app.requestedCode }, reason: input.note });
+      return updated;
+    });
+  }
+  if (input.action === "reviewCustomCode") {
+    return db.$transaction(async (tx) => {
+      const app = await tx.affiliateApplication.findUnique({ where: { id: input.applicationId }, include: { program: true, affiliate: true } });
+      if (!app || app.status !== "APPROVED" || app.codeMode !== "CUSTOM" || app.codeReviewStatus !== "PENDING" || !app.requestedCode || !app.normalizedRequestedCode || !app.affiliate) {
+        throw invalidState("Tidak ada permintaan kode custom yang menunggu konfirmasi.");
+      }
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${app.programId}, 770815))`;
+      if (input.decision === "APPROVED") {
+        await checkCustomCodeAvailable(tx, app.programId, app.normalizedRequestedCode, app.userId);
+        await tx.affiliateCode.create({ data: { affiliateId: app.affiliate.id, programId: app.programId, code: app.requestedCode, normalizedCode: app.normalizedRequestedCode, isConfirmed: true, isActive: true, confirmedAt: new Date() } });
+      }
+      const updated = await tx.affiliateApplication.update({ where: { id: app.id }, data: {
+        codeReviewStatus: input.decision,
+        codeReviewedAt: new Date(),
+        codeReviewedById: actor.id,
+        codeReviewNote: input.note || null,
+        ...(input.decision === "REJECTED" ? { normalizedRequestedCode: null } : {}),
+      } });
+      await writeAudit(tx, { actor, action: `AFFILIATE.CUSTOM_CODE_${input.decision}`, entityType: "affiliate_applications", entityId: app.id, after: { requestedCode: app.requestedCode, status: input.decision }, reason: input.note });
       return updated;
     });
   }
   if (input.action === "autoCode") {
     return db.$transaction(async (tx) => {
+      const current = await tx.affiliate.findUnique({ where: { id: input.affiliateId }, select: { programId: true } });
+      if (!current) throw notFound("Affiliate");
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${current.programId}, 770815))`;
       const affiliate = await tx.affiliate.findUnique({ where: { id: input.affiliateId }, include: { user: { include: { profile: true } }, program: { include: { competition: true } }, code: true } });
       if (!affiliate || affiliate.code?.isConfirmed) throw invalidState("Affiliate tidak ditemukan atau kodenya sudah dikonfirmasi.");
-      const fullName = affiliate.user.profile?.fullName ?? affiliate.user.name;
-      const firstName = fullName.trim().split(/\s+/)[0] ?? "SOBAT";
-      const base = `${firstName}${affiliate.program.competition.name}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 26) || "SOBATAKSARA";
-      let normalizedCode = base.length >= 5 ? base : `${base}2027`;
-      let suffix = 2;
-      while (await tx.affiliateCode.findFirst({ where: { programId: affiliate.programId, normalizedCode, affiliateId: { not: affiliate.id } }, select: { id: true } })) {
-        normalizedCode = `${base.slice(0, 28 - String(suffix).length)}${suffix++}`;
-      }
+      const normalizedCode = await uniqueAutoCode(tx, affiliate);
       const code = await tx.affiliateCode.upsert({ where: { affiliateId: affiliate.id }, create: { affiliateId: affiliate.id, programId: affiliate.programId, code: normalizedCode, normalizedCode }, update: { code: normalizedCode, normalizedCode } });
       await writeAudit(tx, { actor, action: "AFFILIATE.CODE_AUTO_GENERATE", entityType: "affiliate_codes", entityId: code.id, after: { code: normalizedCode } });
       return code;
@@ -332,8 +428,9 @@ export async function adminAffiliateAction(actor: Actor, raw: unknown) {
     return db.$transaction(async (tx) => {
       const affiliate = await tx.affiliate.findUnique({ where: { id: input.affiliateId }, select: { id: true, programId: true, code: true } });
       if (!affiliate || affiliate.code?.isConfirmed) throw invalidState("Kode yang sudah dikonfirmasi tidak dapat diedit.");
-      const collision = await tx.affiliateCode.findFirst({ where: { programId: affiliate.programId, normalizedCode, affiliateId: { not: affiliate.id } } });
-      if (collision) throw new AppError("CONFLICT", "Kode sudah dipakai affiliate lain pada event ini.");
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${affiliate.programId}, 770815))`;
+      const owner = await tx.affiliate.findUnique({ where: { id: affiliate.id }, select: { userId: true } });
+      await checkCustomCodeAvailable(tx, affiliate.programId, normalizedCode, owner?.userId ?? actor.id);
       const code = await tx.affiliateCode.upsert({ where: { affiliateId: affiliate.id }, create: { affiliateId: affiliate.id, programId: affiliate.programId, code: normalizedCode, normalizedCode }, update: { code: normalizedCode, normalizedCode } });
       await writeAudit(tx, { actor, action: "AFFILIATE.CODE_SAVE", entityType: "affiliate_codes", entityId: code.id, after: { code: normalizedCode } });
       return code;
@@ -435,7 +532,7 @@ export async function getAdminAffiliateData() {
   return {
     competitions,
     programs: programs.map((p) => ({ ...p, referralDiscount: p.referralDiscount.toString(), feeTiers: p.feeTiers.map((t) => ({ ...t, feeAmount: t.feeAmount.toString() })), bonusTiers: p.bonusTiers.map((t) => ({ ...t, bonusPerReferral: t.bonusPerReferral.toString() })) })),
-    applications: applications.map((a) => ({ id: a.id, status: a.status, submittedAt: a.submittedAt, reviewNote: a.reviewNote, programId: a.programId, event: a.program.competition.name, userId: a.user.id, email: a.user.email, name: a.user.profile?.fullName ?? "Peserta", vipActive: a.user.registrations.some((registration) => registration.competitionId === a.program.competition.id) })),
+    applications: applications.map((a) => ({ id: a.id, status: a.status, submittedAt: a.submittedAt, reviewNote: a.reviewNote, programId: a.programId, event: a.program.competition.name, userId: a.user.id, email: a.user.email, name: a.user.profile?.fullName ?? "Peserta", vipActive: a.user.registrations.some((registration) => registration.competitionId === a.program.competition.id), codeMode: a.codeMode, requestedCode: a.requestedCode, codeReviewStatus: a.codeReviewStatus, codeReviewNote: a.codeReviewNote })),
     affiliates: affiliates.map((a) => ({ id: a.id, programId: a.programId, status: a.status, joinedAt: a.joinedAt, event: a.program.competition.name, userId: a.userId, email: a.user.email, name: a.user.profile?.fullName ?? "Peserta", code: a.code?.code ?? null, codeConfirmed: a.code?.isConfirmed ?? false, codeActive: a.code?.isActive ?? false, validCount: a.earningSnapshots[0]?.validReferralCount ?? 0, fee: (a.earningSnapshots[0]?.feeAmount ?? BigInt(0)).toString(), bonus: (a.earningSnapshots[0]?.bonusAmount ?? BigInt(0)).toString(), total: (a.earningSnapshots[0]?.totalAmount ?? BigInt(0)).toString(), pending: a.referrals.filter((r) => r.status === "WAITING_PAYMENT" || r.status === "WAITING_VERIFICATION").length })),
     referrals: referrals.map((r) => ({ id: r.id, programId: r.affiliate.programId, status: r.status, event: r.affiliate.program.competition.name, owner: r.affiliate.user.profile?.fullName ?? "Affiliate", code: r.code.code, buyer: r.buyer.profile?.fullName ?? "Peserta", amount: r.finalAmount.toString(), discount: r.discountAmount.toString(), paymentStatus: r.registration.payments[0]?.status ?? "PENDING", registrationStatus: r.registration.status, createdAt: r.createdAt })),
     payouts: payouts.map((p) => ({ id: p.id, programId: p.affiliate.programId, status: p.status, amount: p.amount.toString(), requestedAt: p.requestedAt, paidAt: p.paidAt, paymentNote: p.paymentNote, proofKey: p.paymentProofKey, event: p.affiliate.program.competition.name, name: p.affiliate.user.profile?.fullName ?? "Peserta", email: p.affiliate.user.email, affiliateId: p.affiliateId, history: p.history })),

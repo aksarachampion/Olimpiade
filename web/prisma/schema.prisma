@@ -92,6 +92,18 @@ enum AffiliateApplicationStatus {
   REJECTED
 }
 
+enum AffiliateCodeMode {
+  AUTO
+  CUSTOM
+}
+
+enum AffiliateCodeReviewStatus {
+  NOT_REQUIRED
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum AffiliateStatus {
   ACTIVE
   SUSPENDED
@@ -349,6 +361,7 @@ model User {
   affiliates       Affiliate[]
   affiliateReferralPurchases AffiliateReferral[] @relation("AffiliateReferralBuyer")
   affiliateReviews AffiliateApplication[] @relation("AffiliateApplicationReviewer")
+  affiliateCodeReviews AffiliateApplication[] @relation("AffiliateApplicationCodeReviewer")
   affiliateConfigHistory AffiliateConfigHistory[]
   affiliatePayoutReviews AffiliatePayout[] @relation("AffiliatePayoutReviewer")
   affiliatePayoutHistory AffiliatePayoutHistory[]
@@ -914,6 +927,14 @@ model AffiliateApplication {
   reviewedById String? @map("reviewed_by") @db.Uuid
   reviewedBy   User? @relation("AffiliateApplicationReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
   reviewNote   String? @map("review_note")
+  codeMode     AffiliateCodeMode @default(AUTO) @map("code_mode")
+  requestedCode String? @map("requested_code")
+  normalizedRequestedCode String? @map("normalized_requested_code")
+  codeReviewStatus AffiliateCodeReviewStatus @default(NOT_REQUIRED) @map("code_review_status")
+  codeReviewedAt DateTime? @map("code_reviewed_at") @db.Timestamptz
+  codeReviewedById String? @map("code_reviewed_by") @db.Uuid
+  codeReviewedBy User? @relation("AffiliateApplicationCodeReviewer", fields: [codeReviewedById], references: [id], onDelete: Restrict)
+  codeReviewNote String? @map("code_review_note")
   affiliate    Affiliate?
 
   @@unique([programId, userId])
