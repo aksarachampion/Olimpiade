@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge, Card } from "@/components/ui/primitives";
 import { MEDAL_CATEGORIES, MEDAL_INFO } from "@/lib/medal";
 import { MEDAL_TONE } from "@/lib/medal-tone";
+import { formatScore } from "@/lib/tryout";
 import { db } from "@/server/db";
 import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import { leaderboardSchema, listPublicLeaderboard } from "@/server/modules/ranking/service";
@@ -66,6 +67,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
     const first = Array.isArray(value) ? value[0] : value;
     return first && first.trim() ? first.trim() : undefined;
   };
+  const hasTryout = (await db.tryoutRankingRun.count({ where: { status: "PUBLISHED" } })) > 0;
   if (pick("mode") === "poin") {
     const level = LEVELS.find((item) => item.code === pick("jenjang"))?.code ?? LEVELS[0].code;
     const [board, loyaltyPrizes] = await Promise.all([
@@ -79,6 +81,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         <nav aria-label="Jenis leaderboard" className="flex flex-wrap gap-2">
           <Link href="/leaderboard" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Hasil ujian</Link>
           <Link href={`/leaderboard?mode=poin&jenjang=${level}`} aria-current="page" className="rounded-full bg-brand-blue px-4 py-2 text-sm font-bold text-white">Poin loyalti</Link>
+        {hasTryout && <Link href="/leaderboard/tryout" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Try Out</Link>}
         </nav>
         <nav aria-label="Pilih jenjang" className="flex flex-wrap gap-2">
           {LEVELS.map((item) => (
@@ -162,6 +165,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
         <nav aria-label="Jenis leaderboard" className="flex flex-wrap gap-2">
           <Link href="/leaderboard" aria-current="page" className="rounded-full bg-brand-blue px-4 py-2 text-sm font-bold text-white">Hasil ujian</Link>
           <Link href="/leaderboard?mode=poin" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Poin loyalti</Link>
+        {hasTryout && <Link href="/leaderboard/tryout" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Try Out</Link>}
         </nav>
         <RewardCards cards={rewardCards} />
         <Card className="flex flex-col items-center gap-2 px-6 py-12 text-center">
@@ -257,6 +261,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
       <nav aria-label="Jenis leaderboard" className="flex flex-wrap gap-2">
         <Link href="/leaderboard" aria-current="page" className="rounded-full bg-brand-blue px-4 py-2 text-sm font-bold text-white">Hasil ujian</Link>
         <Link href="/leaderboard?mode=poin" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Poin loyalti</Link>
+        {hasTryout && <Link href="/leaderboard/tryout" className="rounded-full border border-line px-4 py-2 text-sm font-bold text-ink-muted">Try Out</Link>}
       </nav>
 
       <AutoSubmitForm className="grid gap-3 rounded-3xl border border-line bg-surface p-5 sm:grid-cols-2 xl:grid-cols-5">
@@ -326,7 +331,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
                 <span className="text-sm text-ink-muted">{row.school}</span>
                 <span className="flex flex-wrap items-center gap-2">
                   <span className={`rounded-full px-3 py-1 text-xs font-bold ${MEDAL_TONE[row.medal]}`}>{row.predikat}</span>
-                  <Badge tone="blue">Nilai {row.nilai}</Badge>
+                  <Badge tone="blue">{row.score === null ? `Nilai ${row.nilai}` : `Skor IRT ${formatScore(row.score)}`}</Badge>
                 </span>
               </div>
             </Card>
@@ -368,7 +373,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
                   <span>{row.name}{row.isMe ? " (kamu)" : ""}</span>
                 </span></td>}
                 {visibleColumns.includes("SCHOOL") && <td className="px-4 py-3 text-ink-muted">{row.school}</td>}
-                {visibleColumns.includes("SCORE_POINTS") && <td className="px-4 py-3 font-bold">{row.nilai}</td>}
+                {visibleColumns.includes("SCORE_POINTS") && <td className="px-4 py-3 font-bold">{row.score === null ? row.nilai : formatScore(row.score)}</td>}
                 <td className="px-4 py-3">{row.subject}</td>
                 <td className="px-4 py-3"><span className={`rounded-full px-3 py-1 text-xs font-bold ${MEDAL_TONE[row.medal]}`}>{row.predikat}</span></td>
               </tr>

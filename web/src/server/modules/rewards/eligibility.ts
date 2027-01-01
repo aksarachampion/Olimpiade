@@ -18,7 +18,7 @@ export async function countParticipants(client: Tx, competitionId?: string): Pro
     FROM registration_subjects rs
     JOIN registrations r ON r.id = rs.registration_id
     JOIN competitions c ON c.id = r.competition_id
-    WHERE r.status = 'ACTIVE' AND c.slug NOT LIKE ${`${DEMO_SLUG_PREFIX}%`}
+    WHERE r.status = 'ACTIVE' AND c.event_type <> 'TRY_OUT' AND c.slug NOT LIKE ${`${DEMO_SLUG_PREFIX}%`}
       ${competitionId ? Prisma.sql`AND r.competition_id = ${competitionId}::uuid` : Prisma.empty}
     GROUP BY rs.competition_subject_id`;
   return new Map(rows.map(({ id, total, vip, free }) => [id, { total, vip, free }]));

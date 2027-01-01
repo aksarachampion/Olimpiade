@@ -20,22 +20,24 @@ import { awardPoints } from "@/server/modules/loyalty/service";
 const METHOD = "MEDAL_PERCENT_V1";
 
 export async function computeRanking(actor: Actor, competitionSubjectId: string) {
-  const cs = await db.competitionSubject.findUnique({ where: { id: competitionSubjectId } });
+  const cs = await db.competitionSubject.findUnique({ where: { id: competitionSubjectId }, include: { competition: { select: { eventType: true } } } });
   if (!cs) throw notFound("Jadwal mapel");
+  if (cs.competition.eventType === "TRY_OUT") throw invalidState("Try Out memakai peringkat gabungan tujuh subtes (menu Try Out & IRT).");
   const running = await db.examSession.count({ where: { competitionSubjectId, status: { in: ["IN_PROGRESS", "SUBMITTED"] } } });
   if (running) throw invalidState(`${running} sesi belum selesai dinilai. Tunggu ujian ditutup & penilaian selesai.`);
 
   // Hanya hasil final (isCurrent & sesi SCORED). Satu sesi = satu peserta = satu baris.
   const results = await db.examResult.findMany({
     where: { isCurrent: true, examSession: { competitionSubjectId, status: "SCORED" } },
-    select: { id: true, totalPoints: true, durationMs: true, examSession: { select: { id: true, userId: true } } },
+    select: { id: true, totalPoints: true, irtScore: true, durationMs: true, examSession: { select: { id: true, userId: true } } },
   });
+  // Event IRT diurutkan dengan skor tanpa pembulatan; Bobot Soal tetap dengan total poin.
   const ordered = results
-    .map((r) => ({ examSessionId: r.examSession.id, userId: r.examSession.userId, examResultId: r.id, totalPoints: r.totalPoints, durationMs: r.durationMs }))
+    .map((r) => ({ examSessionId: r.examSession.id, userId: r.examSession.userId, examResultId: r.id, totalPoints: r.irtScore ?? r.totalPoints, score: r.irtScore, durationMs: r.durationMs }))
     .sort(compareRankEntries);
 
   const n = ordered.length;
-  const rows: { examSessionId: string; userId: string; examResultId: string; rank: number; totalPoints: number; durationMs: bigint; isTied: boolean; awardCategory: MedalCategory | null }[] = [];
+  const rows: { examSessionId: string; userId: string; examResultId: string; rank: number; totalPoints: number; score: number | null; durationMs: bigint; isTied: boolean; awardCategory: MedalCategory | null }[] = [];
   ordered.forEach((r, i) => {
     const prev = ordered[i - 1];
     const tiedWithPrev = !!prev && prev.totalPoints === r.totalPoints && prev.durationMs === r.durationMs;
@@ -47,6 +49,7 @@ export async function computeRanking(actor: Actor, competitionSubjectId: string)
       examResultId: r.examResultId,
       rank,
       totalPoints: r.totalPoints,
+      score: r.score,
       durationMs: r.durationMs,
       isTied: tiedWithPrev,
       awardCategory: medalForPosition(i + 1, n),
@@ -61,7 +64,7 @@ export async function computeRanking(actor: Actor, competitionSubjectId: string)
     const run = await tx.rankingRun.create({
       data: { competitionSubjectId, version: (last?.version ?? 0) + 1, parameters, participantCount: rows.length, computedById: actor.id, checksum },
     });
-    if (rows.length) await tx.rankingResult.createMany({ data: rows.map((r) => ({ ...r, awardCategory: r.awardCategory, rankingRunId: run.id })) });
+    if (rows.length) await tx.rankingResult.createMany({ data: rows.map((r) => ({ ...r, totalPoints: Math.round(r.totalPoints), awardCategory: r.awardCategory, rankingRunId: run.id })) });
     await tx.competitionSubject.update({ where: { id: competitionSubjectId }, data: { status: "RANKED" } });
     await writeAudit(tx, { actor, action: "RANKING.COMPUTE", entityType: "ranking_runs", entityId: run.id, after: { version: run.version, participants: rows.length, checksum } });
     return run;
@@ -211,6 +214,7 @@ export async function listPublicLeaderboard(raw: unknown, currentUserId?: string
       rank: r.rank,
       name: reg.fullNameSnapshot,
       school: reg.schoolNameSnapshot,
+      score: r.score,
       subject: r.rankingRun.competitionSubject.subject.name,
       medal,
       medalLabel: MEDAL_INFO[medal].label,
@@ -234,6 +238,7 @@ const publicRowSelect = {
   rank: true,
   isTied: true,
   awardCategory: true,
+  score: true,
   userId: true,
   rankingRun: {
     select: {

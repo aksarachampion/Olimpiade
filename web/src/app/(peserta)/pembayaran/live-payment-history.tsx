@@ -233,7 +233,7 @@ export function LivePaymentHistory() {
             <div className="flex min-w-0 items-start gap-3.5">
               <span className={cx("flex size-11 flex-none items-center justify-center rounded-2xl", status === "PAID" ? "bg-success-soft text-success" : "bg-brand-blue-soft text-brand-blue-deep")}><Icon name={status === "PAID" ? "check" : "card"} size={20} /></span>
               <div className="flex min-w-0 flex-col gap-1">
-                <p className="text-xs font-bold tracking-wide text-ink-muted uppercase">{payment.purpose === "SUBJECT_ADDON" ? "Tambah mapel" : "Pendaftaran VIP"}</p>
+                <p className="text-xs font-bold tracking-wide text-ink-muted uppercase">{payment.purpose === "SUBJECT_ADDON" ? "Tambah mapel" : payment.purpose === "EVALUATION_ACCESS" ? "Evaluasi & pembahasan" : "Pendaftaran VIP"}</p>
                 <h3 className="text-base leading-snug font-bold text-ink sm:text-[17px]">{payment.registration.competition.name}</h3>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-muted">
                   <span className="rounded-md border border-line bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-ink">{payment.invoiceNumber}</span>
@@ -299,7 +299,9 @@ export function LivePaymentHistory() {
               {payment.expiryCase?.status === "AWAITING_REVIEW" && <p className="font-semibold">Laporan sudah bayar untuk tagihan ini{payment.expiryCase.proofUploadedAt ? ` (dikirim ${formatDate(payment.expiryCase.proofUploadedAt)})` : ""} sedang menunggu keputusan admin. Pendaftaranmu belum aktif sampai admin menyetujui.</p>}
               {payment.expiryCase?.status === "REJECTED" && <p className="font-semibold text-danger">Laporan sudah bayar ditolak{payment.expiryCase.reviewNote ? `: ${payment.expiryCase.reviewNote}` : "."} Kamu dapat mengunggah ulang bukti yang benar.</p>}
               <div className="flex flex-wrap gap-2">
-                <Button variant="blue" disabled={!!busy} onClick={() => void create(payment.registration.id)}><Icon name="qr" size={16} />{busy === payment.registration.id ? "Membuat tagihan…" : "Buat Tagihan QRIS Baru"}</Button>
+                {payment.purpose === "EVALUATION_ACCESS"
+                  ? <a href="/hasil" className="text-sm font-semibold text-brand-blue-deep underline">Buat tagihan baru dari halaman Hasil</a>
+                  : <Button variant="blue" disabled={!!busy} onClick={() => void create(payment.registration.id)}><Icon name="qr" size={16} />{busy === payment.registration.id ? "Membuat tagihan…" : "Buat Tagihan QRIS Baru"}</Button>}
                 {payment.purpose === "REGISTRATION" && payment.expiryCase?.status !== "AWAITING_REVIEW" && <Button variant="outline" aria-expanded={!!lateOpen[payment.id]} disabled={!!busy} onClick={() => setLateOpen((current) => ({ ...current, [payment.id]: !current[payment.id] }))}>Saya Sudah Membayar Tagihan Ini</Button>}
               </div>
               {lateOpen[payment.id] && payment.expiryCase?.status !== "AWAITING_REVIEW" && <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4 text-ink">

@@ -17,6 +17,7 @@ import { getProvider } from "./provider";
 import { staticQrisConfigured } from "@/server/modules/payments/static-qris";
 import { canReviewUploadedProof, isAllowedPaymentTransition, type ReviewablePaymentStatus } from "./policies";
 import { markReferralPaymentRetry, markReferralValid } from "@/server/modules/affiliate/service";
+import { EVALUATION_ACCESS_PRICE } from "@/lib/tryout";
 
 /**
  * M-07 Pembayaran VIP.
@@ -80,6 +81,62 @@ export async function createPayment(actor: Actor, registrationId: string, idempo
     return { payment, created: true };
   });
   return result.payment;
+}
+
+export const evaluationSchema = z.object({
+  competitionId: z.string().uuid(),
+  idempotencyKey: z.string().regex(/^[\w-]{8,100}$/, "Idempotency key tidak valid."),
+});
+
+/**
+ * Tagihan akses evaluasi & pembahasan pasca-event (peserta Gratis, event IRT). Satu event per pembelian;
+ * tidak mengubah skor maupun leaderboard. Memakai alur QRIS & verifikasi yang sama.
+ */
+export async function createEvaluationPayment(actor: Actor, raw: unknown) {
+  const input = evaluationSchema.parse(raw);
+  const reg = await db.registration.findUnique({
+    where: { userId_competitionId: { userId: actor.id, competitionId: input.competitionId } },
+    include: { competition: true },
+  });
+  if (!reg || reg.status !== "ACTIVE") throw notFound("Pendaftaran");
+  if (reg.competition.scoringMethod !== "IRT_2PL") throw invalidState("Event ini tidak menjual akses evaluasi.");
+  if (!reg.competition.eventEndAt || new Date() <= reg.competition.eventEndAt) throw invalidState("Akses evaluasi bisa dibeli setelah event berakhir.");
+  if (reg.registrationType === "VIP") throw invalidState("Peserta VIP sudah mendapat akses evaluasi.");
+  if (!(await staticQrisConfigured())) throw new AppError("INVALID_STATE", "QRIS statis panitia belum tersedia. Hubungi administrator.");
+
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${reg.id}, 781001))`;
+    const same = await tx.payment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+    if (same) {
+      if (same.registrationId !== reg.id || same.purpose !== "EVALUATION_ACCESS") throw new AppError("CONFLICT", "Idempotency key sudah dipakai.");
+      return same;
+    }
+    if (await tx.eventEvaluationAccess.findUnique({ where: { userId_competitionId: { userId: actor.id, competitionId: input.competitionId } } })) {
+      throw invalidState("Akses evaluasi event ini sudah aktif.");
+    }
+    const now = new Date();
+    const open = await tx.payment.findFirst({
+      where: { registrationId: reg.id, purpose: "EVALUATION_ACCESS", OR: [{ status: "PENDING_VERIFICATION" }, { status: { in: REUSABLE }, expiresAt: { gt: now } }] },
+      orderBy: { createdAt: "desc" },
+    });
+    if (open) return open;
+    const payment = await tx.payment.create({
+      data: {
+        registrationId: reg.id,
+        purpose: "EVALUATION_ACCESS",
+        reference: paymentReference(),
+        invoiceNumber: invoiceNumber(),
+        provider: "STATIC_MANUAL",
+        qrPayload: "/api/payments/qris",
+        amount: BigInt(EVALUATION_ACCESS_PRICE),
+        expiresAt: new Date(now.getTime() + reg.competition.paymentExpiryMinutes * 60_000),
+        idempotencyKey: input.idempotencyKey,
+      },
+    });
+    await tx.paymentStatusHistory.create({ data: { paymentId: payment.id, status: "PENDING", note: "Tagihan akses evaluasi dibuat." } });
+    await writeAudit(tx, { actor, action: "PAYMENT.EVALUATION_CREATE", entityType: "payments", entityId: payment.id, after: { competitionId: input.competitionId, amount: EVALUATION_ACCESS_PRICE } });
+    return payment;
+  });
 }
 
 export const subjectAddonSchema = z.object({
@@ -230,6 +287,7 @@ export async function markPaid(
   if (!isAllowedPaymentTransition(p.status, "PAID")) throw invalidState("Transisi pembayaran menjadi lunas tidak diizinkan.");
 
   if (p.purpose === "SUBJECT_ADDON") return markAddonPaid(tx, p, opts);
+  if (p.purpose === "EVALUATION_ACCESS") return markEvaluationPaid(tx, p, opts);
 
   const alreadyPaid = await tx.payment.findFirst({ where: { registrationId: p.registrationId, purpose: "REGISTRATION", status: "PAID" } });
   if (alreadyPaid) {
@@ -288,6 +346,46 @@ export async function markPaid(
 }
 
 type MarkPaidOpts = Parameters<typeof markPaid>[2];
+
+/** Lunas untuk akses evaluasi → akses event itu saja dibuka untuk pembeli. */
+async function markEvaluationPaid(
+  tx: Tx,
+  p: Prisma.PaymentGetPayload<{ include: { registration: { include: { competition: true } } } }>,
+  opts: MarkPaidOpts,
+) {
+  const transitioned = await tx.payment.updateMany({
+    where: { id: p.id, status: p.status },
+    data: {
+      status: "PAID",
+      paidAt: opts.paidAt,
+      verificationMethod: opts.method,
+      verifiedById: opts.verifiedBy?.id,
+      manualProofFileKey: opts.proofFileKey,
+      feeAmount: opts.feeAmount,
+      failureReason: null,
+    },
+  });
+  if (transitioned.count !== 1) return false;
+  await tx.paymentStatusHistory.create({ data: { paymentId: p.id, actorUserId: opts.verifiedBy?.id, previous: p.status, status: "PAID", method: opts.method, note: opts.reason } });
+
+  const reg = p.registration;
+  const owned = await tx.eventEvaluationAccess.findUnique({ where: { userId_competitionId: { userId: reg.userId, competitionId: reg.competitionId } } });
+  const anomaly = owned ? "akses evaluasi sudah aktif (pembayaran ganda), perlu refund" : p.amount !== BigInt(EVALUATION_ACCESS_PRICE) ? "nominal tidak sesuai harga akses evaluasi" : null;
+  if (anomaly) await tx.payment.update({ where: { id: p.id }, data: { failureReason: `ANOMALI: ${anomaly}` } });
+  else await tx.eventEvaluationAccess.create({ data: { userId: reg.userId, competitionId: reg.competitionId, paymentId: p.id } });
+
+  await writeAudit(tx, {
+    actor: opts.verifiedBy ?? null,
+    action: opts.method === "MANUAL" ? "PAYMENT.VERIFY_MANUAL" : "PAYMENT.PAID",
+    entityType: "payments",
+    entityId: p.id,
+    before: { status: p.status },
+    after: { status: "PAID", method: opts.method, purpose: "EVALUATION_ACCESS", granted: !anomaly },
+    reason: opts.reason,
+  });
+  if (!anomaly) await notify(tx, reg.userId, "PAYMENT_PAID", `Pembayaran ${p.invoiceNumber} diterima. Evaluasi & pembahasan ${reg.competition.name} sudah terbuka.`, { email: true });
+  return true;
+}
 
 /** Batalkan tagihan tambah mapel yang masih terbuka (dengan riwayat status). */
 async function cancelOpenAddons(tx: Tx, registrationId: string, reason: string) {
@@ -647,7 +745,7 @@ export async function listPaymentsAdmin(raw: unknown) {
  * untuk menentukan checkbox di tabel; server bulk-review tetap memvalidasi ulang saat dijalankan.
  */
 export function isBulkConfirmable(row: {
-  purpose: "REGISTRATION" | "SUBJECT_ADDON";
+  purpose: "REGISTRATION" | "SUBJECT_ADDON" | "EVALUATION_ACCESS";
   status: ReviewablePaymentStatus;
   manualProofFileKey: string | null;
   manualProofUploadedAt: Date | null;
@@ -665,7 +763,7 @@ export function isBulkConfirmable(row: {
  */
 async function withItemNames<
   T extends {
-    purpose: "REGISTRATION" | "SUBJECT_ADDON";
+    purpose: "REGISTRATION" | "SUBJECT_ADDON" | "EVALUATION_ACCESS";
     addonSubjectIds: string[];
     registration: { subjects: Array<{ addedByPaymentId: string | null; competitionSubject: { subject: { name: string } } }> };
   },
@@ -680,7 +778,9 @@ async function withItemNames<
   return rows.map((r) => ({
     ...r,
     itemNames:
-      r.purpose === "SUBJECT_ADDON"
+      r.purpose === "EVALUATION_ACCESS"
+        ? ["Evaluasi & pembahasan"]
+        : r.purpose === "SUBJECT_ADDON"
         ? r.addonSubjectIds.map((id) => names.get(id) ?? "Mapel")
         : r.registration.subjects.filter((s) => !s.addedByPaymentId).map((s) => s.competitionSubject.subject.name),
   }));

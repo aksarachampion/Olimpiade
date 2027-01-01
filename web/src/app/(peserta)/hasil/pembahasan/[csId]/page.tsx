@@ -90,6 +90,9 @@ export default async function PembahasanPage({ params }: { params: Promise<{ csI
                   </Badge>
                 </span>
               </div>
+              {q.correctRate !== null && (
+                <p className="self-start rounded-full bg-brand-blue-soft px-3 py-1.5 text-xs font-bold text-brand-blue-deep">Tingkat peserta benar: {q.correctRate}%</p>
+              )}
               <p className="text-[15px] leading-relaxed whitespace-pre-line">{q.text}</p>
               {q.images.length > 0 && (
                 <div className="flex flex-wrap gap-3">

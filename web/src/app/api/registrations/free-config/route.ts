@@ -62,6 +62,7 @@ export async function GET(request: Request) {
         status: true,
         registrationType: true,
         priceAmount: true,
+        affiliateReferral: { select: { discountAmount: true, code: { select: { code: true } } } },
         submissions: { select: { freeRequirementId: true, status: true, reviewNote: true, valueText: true } },
         payments: { where: { purpose: "REGISTRATION" }, orderBy: { createdAt: "desc" }, take: 1, select: { id: true, qrPayload: true, amount: true, status: true, expiresAt: true, manualProofFileKey: true, manualProofUploadedAt: true } },
         subjects: { select: { competitionSubjectId: true, competitionSubject: { select: { subject: { select: { name: true } } } } } },
@@ -77,7 +78,10 @@ export async function GET(request: Request) {
     educationLevelId: subject.subject.educationLevelId,
   }));
   const subjectsForLevel = subjectsForEducationLevel(eventSubjects, profile.educationLevelId, await openLevelIdsFor(profile.educationLevelId));
-  const subjectConfigError = subjectsForLevel.length === 0
+  const isTryout = competition.eventType === "TRY_OUT";
+  const subjectConfigError = isTryout && profile.educationLevel?.code !== "SMA"
+    ? "Try Out hanya untuk peserta jenjang SMA/sederajat."
+    : subjectsForLevel.length === 0
     ? competition.subjects.length === 0
       ? "Event aktif belum memiliki mata pelajaran terjadwal. Hubungi panitia."
       : `Event aktif belum memiliki mata pelajaran terjadwal untuk jenjang ${profile.educationLevel?.name ?? "profilmu"}. Hubungi panitia.`
@@ -93,6 +97,7 @@ export async function GET(request: Request) {
     config: {
       competition: { id: competition.id, name: competition.name, groupLink: existing?.status === "ACTIVE" ? competition.groupLink : null },
       educationLevel: profile?.educationLevel?.name ?? "Belum diatur",
+      tryout: isTryout,
       requirements: competition.freeRegistrationEnabled && freeConfigurationValid ? competition.freeRequirements : [],
       freeEnabled: competition.freeRegistrationEnabled && freeConfigurationValid,
       vipEnabled: competition.vipRegistrationEnabled,
@@ -114,6 +119,10 @@ export async function GET(request: Request) {
         status: existing.status,
         registrationType: existing.registrationType,
         priceAmount: existing.priceAmount.toString(),
+        // Diskon sudah termasuk di priceAmount, jadi tetap dikirim walau referralnya kemudian dibatalkan admin.
+        referral: existing.registrationType === "VIP" && existing.affiliateReferral
+          ? { code: existing.affiliateReferral.code.code, discountAmount: existing.affiliateReferral.discountAmount.toString() }
+          : null,
         submissions: existing.submissions,
         subjectNames: existing.subjects.flatMap((item) => item.competitionSubject?.subject?.name ? [item.competitionSubject.subject.name] : []),
         subjects: existing.subjects.flatMap((item) => item.competitionSubject?.subject?.name

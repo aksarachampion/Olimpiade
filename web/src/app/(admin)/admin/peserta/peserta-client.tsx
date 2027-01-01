@@ -565,7 +565,7 @@ export function PesertaClient() {
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="font-medium">{x.invoiceNumber}</span>
                           <span className="text-xs text-ink-muted">
-                            {x.competition} · {x.purpose === "SUBJECT_ADDON" ? "Tambah mapel" : "Pendaftaran"} · dibuat {fmtDate(x.createdAt, true)}
+                            {x.competition} · {x.purpose === "SUBJECT_ADDON" ? "Tambah mapel" : x.purpose === "EVALUATION_ACCESS" ? "Akses evaluasi" : "Pendaftaran"} · dibuat {fmtDate(x.createdAt, true)}
                             {x.paidAt ? ` · lunas ${fmtDate(x.paidAt, true)}` : ""}
                           </span>
                         </span>

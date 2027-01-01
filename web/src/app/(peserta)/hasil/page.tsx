@@ -16,6 +16,8 @@ import {
   type MySubjectResult,
 } from "@/server/modules/ranking/my-results";
 import { pembahasanStatus, type PembahasanState } from "@/server/modules/pembahasan/service";
+import { getIrtEventResult } from "@/server/modules/irt/results";
+import { IrtResult } from "./irt-result";
 import { PembahasanCard } from "./pembahasan-card";
 import { SubjectTabs } from "./subject-tabs";
 
@@ -50,6 +52,8 @@ export default async function HasilPage({ searchParams }: PageProps<"/hasil">) {
     );
   }
 
+  // Null untuk event Bobot Soal: tampilannya tetap seperti sebelumnya.
+  const irt = await getIrtEventResult(user.id, current.competitionId);
   const pembahasan = await pembahasanStatus(user.id, current.subjects.map((s) => s.competitionSubjectId));
 
   const subtitle = current.resultAnnounceAt
@@ -83,7 +87,9 @@ export default async function HasilPage({ searchParams }: PageProps<"/hasil">) {
         </nav>
       )}
 
-      <SubjectTabs
+      {irt && <IrtResult result={irt} />}
+
+      {irt?.eventType !== "TRY_OUT" && <SubjectTabs
         key={current.competitionId}
         tabs={current.subjects.map((s) => ({
           id: s.competitionSubjectId,
@@ -100,7 +106,7 @@ export default async function HasilPage({ searchParams }: PageProps<"/hasil">) {
             <NotPublished subject={s} event={current} />
           ),
         }))}
-      />
+      />}
     </>
   );
 }

@@ -25,3 +25,4 @@ import "./exam-admin-policy.test.mjs";
 import "./certificate-template.test.mjs";
 import "./question-package.test.mjs";
 import "./affiliate.test.mjs";
+import "./irt.test.mjs";

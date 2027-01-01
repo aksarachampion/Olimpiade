@@ -1,6 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { calculateAffiliateEarnings, calculateReferralVipPrice } from "../src/lib/affiliate-pricing.ts";
+import { buildReferralCode } from "../src/lib/affiliate-code.ts";
 
 const feeTiers = [
   { minimumReferrals: 1, maximumReferrals: 50, amount: "50000" },
@@ -44,4 +45,14 @@ test("referral discount only reduces the VIP base price", () => {
   assert.deepEqual(calculateReferralVipPrice(BigInt(35000), BigInt(10000), BigInt(5000)), { originalAmount: BigInt(45000), discountAmount: BigInt(5000), finalAmount: BigInt(40000) });
   assert.deepEqual(calculateReferralVipPrice(BigInt(35000), BigInt(60000), BigInt(5000)), { originalAmount: BigInt(95000), discountAmount: BigInt(5000), finalAmount: BigInt(90000) });
   assert.equal(calculateReferralVipPrice(BigInt(3000), BigInt(10000), BigInt(5000)).finalAmount, BigInt(10000));
+});
+
+test("referral code is name + event name + two-digit year", () => {
+  const date = new Date("2027-03-01T00:00:00+07:00");
+  assert.equal(buildReferralCode("Rifky Febrian", "NEO 2027", date), "RIFKYNEO27");
+  assert.equal(buildReferralCode("M. Rifky Febrian", "NEO", date), "RIFKYNEO27");
+  assert.equal(buildReferralCode("Rifky", "NEO 2027", date, 2), "RIFKY2NEO27");
+  const long = buildReferralCode("Muhammadiyahsaputra", "National Education Olympiad 2027", date, 12);
+  assert.ok(long.length <= 32 && long.endsWith("27") && /^[A-Z0-9]+$/.test(long), long);
+  assert.ok(buildReferralCode("Al", "2027", date).length >= 5);
 });

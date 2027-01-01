@@ -359,7 +359,7 @@ export function ScoringManager() {
                             {s.result ? (
                               <>
                                 <span className="font-semibold">{s.result.totalPoints}</span>
-                                <span className="text-xs text-ink-muted"> / {s.result.maxPoints}</span>
+                                {s.result.maxPoints > 0 && <span className="text-xs text-ink-muted"> / {s.result.maxPoints}</span>}
                                 <span className="block text-[11px] text-ink-muted">v{s.result.version}</span>
                               </>
                             ) : (

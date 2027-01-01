@@ -16,11 +16,16 @@ import { invalidState } from "@/server/lib/errors";
 export async function scoreSession(sessionId: string, opts: { job?: string } = {}) {
   const s = await db.examSession.findUniqueOrThrow({
     where: { id: sessionId },
-    include: { answers: { select: { questionNumber: true, selectedOptionId: true } } },
+    include: {
+      answers: { select: { questionNumber: true, selectedOptionId: true } },
+      competitionSubject: { select: { competition: { select: { scoringMethod: true } } } },
+    },
   });
   if (!["SUBMITTED", "SCORED"].includes(s.status) || !s.submittedAt) {
     throw invalidState("Sesi belum dikirim, belum bisa dinilai.");
   }
+  // Event IRT dinilai lewat kalibrasi (modules/irt); sesi tetap SUBMITTED sampai dikalibrasi.
+  if (s.competitionSubject.competition.scoringMethod === "IRT_2PL") return null;
 
   const pkg = await db.competitionSubjectQuestion.findMany({
     where: { competitionSubjectId: s.competitionSubjectId },
@@ -70,12 +75,15 @@ export async function scoreSession(sessionId: string, opts: { job?: string } = {
 /** Nilai semua sesi yang sudah dikirim pada satu mapel (setelah ujian ditutup). */
 export async function scoreCompetitionSubject(competitionSubjectId: string) {
   const pending = await db.examSession.findMany({ where: { competitionSubjectId, status: "SUBMITTED" }, select: { id: true } });
-  for (const s of pending) await scoreSession(s.id, { job: "batch" });
-  return pending.length;
+  let scored = 0;
+  for (const s of pending) if (await scoreSession(s.id, { job: "batch" })) scored++;
+  return scored;
 }
 
 /** Penilaian ulang setelah anulir soal (F-051). Wajib alasan, tercatat. */
 export async function rescoreCompetitionSubject(actor: Actor, competitionSubjectId: string, reason: string) {
+  const irt = await db.competitionSubject.count({ where: { id: competitionSubjectId, competition: { scoringMethod: "IRT_2PL" } } });
+  if (irt) throw invalidState("Event ini memakai IRT. Gunakan Kalibrasi IRT untuk menghitung ulang.");
   const published = await db.rankingRun.count({ where: { competitionSubjectId, status: "PUBLISHED" } });
   const sessions = await db.examSession.findMany({ where: { competitionSubjectId, status: { in: ["SUBMITTED", "SCORED"] } }, select: { id: true } });
   for (const s of sessions) await scoreSession(s.id, { job: "rescore" });

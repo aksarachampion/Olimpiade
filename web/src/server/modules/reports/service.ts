@@ -313,7 +313,7 @@ async function exportPembayaran(competitionId?: string): Promise<Omit<ExportResu
       p.registration.competition.name,
       p.registration.fullNameSnapshot,
       p.registration.user.email,
-      p.purpose === "SUBJECT_ADDON" ? "Tambah mapel" : "Pendaftaran VIP",
+      p.purpose === "SUBJECT_ADDON" ? "Tambah mapel" : p.purpose === "EVALUATION_ACCESS" ? "Akses evaluasi" : "Pendaftaran VIP",
       p.amount,
       p.feeAmount,
       label(PAY_STATUS_LABEL, p.status),

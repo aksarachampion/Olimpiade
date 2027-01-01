@@ -52,7 +52,7 @@ const SUBJECT_STATUS_LABEL: Record<string, string> = {
   RANKED: "Sudah diranking",
   PUBLISHED: "Diumumkan",
 };
-const PURPOSE_LABEL: Record<string, string> = { REGISTRATION: "Pendaftaran VIP", SUBJECT_ADDON: "Tambah mapel" };
+const PURPOSE_LABEL: Record<string, string> = { REGISTRATION: "Pendaftaran VIP", SUBJECT_ADDON: "Tambah mapel", EVALUATION_ACCESS: "Akses evaluasi" };
 
 const n = (v: number) => v.toLocaleString("id-ID");
 const money = (v: string | number) => rupiah(Number(v));

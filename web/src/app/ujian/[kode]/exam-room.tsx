@@ -29,6 +29,8 @@ export type ExamEntry = {
   windowEndAt: string;
   durationMinutes: number;
   packageReady: boolean;
+  /** Try Out: urutan subtes & tautan subtes berikutnya. */
+  tryout: { order: number; total: number; nextHref: string | null; currentHref: string | null } | null;
   phase: "UPCOMING" | "OPEN" | "IN_PROGRESS" | "DONE" | "MISSED";
   session: { id: string; status: string; deadlineAt: string } | null;
   serverNow: string;
@@ -38,11 +40,12 @@ export type ExamEntry = {
 type ExamQuestion = { text: string; options: string[]; optionIds: string[]; images?: string[]; optionImages?: (string | null)[] };
 type PaperBody = {
   subject: string;
+  trackShown?: boolean;
   session: { serverNow: string; deadlineAt: string };
   questions: Array<{ number: number; content: string; media?: unknown; options: Array<{ id: string; content: string; mediaFileKey?: string | null }> }>;
   answers: Array<{ questionNumber: number; selectedOptionId: string | null; isFlagged: boolean }>;
 };
-export type ExamView = { subject: string; level: string; eventName: string; questions: ExamQuestion[] };
+export type ExamView = { subject: string; level: string; eventName: string; questions: ExamQuestion[]; irt: boolean; nextHref: string | null };
 
 type PendingAnswer = { selectedOptionId: string | null; isFlagged: boolean; clientSeq: number };
 type PendingExamEvent = { eventId: string; type: ExamEventName; at: string; payload?: Record<string, string | number | boolean> };
@@ -177,7 +180,7 @@ export function ExamRoom({ entry }: { entry: ExamEntry }) {
       setView({
         sessionId,
         deadlineAt: paper.session.deadlineAt,
-        exam: { subject: paper.subject, level: entry.level, eventName: entry.eventName, questions },
+        exam: { subject: paper.subject, level: entry.level, eventName: entry.eventName, questions, irt: Boolean(paper.trackShown), nextHref: entry.tryout?.nextHref ?? null },
         answers,
         flags,
       });
@@ -192,7 +195,7 @@ export function ExamRoom({ entry }: { entry: ExamEntry }) {
   // Mulai otomatis saat jadwal server tercapai (atau langsung melanjutkan sesi yang sudah berjalan).
   useEffect(() => {
     if (!clientId || startedRef.current || view) return;
-    if (entry.phase === "DONE" || entry.phase === "MISSED") return;
+    if (entry.phase === "DONE" || entry.phase === "MISSED" || entry.tryout?.currentHref) return;
     if (!session && startsIn > 0) return;
     if (!session && !entry.packageReady) return;
     startedRef.current = true;
@@ -207,7 +210,8 @@ export function ExamRoom({ entry }: { entry: ExamEntry }) {
 
   if (!clientId && !message) return <ExamNotice title="Menyiapkan sesi ujian" text="Mengamankan identitas sesi browser…" />;
   if (!clientId && message) return <ExamNotice title="Sesi browser tidak tersedia" text={message} action={<button type="button" onClick={() => window.location.reload()} className="min-h-11 rounded-xl bg-brand-blue px-5 text-sm font-bold text-white">Muat ulang</button>} />;
-  if (entry.phase === "DONE") return <ExamNotice title="Ujian sudah selesai" text="Jawabanmu sudah dikumpulkan. Hasil diumumkan oleh panitia." />;
+  if (entry.phase === "DONE") return <ExamNotice title="Ujian sudah selesai" text="Jawabanmu sudah dikumpulkan. Hasil diumumkan oleh panitia." action={entry.tryout?.nextHref ? <ButtonLink href={entry.tryout.nextHref} variant="navy">Lanjut ke subtes berikutnya</ButtonLink> : undefined} />;
+  if (entry.tryout?.currentHref) return <ExamNotice title="Subtes belum tersedia" text="Selesaikan subtes sebelumnya terlebih dahulu." action={<ButtonLink href={entry.tryout.currentHref} variant="navy">Buka subtes saat ini</ButtonLink>} />;
   if (entry.phase === "MISSED") return <ExamNotice title="Batas waktu memulai sudah lewat" text="Ujian ini tidak dapat dimulai lagi karena jadwal telah berakhir." />;
   if (!session && !entry.packageReady) return <ExamNotice title="Ujian belum dapat dimulai" text="Paket soal belum siap. Hubungi panitia." />;
   if (message) return <ExamNotice title="Ujian belum dapat dimulai" text={message} action={<button type="button" onClick={() => { startedRef.current = false; setMessage(""); }} className="min-h-11 rounded-xl bg-brand-blue px-5 text-sm font-bold text-white">Coba lagi</button>} />;
@@ -570,6 +574,25 @@ function ExamRunning({
     setNavOpen(false);
   }
 
+  // Event IRT: catat soal yang benar-benar ditampilkan (dikirim ulang bila sebelumnya gagal).
+  const shownSent = useRef(new Set<number>());
+  useEffect(() => {
+    if (!exam.irt || finished || shownSent.current.has(cur)) return;
+    const send = () =>
+      fetch(`/api/exam/sessions/${sessionId}/shown`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ clientId, numbers: [cur] }) })
+        .then((res) => { if (res.ok) shownSent.current.add(cur); })
+        .catch(() => {});
+    void send();
+  }, [clientId, cur, exam.irt, finished, sessionId]);
+
+  // Try Out: setelah subtes terkirim (manual maupun waktu habis), langsung pindah ke subtes berikutnya.
+  const closedByServer = serverEnded === "SUBMITTED" || serverEnded === "SCORED";
+  useEffect(() => {
+    if (!exam.nextHref || !(submitted || closedByServer)) return;
+    const id = window.setTimeout(() => window.location.assign(exam.nextHref!), 1500);
+    return () => window.clearTimeout(id);
+  }, [closedByServer, exam.nextHref, submitted]);
+
   const answeredCount = Object.keys(answers).length;
   const flaggedCount = Object.values(flags).filter(Boolean).length;
   // Semua soal sudah dijawab → tombol Kumpulkan berubah hijau agar peserta tahu bisa mengumpulkan.
@@ -706,9 +729,11 @@ function ExamRunning({
             <h2 id="judul-soal" className="text-sm font-semibold">
               Soal {cur} dari {total}
             </h2>
-            <span className="rounded-full bg-brand-blue-soft px-2.5 py-1 text-xs font-bold text-brand-blue-deep">
-              {level} · {points} poin
-            </span>
+            {!exam.irt && (
+              <span className="rounded-full bg-brand-blue-soft px-2.5 py-1 text-xs font-bold text-brand-blue-deep">
+                {level} · {points} poin
+              </span>
+            )}
             {isFlagged && (
               <span className="rounded-full bg-brand-lime px-2.5 py-1 text-xs font-bold text-brand-navy">
                 Ragu-ragu

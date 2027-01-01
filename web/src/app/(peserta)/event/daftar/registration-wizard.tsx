@@ -40,11 +40,14 @@ type FreeConfig = {
   kisi: { quota: number; vipCount: number; freeCount: number; granted: number };
   requirements: Array<{ id: string; title: string; description: string | null; minFiles: number; sortOrder: number; actionUrl: string | null; actionLabel: string | null; inputType: "FILE_UPLOAD" }>;
   subjects: Array<{ id: string; name: string }>;
+  /** Try Out: semua subtes otomatis diikuti, ditambah 4 kampus & jurusan impian. */
+  tryout?: boolean;
   existingRegistration: null | {
     id: string;
     status: string;
     registrationType: "FREE" | "VIP";
     priceAmount: string;
+    referral?: { code: string; discountAmount: string } | null;
     submissions: Array<{ freeRequirementId: string; status: string; reviewNote: string | null; valueText: string | null }>;
     subjects: Array<{ competitionSubjectId: string; competitionSubject: { subject: { name: string } } }>;
     subjectNames?: string[];
@@ -103,11 +106,11 @@ export function RegistrationWizard({
 }) {
   const router = useRouter();
   const [step, setStep] = useState<WizardStep>(typeChosen ? 2 : 1);
-  const [picked, setPicked] = useState<string[]>([]);
+  const [pickedState, setPicked] = useState<string[]>([]);
   const [type, setType] = useState<RegType>(initialType);
   const [referralInput, setReferralInput] = useState("");
   const [appliedReferralCode, setAppliedReferralCode] = useState("");
-  const [referralDiscount, setReferralDiscount] = useState(0);
+  const [typedReferralDiscount, setReferralDiscount] = useState(0);
   const [referralBusy, setReferralBusy] = useState(false);
   const [referralMessage, setReferralMessage] = useState("");
   const [referralError, setReferralError] = useState("");
@@ -116,6 +119,11 @@ export function RegistrationWizard({
   const [freeConfigError, setFreeConfigError] = useState("");
   const [proofs, setProofs] = useState<Record<string, LocalProof[]>>({});
   const [textValues, setTextValues] = useState<Record<string, string>>({});
+  const isTryout = Boolean(freeConfig?.tryout);
+  const picked = isTryout ? freeConfig!.subjects.map((subject) => subject.name) : pickedState;
+  // Kampus & jurusan impian disimpan di textValues supaya ikut draf formulir.
+  const targets = [0, 1, 2, 3].map((i) => ({ university: textValues[`tryout.${i}.university`] ?? "", major: textValues[`tryout.${i}.major`] ?? "" }));
+  const targetsComplete = targets.every((t) => t.university.trim().length >= 2 && t.major.trim().length >= 2);
   const [submittingFree, setSubmittingFree] = useState(false);
   const [agreeFreeTerms, setAgreeFreeTerms] = useState(false);
   const [freeSubmissionError, setFreeSubmissionError] = useState("");
@@ -148,6 +156,9 @@ export function RegistrationWizard({
   const requirements = type === "FREE" ? (freeConfig?.requirements ?? []) : [];
   const reqDone = (r: { id: string; minFiles: number }) => (proofs[r.id]?.length ?? 0) >= r.minFiles;
   const existing = freeConfig?.existingRegistration ?? null;
+  // Tagihan VIP yang sudah dibuat memakai harga server, jadi diskonnya mengikuti data pendaftaran, bukan isian form.
+  const invoicedVip = existing?.registrationType === "VIP" && existing.status === "AWAITING_PAYMENT" ? existing : null;
+  const referralDiscount = invoicedVip ? Number(invoicedVip.referral?.discountAmount ?? 0) : typedReferralDiscount;
   const existingSubmissions = new Map(existing?.registrationType === "FREE" ? existing.submissions.map((submission) => [submission.freeRequirementId, submission]) : []);
   const isResubmission = existing?.registrationType === "FREE" && existing.status === "REJECTED";
   // Pindah jalur: pendaftaran lama berjenis lain dan belum ada uang masuk/diperiksa → form diisi seperti baru.
@@ -357,6 +368,7 @@ export function RegistrationWizard({
           competitionSubjectIds: subjectIds,
           agreeTerms: true,
           requirements: requirementsPayload,
+          ...(isTryout ? { tryoutTargets: targets } : {}),
         }),
       });
       const body = await readJson<{ registration?: { id: string; priceAmount?: string | number } }>(response);
@@ -441,7 +453,7 @@ export function RegistrationWizard({
         const subjectIds = freeConfig.subjects.filter((subject) => picked.includes(subject.name)).map((subject) => subject.id);
         const response = await fetch("/api/registrations", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ competitionId: freeConfig.competition.id, registrationType: "VIP", competitionSubjectIds: subjectIds, agreeTerms: true, requirements: [], ...(appliedReferralCode ? { referralCode: appliedReferralCode } : {}) }),
+          body: JSON.stringify({ competitionId: freeConfig.competition.id, registrationType: "VIP", competitionSubjectIds: subjectIds, agreeTerms: true, requirements: [], ...(isTryout ? { tryoutTargets: targets } : {}), ...(appliedReferralCode ? { referralCode: appliedReferralCode } : {}) }),
         });
         const body = await readJson<{ registration?: { id: string } }>(response);
         if (!response.ok || !body.registration) throw new Error(apiError(body, "Pendaftaran VIP gagal dibuat."));
@@ -451,7 +463,7 @@ export function RegistrationWizard({
         const vipId = registrationId;
         setFreeConfig((config) => config && {
           ...config,
-          existingRegistration: { id: vipId, status: "AWAITING_PAYMENT", registrationType: "VIP", priceAmount: "0", submissions: [], subjects: [], subjectNames: picked, payment: null },
+          existingRegistration: { id: vipId, status: "AWAITING_PAYMENT", registrationType: "VIP", priceAmount: "0", referral: appliedReferralCode ? { code: appliedReferralCode, discountAmount: String(referralDiscount) } : null, submissions: [], subjects: [], subjectNames: picked, payment: null },
         });
         setFreeRegistrationId("");
         setFreeRegistrationAmount(null);
@@ -586,10 +598,10 @@ export function RegistrationWizard({
   const availableSubjects = freeConfig?.subjects.map((subject) => subject.name) ?? [];
   // Jumlah mapel gratis HARUS sama dengan server (registrations/service.ts → freeTotal(n, 5, …)).
   // Bukan maxSubjectsFree: itu batas jumlah mapel, mapel ke-6 dst. tetap berbayar.
-  const freeAmount = freeTotal(picked.length, Math.min(FREE_INCLUDED_SUBJECTS, MAX_FREE), PRICING.vipExtraSubjectPrice);
+  const freeAmount = isTryout ? 0 : freeTotal(picked.length, Math.min(FREE_INCLUDED_SUBJECTS, MAX_FREE), PRICING.vipExtraSubjectPrice);
   // Biaya yang ditagihkan: angka server bila pendaftaran sudah dibuat, selain itu perkiraan klien.
   const freeExtraFee = freeRegistrationAmount ?? freeAmount;
-  const freeExtraCount = Math.max(0, picked.length - FREE_INCLUDED_SUBJECTS);
+  const freeExtraCount = isTryout ? 0 : Math.max(0, picked.length - FREE_INCLUDED_SUBJECTS);
   // The VIP base price applies only after at least one subject is selected.
   // Keep the summary from implying a payable amount for an empty selection.
   const total = picked.length === 0
@@ -656,7 +668,7 @@ export function RegistrationWizard({
                 )}
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div className="flex flex-col gap-1">
-                    <h2 className="text-xl font-bold">Pilih mata pelajaran</h2>
+                    <h2 className="text-xl font-bold">{isTryout ? "Kampus & jurusan impian" : "Pilih mata pelajaran"}</h2>
                     <span className="text-sm text-ink-muted">
                       Jenjang {levelLabel} · {isFree ? `Jalur Gratis · maks. ${MAX_FREE} mapel` : `Jalur VIP · maks. ${MAX} mapel`}
                     </span>
@@ -668,7 +680,28 @@ export function RegistrationWizard({
                   </Badge>
                 </div>
 
-                <fieldset>
+                {isTryout && (
+                  <fieldset className="flex flex-col gap-3">
+                    <legend className="sr-only">Empat kampus dan jurusan impian</legend>
+                    <p className="text-sm text-ink-muted">Kamu otomatis mengikuti ketujuh subtes. Isi empat pilihan, urut dari prioritas utama.</p>
+                    {targets.map((target, i) => (
+                      <div key={i} className="grid gap-2 sm:grid-cols-2">
+                        {([["university", "Universitas/Kampus"], ["major", "Jurusan"]] as const).map(([field, label]) => (
+                          <label key={field} className="flex flex-col gap-1 text-xs font-semibold">
+                            {label} pilihan {i + 1}
+                            <input
+                              value={target[field]}
+                              maxLength={150}
+                              onChange={(event) => { const value = event.target.value; setTextValues((current) => ({ ...current, [`tryout.${i}.${field}`]: value })); }}
+                              className="h-11 rounded-xl border border-line bg-surface px-3 text-sm font-normal outline-none focus:border-brand-blue focus:ring-4 focus:ring-brand-blue/10"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    ))}
+                  </fieldset>
+                )}
+                <fieldset hidden={isTryout}>
                   <legend className="sr-only">Mata pelajaran</legend>
                   <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3">
                     {availableSubjects.map((name) => {
@@ -747,7 +780,14 @@ export function RegistrationWizard({
                     ? `Jalur Gratis maksimal ${MAX_FREE} mapel. Setelah disetujui, mapel lain bisa ditambah di halaman Event.`
                     : "Pilihan mapel dapat diubah sampai pendaftaran aktif."}
                 </p>
-                {effType === "VIP" && (
+                {effType === "VIP" && invoicedVip && (
+                  <p role="status" className="rounded-2xl border border-line bg-canvas p-4 text-sm">
+                    {invoicedVip.referral
+                      ? <>Kode referral <b>{invoicedVip.referral.code}</b> sudah diterapkan. Diskon {formatRupiah(referralDiscount)} termasuk dalam tagihanmu.</>
+                      : "Pendaftaran VIP ini dibuat tanpa kode referral, sehingga kode tidak bisa ditambahkan lagi."}
+                  </p>
+                )}
+                {effType === "VIP" && !invoicedVip && (
                   <section aria-label="Kode referral Sobat Aksara" className="flex flex-col gap-2 rounded-2xl border border-line bg-canvas p-4">
                     <label htmlFor="affiliate-referral-code" className="text-sm font-bold">Punya kode referral Sobat Aksara?</label>
                     <div className="flex flex-col gap-2 sm:flex-row">
@@ -785,7 +825,7 @@ export function RegistrationWizard({
                     <Button
                       variant="blue"
                       className="min-h-12 w-full px-6 text-[15px] sm:w-auto"
-                      disabled={!freeConfig || !availableSubjects.length || !hasValidSubjectCount(picked, limit)}
+                      disabled={!freeConfig || !availableSubjects.length || !hasValidSubjectCount(picked, limit) || (isTryout && !targetsComplete)}
                       onClick={() => setStep(3)}
                     >
                       Lanjut ke ringkasan
