@@ -6,6 +6,7 @@ import { writeAudit } from "@/server/lib/audit";
 import { paymentStatusAfterProofSubmit, paymentStatusAfterProofUpload, proofBlockReason, type ProofBlockReason } from "@/server/modules/payments/policies";
 import { logProofRejection } from "@/server/modules/payments/proof-diagnostics";
 import { isValidPaymentProofFile } from "@/lib/payment-proof";
+import { markReferralPendingVerification } from "@/server/modules/affiliate/service";
 
 export const runtime = "nodejs";
 const MAX_SIZE = 4 * 1024 * 1024;
@@ -187,7 +188,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   try {
     const status = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 552103))`;
-      const current = await tx.payment.findUnique({ where: { id }, select: { status: true, expiresAt: true, manualProofFileKey: true, manualProofUploadedAt: true, registration: { select: { userId: true } } } });
+      const current = await tx.payment.findUnique({ where: { id }, select: { status: true, expiresAt: true, manualProofFileKey: true, manualProofUploadedAt: true, registrationId: true, registration: { select: { userId: true } } } });
       if (!current || current.registration.userId !== actor.id) throw new ProofStateError("STATE_CHANGED");
       if (current.status === "PENDING_VERIFICATION" && current.manualProofFileKey === payment.manualProofFileKey) return current.status;
       const submittedStatus = paymentStatusAfterProofSubmit(current.status, current.expiresAt, Boolean(current.manualProofUploadedAt));
@@ -197,6 +198,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const changed = await tx.payment.updateMany({ where: { id, status: current.status, manualProofFileKey: payment.manualProofFileKey, manualProofUploadedAt: { not: null } }, data: { status: submittedStatus } });
       if (changed.count !== 1) throw new ProofStateError("STATE_CHANGED");
       await tx.paymentStatusHistory.create({ data: { paymentId: id, actorUserId: actor.id, previous: current.status, status: submittedStatus, method: "MANUAL", note: current.status === "REJECTED" ? "Bukti pembayaran baru disubmit ulang peserta." : "Peserta mensubmit bukti QRIS; menunggu verifikasi admin." } });
+      await markReferralPendingVerification(tx, current.registrationId);
       await writeAudit(tx, { actor, action: "PAYMENT.PROOF_SUBMIT", entityType: "payments", entityId: id, before: { status: current.status }, after: { status: submittedStatus, proofPresent: true } });
       return submittedStatus;
     });

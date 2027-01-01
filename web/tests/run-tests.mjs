@@ -24,3 +24,4 @@ import "./question-media.test.mjs";
 import "./exam-admin-policy.test.mjs";
 import "./certificate-template.test.mjs";
 import "./question-package.test.mjs";
+import "./affiliate.test.mjs";

@@ -45,6 +45,7 @@ export const pesertaNav: NavGroup[] = [
       { href: "/twibbon", label: "Twibbon", icon: "image" },
       { href: "/merchandise", label: "Merchandise", icon: "bag", ui: "UI-PAR-15" },
       { href: "/loyalti", label: "Poin Loyalti", icon: "star", ui: "UI-PAR-16" },
+      { href: "/sobat-aksara", label: "Sobat Aksara", icon: "users" },
     ],
   },
   {
@@ -119,6 +120,7 @@ export const adminNavGroups: AdminNavGroup[] = [
       { href: "/admin/loyalti", label: "Poin Loyalti", icon: "star", ui: "UI-ADM-16", staffOnly: true },
       { href: "/admin/pengumuman", label: "Pengumuman", icon: "info", ui: "UI-ADM-17", staffOnly: true },
       { href: "/admin/notifikasi", label: "Notifikasi", icon: "bell", ui: "UI-ADM-18", staffOnly: true },
+      { href: "/admin/affiliate", label: "Affiliate", icon: "users", staffOnly: true },
     ],
   },
   {
