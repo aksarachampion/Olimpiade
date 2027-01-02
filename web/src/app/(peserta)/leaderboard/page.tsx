@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Mascot } from "@/components/brand/mascot";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge, Card } from "@/components/ui/primitives";
 import { MEDAL_CATEGORIES, MEDAL_INFO } from "@/lib/medal";
@@ -323,6 +324,9 @@ export default async function LeaderboardPage({ searchParams }: PageProps<"/lead
           {podium.map((row, index) => (
             <Card key={`${row.rank}-${row.name}-${index}`} className={`${row.rank === 1 ? "border-2 border-brand-lime shadow-md md:order-2" : row.rank === 2 ? "md:order-1" : "md:order-3"} ${row.rank === 1 && podium.length === 1 ? "md:col-start-2" : ""}`}>
               <div className="flex flex-col gap-2">
+                <div aria-hidden="true" className="flex h-36 items-end justify-center">
+                  <Mascot pose={row.rank === 1 ? "juara" : row.rank === 2 ? "sorak" : "tawa"} sizes="160px" className={row.rank === 1 ? "max-h-36 w-auto" : "max-h-28 w-auto"} />
+                </div>
                 <span className="text-xs font-bold text-ink-muted">Peringkat {row.rank}{row.isTied ? " (sama)" : ""}</span>
                 <span className="flex items-center gap-3 text-lg font-bold">
                   <span aria-hidden="true" className="flex size-16 shrink-0 items-center justify-center rounded-full bg-brand-blue-soft text-xl font-bold text-brand-blue-deep">{initials(row.name)}</span>

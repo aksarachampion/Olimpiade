@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { Mascot } from "@/components/brand/mascot";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Badge, ButtonLink } from "@/components/ui/primitives";
@@ -47,9 +48,7 @@ export default async function PengumumanPage() {
 
       {rows.length === 0 ? (
         <section className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
-          <span className="flex size-14 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue">
-            <Icon name="info" size={26} />
-          </span>
+          <Mascot pose="menunggu" sizes="144px" className="w-36" />
           <h2 className="text-lg font-bold">Belum ada pengumuman</h2>
           <p className="max-w-sm text-sm leading-relaxed text-ink-muted">
             Pengumuman resmi dari panitia akan tampil di sini. Kamu juga akan menerima notifikasi saat ada pengumuman baru.

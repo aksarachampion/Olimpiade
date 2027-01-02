@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Mascot } from "@/components/brand/mascot";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, cx } from "@/components/ui/primitives";
 import { formatScore } from "@/lib/tryout";
@@ -59,6 +60,16 @@ export default async function TryoutLeaderboardPage({ searchParams }: PageProps<
           ))}
         </nav>
       )}
+      {current && (
+        <Card className="flex items-center gap-4 p-4 sm:p-4">
+          <Mascot pose="juara" sizes="144px" className="w-20 flex-none sm:w-28" />
+          <p className="text-sm leading-relaxed">
+            <strong className="block text-base">Siapa juaranya?</strong>
+            Peringkat dihitung dari rata-rata skor tujuh subtes.
+          </p>
+        </Card>
+      )}
+
       {current && (
         <AutoSubmitForm key={`${current.id}|${q}|${university}|${major}`} action="/leaderboard/tryout" className="grid gap-3 rounded-3xl border border-line bg-surface p-5 sm:grid-cols-2 xl:grid-cols-3">
           <input type="hidden" name="event" value={current.id} />

@@ -71,7 +71,7 @@ export const SETTING_GROUPS: SettingGroup[] = [
         type: "textarea",
         default: "Follow Instagram @aksarachampion, bagikan poster ke 3 grup, lalu unggah tangkapan layar sebagai bukti.",
       },
-      { key: "registration.vip_price", label: "Harga VIP default", type: "number", default: 30000, min: 0, max: 1000000, unit: "Rp", critical: true, hint: "WV-08: Rp30.000 per pendaftaran event." },
+      { key: "registration.vip_price", label: "Harga VIP default", type: "number", default: 30000, min: 0, max: 1000000, unit: "Rp", critical: true, hint: "WV-08: Rp35.000 per pendaftaran event." },
       { key: "registration.close_hours_before_exam", label: "Tutup pendaftaran sebelum ujian", type: "number", default: 72, min: 0, max: 336, unit: "jam" },
     ],
   },
@@ -200,6 +200,6 @@ export const settingHistory: SettingChange[] = [
   { id: "SC-16", at: "2026-12-01T09:15:00+07:00", actor: "Artha Pratama", key: "payment.invoice_expiry_minutes", before: "30 menit", after: "60 menit", reason: "Menyesuaikan rekomendasi provider QRIS Dana." },
   { id: "SC-15", at: "2026-11-28T16:40:00+07:00", actor: "Artha Pratama", key: "certificate.number_prefix", before: "AC-2610", after: "AC-2612", reason: null },
   { id: "SC-14", at: "2026-11-20T08:30:00+07:00", actor: "Nadia Kusumawardani", key: "security.staff_mfa_required", before: "Nonaktif", after: "Aktif", reason: "Persiapan hari-H; semua staf wajib MFA." },
-  { id: "SC-13", at: "2026-11-12T11:05:00+07:00", actor: "Artha Pratama", key: "registration.vip_price", before: "Rp100.000", after: "Rp30.000", reason: "Mengikuti catatan client (WV-08)." },
+  { id: "SC-13", at: "2026-11-12T11:05:00+07:00", actor: "Artha Pratama", key: "registration.vip_price", before: "Rp100.000", after: "Rp35.000", reason: "Mengikuti catatan client (WV-08)." },
   { id: "SC-12", at: "2026-11-02T13:50:00+07:00", actor: "Artha Pratama", key: "registration.close_hours_before_exam", before: "48 jam", after: "72 jam", reason: null },
 ];

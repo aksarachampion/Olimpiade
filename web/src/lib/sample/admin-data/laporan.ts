@@ -29,7 +29,7 @@ export type ReportDef = {
 export const REPORTS: ReportDef[] = [
   { type: "PARTICIPANTS", label: "Peserta", desc: "Data akun & profil peserta: jenjang, sekolah, kota.", icon: "user", pii: true },
   { type: "REGISTRATIONS", label: "Pendaftaran", desc: "Gratis/VIP, mapel dipilih, status tinjauan persyaratan.", icon: "clipboard", pii: true },
-  { type: "PAYMENTS", label: "Pembayaran & keuangan", desc: "Tagihan QRIS VIP Rp30.000, status, rekonsiliasi.", icon: "card", pii: false },
+  { type: "PAYMENTS", label: "Pembayaran & keuangan", desc: "Tagihan QRIS VIP Rp35.000, status, rekonsiliasi.", icon: "card", pii: false },
   { type: "ATTENDANCE", label: "Kehadiran ujian", desc: "Sesi per mapel: mulai, kumpul, durasi, perangkat.", icon: "clock", pii: false },
   { type: "RESULTS", label: "Hasil ujian", desc: "Skor per mapel (maks. 102), benar/salah/kosong.", icon: "star", pii: false },
   { type: "RANKING", label: "Ranking", desc: "Peringkat per jenjang-mapel; fallback spreadsheet H+1.", icon: "medal", pii: false },

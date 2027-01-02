@@ -26,5 +26,5 @@ ALTER TABLE "payments"
     OR ("purpose" = 'SUBJECT_ADDON' AND cardinality("addon_subject_ids") > 0)
   );
 
--- Aturan harga baru: Rp30.000 sudah termasuk 5 mapel, maksimal 10 mapel untuk VIP.
+-- Aturan harga baru: Rp35.000 sudah termasuk 5 mapel, maksimal 10 mapel untuk VIP.
 UPDATE "competitions" SET "vip_included_subjects" = 5, "max_subjects_vip" = 10 WHERE "slug" = 'aksara-champion-2026';

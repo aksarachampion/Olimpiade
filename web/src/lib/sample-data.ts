@@ -7,7 +7,7 @@ export const currentEvent = {
   level: "SMA/SMK",
   tier: "VIP" as const,
   status: "Aktif",
-  paymentLabel: "Lunas · Rp30.000",
+  paymentLabel: "Lunas · Rp35.000",
   subjectsChosen: 5, // awal; ditambah mapel tambahan (lib/demo)
   subjectsMax: 10,
 };
@@ -100,7 +100,7 @@ export const notifications: AppNotification[] = [
   },
   {
     title: "Tagihan VIP dibuat",
-    body: "Bayar Rp30.000 via QRIS dalam 24 jam.",
+    body: "Bayar Rp35.000 via QRIS dalam 24 jam.",
     unread: false,
     href: "/event/daftar",
     time: "2026-12-05T10:12:00+07:00",

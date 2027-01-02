@@ -229,7 +229,7 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
       educationLevelId: profile!.educationLevelId!,
       schoolNameSnapshot: profile!.schoolName,
       fullNameSnapshot: profile!.fullName,
-      // VIP: harga dasar + mapel tambahan (mis. Rp30.000 termasuk 5 mapel, +Rp10.000/mapel).
+      // VIP: harga dasar + mapel tambahan (mis. Rp35.000 termasuk 5 mapel, +Rp10.000/mapel).
       priceAmount: finalPrice,
       ...(isTryout ? { tryoutTargets: input.tryoutTargets } : {}),
       submittedAt: now,
@@ -318,7 +318,7 @@ type PricedCompetition = { vipPrice: bigint; vipIncludedSubjects: number; vipExt
 
 /**
  * Aturan harga sebuah event dalam bentuk yang dipakai `@/lib/pricing`.
- * VIP : Rp30.000 termasuk 5 mapel, +Rp10.000/mapel tambahan.
+ * VIP : Rp35.000 termasuk 5 mapel, +Rp10.000/mapel tambahan.
  * FREE: Rp0 termasuk lima mapel pertama, +Rp10.000/mapel tambahan.
  */
 export function pricingOf(c: PricedCompetition, type: "VIP" | "FREE" = "VIP"): VipPricing {

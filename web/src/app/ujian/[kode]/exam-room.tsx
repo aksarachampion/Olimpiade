@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ThemeLogo } from "@/components/brand/theme-logo";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Mascot } from "@/components/brand/mascot";
 import { Icon } from "@/components/ui/icon";
 import { ButtonLink, cx } from "@/components/ui/primitives";
 import PaperConfetti, { type PaperConfettiHandle } from "@/components/reactbits/PaperConfetti";
@@ -1266,10 +1267,9 @@ function Finished({
         finish="mixed"
       />
       <div className="flex w-full max-w-[480px] flex-col items-start gap-5 rounded-3xl border border-line bg-surface p-6 sm:p-8">
-        <span className="flex size-14 items-center justify-center rounded-2xl bg-success-soft text-success">
-          <Icon name="check" size={28} />
-        </span>
+        <Mascot pose="sorak" alt="Aksa bersorak" sizes="220px" className="aksa-hidup w-48 self-center sm:w-56" />
         <div className="flex flex-col gap-2">
+          <p className="text-base font-bold text-brand-blue-deep">Kerja bagus, Champion! Kamu sudah menyelesaikan tantangan ini!</p>
           <h1 className="text-2xl font-semibold tracking-tight">
             {timeUp ? "Waktu habis, ujian dikumpulkan" : "Ujian berhasil dikumpulkan"}
           </h1>

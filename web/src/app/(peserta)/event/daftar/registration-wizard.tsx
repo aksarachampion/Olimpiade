@@ -10,6 +10,7 @@ import {
   formatRupiah,
 } from "@/lib/sample/event";
 import { Steps, type Step } from "../steps";
+import { Mascot } from "@/components/brand/mascot";
 import { VIP_CARD_AVAILABLE, VipCard } from "@/components/vip-card";
 import { freeTotal, vipPriceBreakdown } from "@/lib/pricing";
 import { hasValidSubjectCount, retainSelectedSubjects } from "@/lib/registration-flow";
@@ -872,6 +873,15 @@ export function RegistrationWizard({
                     desc={`${picked.length > 0 ? `Untuk ${picked.length} mapel. ` : freeConfig ? `Hingga ${MAX} mapel. ` : ""}Bayar dengan QRIS, aktif setelah pembayaran diverifikasi panitia.`}
                   />
                 </div>
+                {freeConfig?.vipEnabled && (
+                  <div className="flex items-center gap-4 rounded-2xl bg-brand-blue-soft p-4">
+                    <Mascot pose="vip" sizes="130px" className="w-[100px] flex-none sm:w-[130px]" />
+                    <p className="text-sm leading-relaxed">
+                      <b className="block text-base">{effType === "VIP" ? "Pilihan mantap, Champion!" : "Mau coba VIP, Champion?"}</b>
+                      Aktif setelah pembayaran diverifikasi, plus kartu VIP digital.
+                    </p>
+                  </div>
+                )}
                 {effType === "FREE" && freeConfig && !freeConfig.freeEnabled && (
                   <p role="alert" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">{freeConfigError || "Jalur Gratis belum dibuka untuk event ini."}</p>
                 )}
@@ -1174,6 +1184,7 @@ export function RegistrationWizard({
 
             {step === 4 && (
               <div role="status" className="flex flex-col items-center gap-3.5 py-6 text-center">
+                <Mascot pose={effType === "VIP" ? "selebrasi" : "menunggu"} sizes="144px" className="aksa-hidup w-36" />
                 <span className="flex size-[72px] items-center justify-center rounded-full bg-brand-lime text-brand-navy">
                   <Icon name="check" size={32} strokeWidth={2.5} />
                 </span>

@@ -27,7 +27,7 @@ const listeners = new Set<() => void>();
 const EMPTY: DemoPayment[] = [];
 let cache: { raw: string | null; value: DemoPayment[] } = { raw: null, value: EMPTY };
 
-/** Pembayaran pendaftaran VIP awal (5 mapel, Rp30.000) — sudah lunas. */
+/** Pembayaran pendaftaran VIP awal (5 mapel, Rp35.000) — sudah lunas. */
 export const INITIAL_PAYMENT: DemoPayment = {
   id: "pay-reg",
   invoice: "AC/INV/202612/K7Q2MX",

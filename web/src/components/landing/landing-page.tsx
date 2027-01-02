@@ -7,10 +7,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "@/components/ui/icon";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ThemeLogo } from "@/components/brand/theme-logo";
+import { AksaEmote } from "@/components/brand/aksa-emote";
+import { Mascot } from "@/components/brand/mascot";
 import { getAdminWhatsAppHref } from "@/lib/admin-whatsapp";
 import { GlowCursorLayer } from "./glow-cursor-layer";
 import { dictionaries, type LandingDict } from "./i18n";
-import { Countdown, FLOAT, HeroFloats, PhoneMockup } from "./hero-visual";
+import { Countdown, FLOAT, HeroFloats } from "./hero-visual";
 import { SmoothScroll } from "./smooth-scroll";
 import { useLang } from "./use-lang";
 
@@ -256,8 +258,17 @@ function Marquee({ t }: { t: LandingDict }) {
 
 function Hero({ t }: { t: LandingDict }) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const [pokes, setPokes] = useState(0);
 
-  // Ponsel sedikit miring mengikuti mouse (hanya transform, murah).
+  // Aksa meloncat dan menyapa saat diklik.
+  const poke = (event: React.MouseEvent<HTMLButtonElement>) => {
+    setPokes((n) => n + 1);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    event.currentTarget.animate([{ transform: "none" }, { transform: "translateY(-34px) rotate(-4deg)" }, { transform: "translateY(0) scale(1.03, 0.96)" }, { transform: "none" }], { duration: 600, easing: "ease-out" });
+  };
+
+
+  // Aksa sedikit miring mengikuti mouse (hanya transform, murah).
   const onMove = (event: React.MouseEvent) => {
     const stage = stageRef.current;
     if (!stage || !window.matchMedia("(pointer: fine)").matches) return;
@@ -316,7 +327,12 @@ function Hero({ t }: { t: LandingDict }) {
             <div aria-hidden="true" className="absolute left-1/2 top-1/2 h-[200px] w-[420px] -translate-x-1/2 -translate-y-1/2 rotate-[-18deg] rounded-[50%] border border-[#33a4fa]/50 dark:border-cyan-300/60 dark:shadow-[0_0_16px_rgba(53,205,247,0.6)]" />
             <span aria-hidden="true" className="lp-bob absolute left-[14%] top-[16%] size-2.5 rounded-full bg-[#33a4fa] dark:bg-cyan-300" />
             <span aria-hidden="true" className="lp-bob absolute right-[12%] bottom-[20%] size-2 rounded-full bg-[#18b8a0] dark:bg-[#e3ff3b]" style={{ "--fd": "-2s" } as React.CSSProperties} />
-            <PhoneMockup t={t} />
+            <button type="button" onClick={poke} aria-label="Sapa Aksa" className="relative z-10 w-[min(76vw,430px)] cursor-pointer">
+              <Mascot alt="Aksa, maskot resmi Aksara Champion" sizes="(min-width: 1024px) 430px, 76vw" float preload className="w-full" />
+              <span aria-live="polite" className="pointer-events-none absolute top-0 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap">
+                {pokes > 0 && <span className="inline-block rounded-2xl bg-white px-4 py-2 text-[13.5px] font-bold text-[#0b1240] shadow-lg">{t.hero.pokes[(pokes - 1) % t.hero.pokes.length]}</span>}
+              </span>
+            </button>
             <HeroFloats t={t} />
           </div>
         </div>
@@ -359,6 +375,10 @@ function About({ t }: { t: LandingDict }) {
       <div className="flex flex-col gap-5">
         <SectionHead kicker={t.about.kicker} title={t.about.title} />
         <p className={`rv text-[16px] leading-[1.8] ${MUTED}`} style={{ "--d": "0.1s" } as React.CSSProperties}>{t.about.body}</p>
+        <div className="mt-2 flex flex-col gap-6">
+          <p className={`rv self-center rounded-2xl px-4 py-2 text-center text-[13.5px] font-semibold ${INK} ${CARD}`}>{t.about.aksa}</p>
+          <AksaEmote mood="bingung" sizes="240px" className="mx-auto w-[150px] sm:w-[240px]" />
+        </div>
       </div>
       <div className="relative overflow-hidden rounded-[32px] border border-[#e6e8f2] bg-gradient-to-br from-[#eef0ff] via-white to-[#e6f8f3] p-5 sm:p-8 dark:border-white/[0.08] dark:from-[#141c55] dark:via-[#0d1546] dark:to-[#0b2a3a]">
       <div aria-hidden="true" className="lp-dots absolute inset-0 opacity-60" />
@@ -448,7 +468,7 @@ function CertificateMini({ t, className = "" }: { t: LandingDict; className?: st
 function TrackMini() {
   const rows = [
     { name: "Gratis", price: "Rp0", note: "5 mapel · selesaikan 5 syarat", tone: "bg-[#eef0ff] text-[#3a4efb] dark:bg-white/10 dark:text-[#62e4d4]" },
-    { name: "VIP", price: "Rp30.000", note: "5 mapel · tanpa syarat", tone: "bg-[#e3ff3b] text-[#252943]" },
+    { name: "VIP", price: "Rp35.000", note: "5 mapel · tanpa syarat", tone: "bg-[#e3ff3b] text-[#252943]" },
   ];
   return (
     <div aria-hidden="true" className="flex flex-col gap-2.5">
@@ -627,6 +647,10 @@ function Steps({ t }: { t: LandingDict }) {
       <div className="flex flex-col gap-6 lg:sticky lg:top-28">
         <SectionHead kicker={t.steps.kicker} title={t.steps.title} sub={t.steps.sub} />
         <Link href="/register" className={`rv self-start ${BTN_PRIMARY}`}>{t.steps.cta} <Icon name="arrowRight" size={16} /></Link>
+        <div className="rv flex items-end gap-2">
+          <Mascot sizes="150px" float className="w-[96px] flex-none sm:w-[150px]" />
+          <p className={`mb-16 rounded-2xl rounded-bl-none px-4 py-2 text-[13.5px] font-semibold ${INK} ${CARD}`}>{t.steps.aksa}</p>
+        </div>
       </div>
       <ol className="relative flex flex-col gap-4 before:absolute before:top-6 before:bottom-6 before:left-[27px] before:w-px before:bg-[#dfe4ef] dark:before:bg-white/10">
         {t.steps.items.map((step, index) => (
@@ -705,10 +729,11 @@ function Testimonials({ t }: { t: LandingDict }) {
 
 function Faq({ t, waHref }: { t: LandingDict; waHref: string | null }) {
   return (
-    <section id="faq" className="mx-auto grid w-[min(1180px,90vw)] gap-12 py-24 lg:grid-cols-2">
-      <div className="flex flex-col gap-6">
+    <section id="faq" className="group/faq mx-auto grid w-[min(1180px,90vw)] gap-12 py-24 lg:grid-cols-2">
+      {/* Di HP Aksa tampil setelah daftar pertanyaan supaya susunan asli tidak bergeser. */}
+      <div className="contents lg:flex lg:flex-col lg:gap-6">
         <SectionHead kicker={t.faq.kicker} title={t.faq.title} sub={t.faq.sub} />
-        <div className={`rv relative flex max-w-[420px] flex-col gap-4 overflow-hidden p-5 ${CARD}`}>
+        <div className={`rv relative flex w-full max-w-[420px] flex-col gap-4 overflow-hidden p-5 ${CARD}`}>
           <div aria-hidden="true" className="lp-dots absolute inset-0 opacity-40" />
           <div className="relative flex items-center gap-3">
             <span className="relative flex size-10 items-center justify-center">
@@ -727,8 +752,19 @@ function Faq({ t, waHref }: { t: LandingDict; waHref: string | null }) {
             </a>
           )}
         </div>
+        <div className="order-2 flex w-full max-w-[420px] flex-col gap-5 justify-self-center lg:order-none">
+          <p className={`rv self-center rounded-2xl px-4 py-2 text-center text-[13.5px] font-semibold ${INK} ${CARD}`}>
+            <span className="group-has-[details[open]]/faq:hidden">{t.faq.aksa}</span>
+            <span className="hidden group-has-[details[open]]/faq:inline">{t.faq.aha}</span>
+          </p>
+          {/* Membuka satu pertanyaan mengubah Aksa yang bertanya-tanya menjadi "aha". */}
+          <AksaEmote mood="tanya" sizes="220px" className="mx-auto w-[150px] group-has-[details[open]]/faq:hidden sm:w-[220px]" />
+          <div className="relative mx-auto hidden w-[180px] group-has-[details[open]]/faq:block sm:w-[200px]">
+            <Mascot pose="tunjuk" sizes="200px" className="aksa-hidup w-full" />
+          </div>
+        </div>
       </div>
-      <div className="flex flex-col">
+      <div className="order-1 flex flex-col lg:order-none">
         {t.faq.items.map((item, index) => (
           <details key={item.q} name="landing-faq" className="rv rv-right group border-b border-[#dfe4ef] dark:border-white/10" style={{ "--d": `${index * 0.08}s` } as React.CSSProperties}>
             <summary className={`flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-[15px] font-semibold ${INK} [&::-webkit-details-marker]:hidden`}>

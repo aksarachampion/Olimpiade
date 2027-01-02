@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { AksaReaction } from "@/components/brand/aksa-reaction";
+import { AksaSteps } from "@/components/brand/aksa-steps";
 import { ButtonLink, Card } from "@/components/ui/primitives";
 import { formatScore } from "@/lib/tryout";
 import type { IrtEventResult, ScoreStats } from "@/server/modules/irt/results";
@@ -16,12 +18,12 @@ function Figure({ label, value }: { label: string; value: string }) {
 }
 
 /** Skor dan peringkat peserta ditonjolkan; angka seluruh peserta jadi pembanding di bawahnya. */
-function Stats({ score, rank, stats }: { score: number; rank: number | null; stats: ScoreStats }) {
+function Stats({ score, rank, stats, focus, href }: { score: number; rank: number | null; stats: ScoreStats; focus: string; href?: string }) {
   const gap = score - stats.average;
   return (
     <div className="flex flex-col gap-2.5">
       <dl className="grid gap-2.5 sm:grid-cols-2">
-        <div className="bg-hero-gradient flex flex-col gap-1 rounded-3xl p-5 text-white sm:p-6">
+        <div className="bg-hero-gradient relative flex flex-col gap-1 rounded-3xl p-5 text-white sm:p-6">
           <dt className="text-sm font-semibold">Skor IRT kamu</dt>
           <dd className="tabular text-5xl leading-none font-bold sm:text-6xl">{formatScore(score)}</dd>
           <dd className="mt-2 self-start rounded-full bg-white/20 px-3 py-1 text-xs font-bold">
@@ -39,6 +41,7 @@ function Stats({ score, rank, stats }: { score: number; rank: number | null; sta
         <Figure label="Terendah" value={formatScore(stats.min)} />
         <Figure label="Rata-rata" value={formatScore(stats.average)} />
       </dl>
+      {rank && rank <= 3 ? <AksaReaction row mood="juara" /> : gap >= 0 ? <AksaReaction row mood="hebat" /> : <AksaSteps focus={focus} href={href} />}
     </div>
   );
 }
@@ -51,6 +54,9 @@ export function IrtResult({ result }: { result: IrtEventResult }) {
       <Card className="text-sm text-ink-muted">Hasil {result.event} belum diumumkan. Kamu akan menerima notifikasi setelah panitia mempublikasikannya.</Card>
     ) : null;
   }
+  // Subtes dengan skor terendah jadi saran langkah Aksa; tautannya hanya bila peserta punya akses.
+  const weakest = result.subjects.filter((s) => s.attempted).sort((a, b) => a.score - b.score)[0];
+  const pembahasanHref = (s: typeof weakest) => (result.access && s?.evaluation ? `/hasil/pembahasan/${s.competitionSubjectId}` : undefined);
   return (
     <section aria-label="Hasil IRT" className="flex flex-col gap-4">
       <Card className="flex flex-col gap-3.5">
@@ -59,7 +65,7 @@ export function IrtResult({ result }: { result: IrtEventResult }) {
           <h2 className="text-lg font-bold">{result.event}</h2>
           <span className="text-sm text-ink-muted">{result.fullName} · {result.school}</span>
         </div>
-        {result.overall && <Stats score={result.overall.score} rank={result.overall.rank} stats={result.overall.stats} />}
+        {result.overall && <Stats score={result.overall.score} rank={result.overall.rank} stats={result.overall.stats} focus={weakest?.subject.replace(/^TO · /, "") ?? "latihan soal"} href={pembahasanHref(weakest)} />}
         {isTryout ? (
           <>
             <ul className="flex flex-col">
@@ -76,7 +82,7 @@ export function IrtResult({ result }: { result: IrtEventResult }) {
           result.subjects.filter((s) => s.attempted).map((s) => (
             <div key={s.competitionSubjectId} className="flex flex-col gap-2">
               <span className="text-sm font-semibold">{s.subject}</span>
-              <Stats score={s.score} rank={s.rank} stats={s.stats} />
+              <Stats score={s.score} rank={s.rank} stats={s.stats} focus={s.subject} href={pembahasanHref(s)} />
             </div>
           ))
         )}
