@@ -284,7 +284,7 @@ export async function importQuestions(actor: Actor, raw: unknown) {
 export async function listPackages() {
   const [competitions, approved] = await Promise.all([
     db.competition.findMany({
-      where: { status: { not: "ARCHIVED" } },
+      where: { status: { not: "ARCHIVED" }, eventType: "REGULER" },
       orderBy: [{ eventStartAt: "asc" }, { createdAt: "asc" }],
       select: {
         id: true,

@@ -18,13 +18,14 @@ type Competition = {
   id: string; name: string; slug: string; description: string | null; status: string;
   registrationOpenAt: string | null; registrationCloseAt: string | null; eventStartAt: string | null; eventEndAt: string | null;
   groupLink: string | null;
+  eventType: "REGULER" | "TRY_OUT"; scoringMethod: "WEIGHTED" | "IRT_2PL"; tryoutPackageId: string | null;
   vipPrice: string | number; vipIncludedSubjects: number; vipExtraSubjectPrice: string | number;
   maxSubjectsFree: number; maxSubjectsVip: number; freeRegistrationEnabled: boolean; vipRegistrationEnabled: boolean;
   _count: { registrations: number };
   subjects: EventSubject[];
   freeRequirements: Requirement[];
 };
-type EventDraft = { name: string; description: string; groupLink: string; registrationOpenAt: string; registrationCloseAt: string; eventStartAt: string; eventEndAt: string; vipPrice: string; maxSubjectsFree: number; maxSubjectsVip: number };
+type EventDraft = { eventType: "REGULER" | "TRY_OUT"; scoringMethod: "WEIGHTED" | "IRT_2PL"; tryoutPackageId: string; name: string; description: string; groupLink: string; registrationOpenAt: string; registrationCloseAt: string; eventStartAt: string; eventEndAt: string; vipPrice: string; maxSubjectsFree: number; maxSubjectsVip: number };
 type Tab = "info" | "mapel" | "syarat";
 
 const LEVELS = [
@@ -54,8 +55,9 @@ const minutesBetween = (start: string, end: string) => {
   return eh * 60 + em - (sh * 60 + sm);
 };
 
-const emptyDraft = (): EventDraft => ({ name: "", description: "", groupLink: "", registrationOpenAt: "", registrationCloseAt: "", eventStartAt: "", eventEndAt: "", vipPrice: "30000", maxSubjectsFree: 10, maxSubjectsVip: 10 });
+const emptyDraft = (): EventDraft => ({ eventType: "REGULER", scoringMethod: "WEIGHTED", tryoutPackageId: "", name: "", description: "", groupLink: "", registrationOpenAt: "", registrationCloseAt: "", eventStartAt: "", eventEndAt: "", vipPrice: "30000", maxSubjectsFree: 10, maxSubjectsVip: 10 });
 const toDraft = (row: Competition): EventDraft => ({
+  eventType: row.eventType, scoringMethod: row.scoringMethod, tryoutPackageId: row.tryoutPackageId ?? "",
   name: row.name, description: row.description ?? "", groupLink: row.groupLink ?? "",
   registrationOpenAt: toWibInput(row.registrationOpenAt), registrationCloseAt: toWibInput(row.registrationCloseAt),
   eventStartAt: toWibInput(row.eventStartAt), eventEndAt: toWibInput(row.eventEndAt),
@@ -63,6 +65,7 @@ const toDraft = (row: Competition): EventDraft => ({
 });
 const draftPayload = (d: EventDraft) => ({
   ...d,
+  tryoutPackageId: d.eventType === "TRY_OUT" && d.tryoutPackageId ? d.tryoutPackageId : null,
   registrationOpenAt: fromWibInput(d.registrationOpenAt), registrationCloseAt: fromWibInput(d.registrationCloseAt),
   eventStartAt: fromWibInput(d.eventStartAt), eventEndAt: fromWibInput(d.eventEndAt),
   maxSubjectsFree: Number(d.maxSubjectsFree), maxSubjectsVip: Number(d.maxSubjectsVip),
@@ -110,6 +113,11 @@ export function LiveEventManager({ canDelete }: { canDelete: boolean }) {
   const toast = useToast();
   const [rows, setRows] = useState<Competition[]>([]);
   const [catalog, setCatalog] = useState<CatalogSubject[]>([]);
+  const [packages, setPackages] = useState<{ id: string; name: string; subtests: string[][] }[]>([]);
+  useEffect(() => {
+    const t = window.setTimeout(() => void request<{ packages: { id: string; name: string; subtests: string[][] }[] }>("/api/admin/irt", "GET").then((r) => setPackages(r.packages)).catch(() => setPackages([])), 0);
+    return () => window.clearTimeout(t);
+  }, []);
   // 4 jenjang dasar + jenjang tambahan yang punya mapel di katalog (dibuat admin di menu Jenjang).
   const levels = useMemo(() => {
     const extra = new Map<string, string>();
@@ -192,6 +200,7 @@ export function LiveEventManager({ canDelete }: { canDelete: boolean }) {
         ...draftPayload(createDraft), vipIncludedSubjects: 5, vipExtraSubjectPrice: "10000",
         freeRegistrationEnabled: true, vipRegistrationEnabled: true, freeRegistrationMode: "REVIEW", paymentExpiryMinutes: 60,
       });
+      // Try Out: jadwal tujuh subtes dibuat otomatis dari paket, jadi tidak perlu tab Mapel.
       toast("Event draf dibuat. Lanjutkan dengan menambahkan mapel.");
       setCreateOpen(false); setCreateDraft(emptyDraft()); setTab("mapel");
       await load(result.competition.id);
@@ -404,7 +413,7 @@ export function LiveEventManager({ canDelete }: { canDelete: boolean }) {
 
               {tab === "info" && (
                 <form onSubmit={(e) => void saveInfo(e)} className="flex flex-col gap-5 rounded-[28px] bg-surface p-5 sm:p-6">
-                  <EventFields draft={editDraft} onChange={setEditDraft} />
+                  <EventFields draft={editDraft} onChange={setEditDraft} packages={packages} lockedType={active.status !== "DRAFT" || active._count.registrations > 0} />
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-4">
                     <span className="text-xs text-ink-muted">VIP: {rupiah(Number(active.vipPrice))} sudah termasuk {active.vipIncludedSubjects} mapel, +{rupiah(Number(active.vipExtraSubjectPrice))} per mapel tambahan.</span>
                     <AdminButton type="submit" variant="primary" icon="check" disabled={busy}>{busy ? "Menyimpan…" : "Simpan informasi"}</AdminButton>
@@ -416,7 +425,7 @@ export function LiveEventManager({ canDelete }: { canDelete: boolean }) {
                 <div className="flex flex-col gap-4 rounded-[28px] bg-surface p-5 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div><h3 className="font-semibold">Jadwal mapel</h3><p className="text-sm text-ink-muted">Peserta hanya melihat mapel sesuai jenjangnya. Jadwal dicek bentrok per jenjang.</p></div>
-                    {editable || active.status === "PUBLISHED" ? <div className="flex flex-wrap items-center justify-end gap-2">{!editable && <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Event terbit: mapel baru bisa ditambah, ubah/hapus perlu Draf</span>}<AdminButton variant="primary" icon="plus" onClick={() => openSubjectPanel()}>Tambah mapel</AdminButton></div> : <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Jadikan draf dulu untuk mengubah mapel</span>}
+                    {active.eventType !== "TRY_OUT" && (editable || active.status === "PUBLISHED") ? <div className="flex flex-wrap items-center justify-end gap-2">{!editable && <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Event terbit: mapel baru bisa ditambah, ubah/hapus perlu Draf</span>}<AdminButton variant="primary" icon="plus" onClick={() => openSubjectPanel()}>Tambah mapel</AdminButton></div> : <span className="rounded-full bg-canvas px-3 py-1.5 text-xs text-ink-muted">Jadikan draf dulu untuk mengubah mapel</span>}
                   </div>
                   {active.subjects.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-line p-8 text-center text-sm text-ink-muted">Belum ada mapel. Tambahkan minimal satu mapel agar event bisa diterbitkan.</div>
@@ -433,7 +442,7 @@ export function LiveEventManager({ canDelete }: { canDelete: boolean }) {
                                   <span className="truncate text-sm font-semibold">{item.subject.name}</span>
                                   <span className="text-xs text-ink-muted">{fmtWib(item.windowStartAt, false)} · {s.time}–{e.time} WIB · {item.durationMinutes} menit · {item.questionCount} soal</span>
                                 </div>
-                                {editable && <div className="flex flex-none gap-1">
+                                {editable && active.eventType !== "TRY_OUT" && <div className="flex flex-none gap-1">
                                   <button type="button" aria-label={`Ubah jadwal ${item.subject.name}`} onClick={() => openSubjectPanel(item)} className="flex size-9 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink"><Icon name="edit" size={16} /></button>
                                   <button type="button" aria-label={`Hapus ${item.subject.name}`} onClick={() => removeSubject(item)} className="flex size-9 items-center justify-center rounded-full text-ink-muted hover:bg-danger-soft hover:text-danger"><Icon name="trash" size={16} /></button>
                                 </div>}
@@ -476,7 +485,7 @@ export function LiveEventManager({ canDelete }: { canDelete: boolean }) {
       <SidePanel open={createOpen} onClose={() => setCreateOpen(false)} title="Buat event baru" subtitle="Event dibuat sebagai draf. Semua jam dalam WIB." wide
         footer={<><AdminButton onClick={() => setCreateOpen(false)}>Batal</AdminButton><AdminButton variant="primary" icon="plus" type="submit" form="create-event" disabled={busy}>{busy ? "Membuat…" : "Buat event draf"}</AdminButton></>}>
         <form id="create-event" onSubmit={(e) => void create(e)} className="flex flex-col gap-5">
-          <EventFields draft={createDraft} onChange={setCreateDraft} />
+          <EventFields draft={createDraft} onChange={setCreateDraft} packages={packages} />
         </form>
       </SidePanel>
 
@@ -526,7 +535,7 @@ export function LiveEventManager({ canDelete }: { canDelete: boolean }) {
 }
 
 /** Field informasi event, dipakai di panel buat dan tab Info. */
-function EventFields({ draft, onChange }: { draft: EventDraft; onChange: (d: EventDraft) => void }) {
+function EventFields({ draft, onChange, packages, lockedType = false }: { draft: EventDraft; onChange: (d: EventDraft) => void; packages: { id: string; name: string; subtests: string[][] }[]; lockedType?: boolean }) {
   const set = <K extends keyof EventDraft>(key: K, value: EventDraft[K]) => onChange({ ...draft, [key]: value });
   const dates: Array<[keyof EventDraft, string]> = [["registrationOpenAt", "Pendaftaran dibuka"], ["registrationCloseAt", "Pendaftaran ditutup"], ["eventStartAt", "Ujian dimulai"], ["eventEndAt", "Ujian berakhir"]];
   return (
@@ -536,6 +545,11 @@ function EventFields({ draft, onChange }: { draft: EventDraft; onChange: (d: Eve
         <Field label="Deskripsi singkat">{(id) => <TextInput id={id} maxLength={5000} placeholder="Tampil di kartu event peserta" value={draft.description} onChange={(e) => set("description", e.target.value)} />}</Field>
       </div>
       <Field label="Tautan grup event" hint="Opsional. Tampil sebagai tautan yang bisa diklik peserta di bawah label “Pendaftaran dibuka” pada halaman Event.">{(id) => <TextInput id={id} type="url" maxLength={2048} placeholder="https://chat.whatsapp.com/…" value={draft.groupLink} onChange={(e) => set("groupLink", e.target.value)} />}</Field>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Tipe event" hint={lockedType ? "Tidak bisa diubah setelah terbit atau ada pendaftar." : undefined}>{(id) => <SelectInput id={id} disabled={lockedType} value={draft.eventType} onChange={(e) => { const eventType = e.target.value as EventDraft["eventType"]; onChange({ ...draft, eventType, scoringMethod: eventType === "TRY_OUT" ? "IRT_2PL" : draft.scoringMethod }); }} options={[{ value: "REGULER", label: "Reguler" }, { value: "TRY_OUT", label: "Try Out" }]} />}</Field>
+        <Field label="Sistem penilaian" hint={draft.eventType === "TRY_OUT" ? "Try Out wajib IRT 2PL." : undefined}>{(id) => <SelectInput id={id} disabled={lockedType || draft.eventType === "TRY_OUT"} value={draft.scoringMethod} onChange={(e) => set("scoringMethod", e.target.value as EventDraft["scoringMethod"])} options={draft.eventType === "TRY_OUT" ? [{ value: "IRT_2PL", label: "IRT 2PL" }] : [{ value: "WEIGHTED", label: "Bobot Soal" }, { value: "IRT_2PL", label: "IRT 2PL" }]} />}</Field>
+        {draft.eventType === "TRY_OUT" && <Field label="Paket soal Try Out" hint="Disusun di menu Try Out & IRT. Harus lengkap 160 soal.">{(id) => <SelectInput id={id} required disabled={lockedType} value={draft.tryoutPackageId} onChange={(e) => set("tryoutPackageId", e.target.value)} options={[{ value: "", label: "Pilih paket…" }, ...packages.map((p) => ({ value: p.id, label: `${p.name} (${p.subtests.flat().length}/160)` }))]} />}</Field>}
+      </div>
       <div className="flex flex-col gap-2">
         <span className="text-[13px] font-semibold text-ink-muted uppercase tracking-wide">Jadwal (WIB)</span>
         <div className="grid gap-4 sm:grid-cols-2">

@@ -11,7 +11,7 @@ export type Compare = { title: string; sub: string; feature: string; vip: string
 
 export type LandingDict = {
   nav: { about: string; features: string; levels: string; steps: string; faq: string; login: string; register: string; menu: string; close: string; langLabel: string };
-  hero: { badge: string; line1: string; line2: string; accent: string; sub: string; ctaPrimary: string; ctaSecondary: string };
+  hero: { badge: string; line1: string; line2: string; accent: string; sub: string; ctaPrimary: string; ctaSecondary: string; pokes: string[] };
   phone: { title: string; next: string; ready: string; previewOnly: string; subjects: { id: string; label: string; icon: "leaf" | "flask" | "atom" | "calculator" }[] };
   stats: { value: number; suffix?: string; label: string }[];
   /** Teks untuk ilustrasi mini-UI (mockup), bukan data asli. */
@@ -22,12 +22,12 @@ export type LandingDict = {
   };
   marquee: string[];
   announce: { lead: string; close: string; items: { label: string; href: string }[] };
-  about: { kicker: string; title: string; body: string; points: Item[] };
+  about: { kicker: string; title: string; body: string; points: Item[]; aksa: string };
   features: { kicker: string; title: string; sub: string; items: Item[]; compare: Compare };
   levels: { kicker: string; title: string; sub: string; items: { tag: string; title: string; text: string }[] };
-  steps: { kicker: string; title: string; sub: string; items: { title: string; text: string }[]; cta: string };
+  steps: { kicker: string; title: string; sub: string; items: { title: string; text: string }[]; cta: string; aksa: string };
   testimonials: { kicker: string; title: string; prev: string; next: string; items: Testimonial[] };
-  faq: { kicker: string; title: string; sub: string; contact: string; items: Faq[] };
+  faq: { kicker: string; title: string; sub: string; contact: string; items: Faq[]; aksa: string; aha: string };
   cta: { title: string; sub: string; primary: string; secondary: string };
   footer: { blurb: string; explore: string; account: string; help: string; contactAdmin: string; winners: string; verify: string; terms: string; privacy: string; rights: string };
 };
@@ -40,12 +40,13 @@ const id: LandingDict = {
   nav: { about: "Tentang", features: "Keunggulan", levels: "Jenjang", steps: "Cara Ikut", faq: "FAQ", login: "Masuk", register: "Daftar", menu: "Buka menu", close: "Tutup menu", langLabel: "Ganti bahasa" },
   hero: {
     badge: "Olimpiade Nasional Online",
-    line1: "Raih Prestasi,",
-    line2: "Bersama",
-    accent: "Aksara Champion.",
+    line1: "Raih prestasi,",
+    line2: "Bersama,",
+    accent: "Aksara Champion!",
     sub: "Wadah kompetisi akademik berskala nasional untuk SD/MI, SMP/MTs, SMA/MA, dan Perguruan Tinggi dari seluruh Indonesia.",
     ctaPrimary: "Daftar Sekarang",
     ctaSecondary: "Kenali Aksara",
+    pokes: ["Semangat, Champion!", "Kamu pasti bisa!", "Yuk, ikut kompetisi!", "Hehe, geli!"],
   },
   phone: {
     title: "Pilih Mapel Favoritmu",
@@ -84,6 +85,7 @@ const id: LandingDict = {
   about: {
     kicker: "Tentang kami",
     title: "Apa itu Aksara Champion?",
+    aksa: "Hmm… Aksara Champion itu apa, ya?",
     body: "Aksara Champion adalah platform olimpiade akademik online berskala nasional. Kami ingin setiap pelajar di Indonesia, dari kota besar sampai daerah, punya kesempatan yang sama untuk berlomba, mengukur kemampuan, dan mendapat pengakuan atas prestasinya. Cukup dari rumah.",
     points: [
       { icon: "flag", title: "Kesempatan yang merata", text: "Ikut dari mana saja tanpa harus datang ke lokasi lomba." },
@@ -129,6 +131,7 @@ const id: LandingDict = {
     ],
   },
   steps: {
+    aksa: "Ikuti langkahnya, gampang kok!",
     kicker: "Cara ikut",
     title: "Empat langkah menuju podium.",
     sub: "Prosesnya singkat dan semuanya online.",
@@ -158,6 +161,8 @@ const id: LandingDict = {
     title: "Ada pertanyaan?",
     sub: "Mungkin jawabannya sudah ada di sini. Kalau belum, tanya langsung ke admin.",
     contact: "Hubungi admin",
+    aksa: "Aksa mau tanya! Kamu juga penasaran?",
+    aha: "Aha! Sekarang paham, kan?",
     items: [
       { q: "Siapa saja yang boleh ikut?", a: "Pelajar SD/MI, SMP/MTs, SMA/MA, dan mahasiswa perguruan tinggi dari seluruh Indonesia." },
       { q: "Apakah ujiannya sepenuhnya online?", a: "Ya. Kamu cukup punya perangkat dengan browser dan koneksi internet yang stabil." },
@@ -179,6 +184,7 @@ const en: LandingDict = {
     sub: "A nationwide academic competition for elementary, junior high, senior high, and university students across Indonesia.",
     ctaPrimary: "Sign Up Now",
     ctaSecondary: "Learn More",
+    pokes: ["Go, Champion!", "You can do it!", "Join a competition!", "Hehe, that tickles!"],
   },
   phone: {
     title: "Pick Your Favorite Subject",
@@ -217,6 +223,7 @@ const en: LandingDict = {
   about: {
     kicker: "About us",
     title: "What is Aksara Champion?",
+    aksa: "Hmm… what is Aksara Champion, anyway?",
     body: "Aksara Champion is a nationwide online academic olympiad platform. We want every student in Indonesia, from big cities to remote regions, to have the same chance to compete, measure their skills, and be recognized for their achievements. All from home.",
     points: [
       { icon: "flag", title: "Equal opportunity", text: "Join from anywhere without traveling to a venue." },
@@ -262,6 +269,7 @@ const en: LandingDict = {
     ],
   },
   steps: {
+    aksa: "Follow the steps, it is easy!",
     kicker: "How it works",
     title: "Four steps to the podium.",
     sub: "Short, simple, and fully online.",
@@ -291,6 +299,8 @@ const en: LandingDict = {
     title: "Got a question?",
     sub: "Your answer may already be here. If not, ask our admin directly.",
     contact: "Contact admin",
+    aksa: "Aksa has a question! Curious too?",
+    aha: "Aha! Makes sense now, right?",
     items: [
       { q: "Who can join?", a: "Elementary, junior high, senior high, and university students from all over Indonesia." },
       { q: "Is the exam fully online?", a: "Yes. You only need a device with a browser and a stable internet connection." },

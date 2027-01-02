@@ -38,7 +38,12 @@ const recipientWhere = (competitionSubjectId: string) => ({
 async function tomorrowSubjects(now: Date) {
   const { start, end, date } = tomorrowWibRange(now);
   const subjects = await db.competitionSubject.findMany({
-    where: { windowStartAt: { gte: start, lt: end }, competition: { status: { notIn: ["DRAFT", "ARCHIVED"] } } },
+    where: {
+      windowStartAt: { gte: start, lt: end },
+      competition: { status: { notIn: ["DRAFT", "ARCHIVED"] } },
+      // Try Out: cukup satu pengingat (subtes pertama).
+      subject: { OR: [{ tryoutSubtest: null }, { tryoutSubtest: 1 }] },
+    },
     orderBy: { windowStartAt: "asc" },
     select: {
       id: true,

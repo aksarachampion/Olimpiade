@@ -2,10 +2,15 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { AksaEmote } from "@/components/brand/aksa-emote";
+import { AksaReaction, type Reaction } from "@/components/brand/aksa-reaction";
+import { AksaSteps } from "@/components/brand/aksa-steps";
+import PaperConfetti from "@/components/reactbits/PaperConfetti";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icon";
 import { Badge, ButtonLink, Card, cx } from "@/components/ui/primitives";
 import ShinyText from "@/components/reactbits/ShinyText";
+import type { MedalCategory } from "@/lib/medal";
 import { MEDAL_TONE } from "@/lib/medal-tone";
 import { getCurrentActor, requireParticipant } from "@/server/auth/session";
 import { listMyCertificates } from "@/server/modules/certificates/service";
@@ -16,6 +21,8 @@ import {
   type MySubjectResult,
 } from "@/server/modules/ranking/my-results";
 import { pembahasanStatus, type PembahasanState } from "@/server/modules/pembahasan/service";
+import { getIrtEventResult } from "@/server/modules/irt/results";
+import { IrtResult } from "./irt-result";
 import { PembahasanCard } from "./pembahasan-card";
 import { SubjectTabs } from "./subject-tabs";
 
@@ -23,6 +30,8 @@ export const metadata: Metadata = { title: "Hasil & Sertifikat" };
 
 const dateLabel = (d: Date) =>
   new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(d);
+
+const MEDAL_REACTION: Record<Exclude<MedalCategory, "PESERTA_AKTIF">, Reaction> = { GOLD: "nilaiAplus", SILVER: "nilaiA", BRONZE: "nilaiBplus" };
 
 type MyCertificate = Awaited<ReturnType<typeof listMyCertificates>>[number];
 
@@ -50,6 +59,8 @@ export default async function HasilPage({ searchParams }: PageProps<"/hasil">) {
     );
   }
 
+  // Null untuk event Bobot Soal: tampilannya tetap seperti sebelumnya.
+  const irt = await getIrtEventResult(user.id, current.competitionId);
   const pembahasan = await pembahasanStatus(user.id, current.subjects.map((s) => s.competitionSubjectId));
 
   const subtitle = current.resultAnnounceAt
@@ -83,7 +94,9 @@ export default async function HasilPage({ searchParams }: PageProps<"/hasil">) {
         </nav>
       )}
 
-      <SubjectTabs
+      {irt && <IrtResult result={irt} />}
+
+      {irt?.eventType !== "TRY_OUT" && <SubjectTabs
         key={current.competitionId}
         tabs={current.subjects.map((s) => ({
           id: s.competitionSubjectId,
@@ -100,7 +113,7 @@ export default async function HasilPage({ searchParams }: PageProps<"/hasil">) {
             <NotPublished subject={s} event={current} />
           ),
         }))}
-      />
+      />}
     </>
   );
 }
@@ -118,9 +131,14 @@ function EmptyPanel({
 }) {
   return (
     <section className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-line-strong bg-surface px-6 py-12 text-center sm:px-7">
-      <span className="flex size-14 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue">
-        <Icon name={icon} size={26} />
-      </span>
+      {/* Ikon jam tetap untuk hasil yang belum diumumkan; kondisi kosong ditemani Aksa. */}
+      {icon === "info" ? (
+        <AksaEmote mood="ngantuk" sizes="220px" className="mt-10 w-[220px] max-w-full" />
+      ) : (
+        <span className="flex size-14 items-center justify-center rounded-2xl bg-brand-blue-soft text-brand-blue">
+          <Icon name={icon} size={26} />
+        </span>
+      )}
       <h2 className="text-lg font-bold">{title}</h2>
       <p className="max-w-[460px] text-sm leading-relaxed text-ink-muted">{body}</p>
       {action}
@@ -156,7 +174,7 @@ function PublishedResult({
   return (
     <>
       {me ? (
-        <div className="bg-hero-gradient relative flex flex-col gap-[18px] overflow-hidden rounded-3xl p-6 text-white sm:p-7">
+        <div className="bg-hero-gradient relative flex flex-col justify-between gap-[18px] overflow-hidden rounded-3xl p-6 text-white sm:min-h-[272px] sm:p-7">
           <span aria-hidden="true" className="absolute -top-16 -right-10 size-56 rounded-full bg-white/12" />
           <Badge tone="lime" className="relative self-start font-semibold">
             <ShinyText text={me.medalLabel} color="#252943" shineColor="#7C8BFF" speed={2.4} />
@@ -174,10 +192,14 @@ function PublishedResult({
               </dd>
             </div>
           </dl>
+          {me.medal !== "PESERTA_AKTIF" && <PaperConfetti colors={["#3A4EFB", "#33A4FA", "#E3FF3B", "#FFC94D", "#FFFFFF"]} count={140} finish="mixed" />}
           <p className="relative text-sm font-medium">
             {subject.subject} · {subject.level}
             {result.publishedAt ? ` · diumumkan ${dateLabel(result.publishedAt)}` : ""}
           </p>
+          {me.medal !== "PESERTA_AKTIF" && (
+            <AksaReaction mood={MEDAL_REACTION[me.medal]} className="relative w-36 self-center sm:absolute sm:right-6 sm:bottom-2 sm:w-40" />
+          )}
         </div>
       ) : (
         <EmptyPanel
@@ -186,6 +208,8 @@ function PublishedResult({
           body="Hasil mapel ini sudah diumumkan, tetapi tidak ada hasil ujian atas namamu. Bila menurutmu ini keliru, hubungi panitia."
         />
       )}
+
+      {me?.medal === "PESERTA_AKTIF" && <AksaSteps key={subject.subject} focus={subject.subject} />}
 
       <section className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
         <Leaderboard rows={rows} title={`Peringkat · ${subject.subject} ${subject.level}`} />

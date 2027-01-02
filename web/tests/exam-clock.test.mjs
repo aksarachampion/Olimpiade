@@ -24,7 +24,7 @@ test("sisa waktu tetap sesuai deadline server setelah jeda (mis. refresh)", () =
 test("hitung mundur sebelum mulai", () => {
   const offset = 0;
   const start = "2026-12-27T08:00:00.000Z";
-  assert.equal(secondsUntil(start, offset, Date.parse("2026-12-27T07:59:30.000Z")), 30);
+  assert.equal(secondsUntil(start, offset, Date.parse("2026-12-27T07:59:35.000Z")), 30);
   assert.equal(secondsUntil(start, offset, Date.parse("2026-12-27T08:00:01.000Z")), 0);
 });
 

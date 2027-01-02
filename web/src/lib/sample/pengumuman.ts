@@ -94,13 +94,13 @@ export const announcementsList: Announcement[] = [
     event: EVENT_DESEMBER,
     category: "Pembayaran",
     summary:
-      "Bayar pendaftaran VIP Rp30.000 cukup dengan scan QRIS dari aplikasi bank atau e-wallet apa pun. Status lunas terverifikasi otomatis.",
+      "Bayar pendaftaran VIP Rp35.000 cukup dengan scan QRIS dari aplikasi bank atau e-wallet apa pun. Status lunas terverifikasi otomatis.",
     body: [
       "Untuk memudahkan pendaftaran VIP, pembayaran kini mendukung QRIS. Kamu bisa membayar dengan aplikasi mobile banking atau e-wallet yang mendukung QRIS.",
       "Kode QRIS berlaku 24 jam sejak tagihan dibuat. Jika kedaluwarsa, buat tagihan baru dari halaman pendaftaran. Setelah pembayaran berhasil, status pendaftaran berubah menjadi Aktif dan invoice bisa diunduh.",
     ],
     points: [
-      "Biaya VIP: Rp30.000 per peserta",
+      "Biaya VIP: Rp35.000 per peserta",
       "QRIS berlaku 24 jam",
       "Verifikasi otomatis, tanpa unggah bukti transfer",
     ],

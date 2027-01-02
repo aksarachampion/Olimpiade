@@ -25,6 +25,7 @@ import {
 import { findEventConsentAt } from "./policy-consent";
 import { recordReferral, validateCodeForRegistration } from "@/server/modules/affiliate/service";
 import { calculateReferralVipPrice } from "@/lib/affiliate-pricing";
+import { TRYOUT_LEVEL_CODE, TRYOUT_TARGET_COUNT } from "@/lib/tryout";
 
 const MAX_EVIDENCE_SIZE = 4 * 1024 * 1024;
 const ALLOWED_EVIDENCE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -90,6 +91,11 @@ export const registerSchema = z.object({
   agreeTerms: z.literal(true, { error: "Setujui syarat & ketentuan" }),
   requirements: z.array(requirementInput).default([]),
   referralCode: z.string().trim().min(5).max(32).optional(),
+  /** Try Out: empat kampus & jurusan impian, urut prioritas. */
+  tryoutTargets: z
+    .array(z.object({ university: z.string().trim().min(2, "Isi nama universitas/kampus").max(150), major: z.string().trim().min(2, "Isi nama jurusan").max(150) }))
+    .max(TRYOUT_TARGET_COUNT)
+    .optional(),
 });
 
 export async function register(actor: Actor, raw: unknown, policyReadSessionId?: string, consentCompetitionId?: string) {
@@ -97,7 +103,7 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
   // Tanda terima di cookie hanya dipakai bila terikat ke event ini; bila tidak, persetujuan permanen
   // sebelumnya (user + event + versi dokumen) tetap diterima di dalam transaksi.
   const receiptId = policyReadSessionId && consentMatchesEvent(consentCompetitionId, input.competitionId) ? policyReadSessionId : null;
-  const subjectIds = [...new Set(input.competitionSubjectIds)];
+  let subjectIds = [...new Set(input.competitionSubjectIds)];
   const requestedVip = input.registrationType === "VIP";
 
   if (!requestedVip && input.referralCode) throw new AppError("VALIDATION", "Kode Sobat Aksara hanya berlaku untuk pendaftaran VIP.");
@@ -145,6 +151,18 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
     if (!isRegistrationOpen(c)) throw new AppError("WINDOW_CLOSED", "Pendaftaran event ini sedang tidak dibuka.");
 
     const isVip = input.registrationType === "VIP";
+    const isTryout = c.eventType === "TRY_OUT";
+    if (isTryout) {
+      const level = await tx.educationLevel.findUnique({ where: { id: profile!.educationLevelId! }, select: { code: true } });
+      if (level?.code !== TRYOUT_LEVEL_CODE) throw new AppError("VALIDATION", "Try Out hanya untuk peserta jenjang SMA/sederajat.");
+      if (input.tryoutTargets?.length !== TRYOUT_TARGET_COUNT) throw new AppError("VALIDATION", `Isi ${TRYOUT_TARGET_COUNT} kampus dan jurusan impian.`);
+      // Peserta Try Out selalu mengikuti seluruh subtes.
+      subjectIds = c.subjects.map((s) => s.id);
+    }
+    // Event IRT: benefit VIP hanya untuk yang mendaftar sebelum event dimulai.
+    if (isVip && c.scoringMethod === "IRT_2PL" && c.eventStartAt && now >= c.eventStartAt) {
+      throw new AppError("WINDOW_CLOSED", "Pendaftaran VIP ditutup saat event dimulai.");
+    }
     if (isVip && !c.vipRegistrationEnabled) throw invalidState("Jalur VIP tidak tersedia untuk event ini.");
     if (!isVip && !c.freeRegistrationEnabled) throw invalidState("Jalur Gratis tidak tersedia untuk event ini.");
     if (!isVip && !isCurrentFreeEvidenceConfiguration(c.freeRequirements)) {
@@ -203,7 +221,7 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
       ? calculateReferralVipPrice(c.vipPrice, originalVipAmount > c.vipPrice ? originalVipAmount - c.vipPrice : BigInt(0), referralCode.program.referralDiscount)
       : null;
     const referralDiscount = discountedVipPrice?.discountAmount ?? BigInt(0);
-    const finalPrice = isVip ? discountedVipPrice?.finalAmount ?? originalVipAmount : BigInt(freeTotal(subjectIds.length, 5, Number(c.vipExtraSubjectPrice)));
+    const finalPrice = isVip ? discountedVipPrice?.finalAmount ?? originalVipAmount : isTryout ? BigInt(0) : BigInt(freeTotal(subjectIds.length, 5, Number(c.vipExtraSubjectPrice)));
 
     const data = {
       registrationType: input.registrationType,
@@ -211,8 +229,9 @@ export async function register(actor: Actor, raw: unknown, policyReadSessionId?:
       educationLevelId: profile!.educationLevelId!,
       schoolNameSnapshot: profile!.schoolName,
       fullNameSnapshot: profile!.fullName,
-      // VIP: harga dasar + mapel tambahan (mis. Rp30.000 termasuk 5 mapel, +Rp10.000/mapel).
+      // VIP: harga dasar + mapel tambahan (mis. Rp35.000 termasuk 5 mapel, +Rp10.000/mapel).
       priceAmount: finalPrice,
+      ...(isTryout ? { tryoutTargets: input.tryoutTargets } : {}),
       submittedAt: now,
       activatedAt: null,
       subjectsLockedAt: null,
@@ -299,7 +318,7 @@ type PricedCompetition = { vipPrice: bigint; vipIncludedSubjects: number; vipExt
 
 /**
  * Aturan harga sebuah event dalam bentuk yang dipakai `@/lib/pricing`.
- * VIP : Rp30.000 termasuk 5 mapel, +Rp10.000/mapel tambahan.
+ * VIP : Rp35.000 termasuk 5 mapel, +Rp10.000/mapel tambahan.
  * FREE: Rp0 termasuk lima mapel pertama, +Rp10.000/mapel tambahan.
  */
 export function pricingOf(c: PricedCompetition, type: "VIP" | "FREE" = "VIP"): VipPricing {
@@ -330,7 +349,7 @@ export async function activateRegistration(tx: Tx, registrationId: string, now =
 
   const registration = await tx.registration.findUniqueOrThrow({
     where: { id: registrationId },
-    select: { id: true, userId: true, competitionId: true, registrationType: true, competition: { select: { vipMaterialFileKey: true } } },
+    select: { id: true, userId: true, competitionId: true, registrationType: true, competition: { select: { vipMaterialFileKey: true, eventType: true } } },
   });
   if (registration.registrationType === "VIP") {
     await awardPoints(tx, {
@@ -379,7 +398,7 @@ export async function activateRegistration(tx: Tx, registrationId: string, now =
   }
 
   // Sub-event kisi-kisi (VIP & Gratis): pendaftar aktif terawal dapat jatah selama kuota ada.
-  await grantKisiSlots(tx, registration.competitionId);
+  if (registration.competition.eventType !== "TRY_OUT") await grantKisiSlots(tx, registration.competitionId);
   return true;
 }
 

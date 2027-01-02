@@ -16,6 +16,9 @@ const schema = z.object({
   vipPrice: z.coerce.bigint().min(BigInt(0)),
   maxSubjectsFree: z.number().int().min(5).max(20),
   maxSubjectsVip: z.number().int().min(1).max(20),
+  eventType: z.enum(["REGULER", "TRY_OUT"]).optional(),
+  scoringMethod: z.enum(["WEIGHTED", "IRT_2PL"]).optional(),
+  tryoutPackageId: z.string().uuid().nullish(),
 });
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {

@@ -3,8 +3,8 @@
  *
  *   total = harga dasar + max(0, jumlah mapel − mapel termasuk) × harga per mapel tambahan
  *
- * Contoh default: dasar Rp30.000 (termasuk 5 mapel), tambahan Rp10.000/mapel
- *   1–5 mapel → 30.000 · 6 mapel → 40.000 · 10 mapel → 80.000
+ * Contoh default: dasar Rp35.000 (termasuk 5 mapel), tambahan Rp10.000/mapel
+ *   1–5 mapel → 35.000 · 6 mapel → 40.000 · 10 mapel → 80.000
  */
 export type VipPricing = {
   vipPrice: number;

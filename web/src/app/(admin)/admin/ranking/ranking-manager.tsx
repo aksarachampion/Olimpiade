@@ -420,7 +420,7 @@ export function RankingManager() {
                           </td>
                           <td className="tabular px-3 py-2.5 text-right">
                             <span className="font-semibold">{r.totalPoints}</span>
-                            <span className="text-xs text-ink-muted"> / {r.maxPoints}</span>
+                            {r.maxPoints > 0 && <span className="text-xs text-ink-muted"> / {r.maxPoints}</span>}
                           </td>
                           <td className="tabular px-3 py-2.5 text-right text-xs">{fmtDuration(r.durationMs)}</td>
                           <td className="px-3 py-2.5">

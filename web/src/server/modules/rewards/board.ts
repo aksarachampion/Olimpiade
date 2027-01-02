@@ -56,7 +56,7 @@ const MAX_CONTENDERS = 10;
 
 export async function getRewardCards(competitionId: string, subjectId: string, currentUserId?: string): Promise<RewardCardData[]> {
   const subjects = await db.competitionSubject.findMany({
-    where: { competitionId, competition: excludeDemoCompetitions },
+    where: { competitionId, competition: excludeDemoCompetitions, subject: { tryoutSubtest: null } },
     select: { id: true, subjectId: true, subject: { select: { name: true, educationLevel: { select: { id: true, code: true, name: true } } } } },
   });
   const current = subjects.find((s) => s.subjectId === subjectId);

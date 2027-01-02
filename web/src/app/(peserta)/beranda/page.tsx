@@ -1,3 +1,4 @@
+import { Mascot } from "@/components/brand/mascot";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { WibClock } from "@/components/layout/wib-clock";
@@ -17,7 +18,9 @@ import CountUp from "@/components/reactbits/CountUp";
 import { JourneyPanel, type JourneyData } from "@/components/peserta/journey-panel";
 import { LiquidAsciiTrophy } from "@/components/motion/liquid-ascii-trophy";
 import { getSetting } from "@/server/lib/settings";
+import { listMyExams } from "@/server/modules/exams/service";
 import { getProfile } from "@/server/modules/profile/service";
+import { AksaBanner } from "./aksa-banner";
 import { getBalance } from "@/server/modules/loyalty/service";
 import { listMyCertificates } from "@/server/modules/certificates/service";
 import { listAnnouncementsForUser } from "@/server/modules/announcements/service";
@@ -45,6 +48,7 @@ export default async function BerandaPage() {
     listAnnouncementsForUser(actor.id),
     getSetting("exam.open_before_minutes"),
   ]);
+  const myExams = registration ? (await listMyExams(actor.id)).filter((e) => e.competitionSubject.competitionId === registration.competitionId) : [];
   const issuedCertificates = certificates.filter((c) => c.status === "ISSUED").length;
   const levelName = registration?.educationLevel.name ?? profile?.educationLevel?.name ?? null;
 
@@ -87,6 +91,8 @@ export default async function BerandaPage() {
       >
         <WibClock />
       </PageHeader>
+
+      <AksaBanner registration={registration} exams={myExams} />
 
       {/* Status bar Terdaftar → Ujian → Selesai + hero hitung mundur (berjalan tiap detik). */}
       <JourneyPanel data={journeyView} aside={<RegistrationStatus registration={registration} levelName={levelName} />} />
@@ -214,6 +220,12 @@ export default async function BerandaPage() {
                 ) : undefined
               }
             />
+            {announcements.length > 0 && (
+              <div className="flex items-end gap-3">
+                <Mascot pose="toa" sizes="96px" className="w-20 flex-none" />
+                <p className="mb-3 rounded-2xl rounded-bl-none bg-brand-blue-soft px-3 py-2 text-[13px] font-bold">Ada kabar dari panitia, cek yuk!</p>
+              </div>
+            )}
             {announcements.length === 0 ? (
               <p className="text-sm text-ink-muted">Belum ada pengumuman untukmu.</p>
             ) : (
@@ -242,9 +254,12 @@ export default async function BerandaPage() {
           {/* Ajakan upgrade hanya untuk peserta jalur gratis. */}
           {registration?.registrationType === "FREE" && (
             <Card className="flex flex-col gap-3 sm:col-span-2 xl:col-span-1">
-              <Badge tone="lime" className="self-start">
-                VIP
-              </Badge>
+              <div className="flex items-start justify-between gap-3">
+                <Badge tone="lime">
+                  VIP
+                </Badge>
+                <Mascot pose="vip" alt="Aksa memegang tiket VIP" sizes="150px" float className="-mt-2 w-[130px] sm:w-[150px]" />
+              </div>
               <h2 className="text-lg font-semibold tracking-tight">
                 Aktif instan dengan VIP
               </h2>

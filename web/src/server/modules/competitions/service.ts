@@ -8,6 +8,8 @@ import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { slugify } from "@/server/lib/codes";
 import { isCurrentFreeEvidenceConfiguration } from "@/server/modules/registrations/policies";
 import { isHttpGroupLink } from "@/lib/competition-policies";
+import { TRYOUT_SUBTESTS } from "@/lib/tryout";
+import { materializeTryout } from "@/server/modules/tryout/packages";
 
 /** UI-ADM-05 Event & jadwal ujian per mapel. */
 
@@ -42,6 +44,9 @@ export const competitionSchema = z
     termsText: z.string().trim().max(20000).optional(),
     guidebookFileKey: z.string().optional(),
     paymentExpiryMinutes: z.number().int().min(5).max(1440).default(60),
+    eventType: z.enum(["REGULER", "TRY_OUT"]).optional(),
+    scoringMethod: z.enum(["WEIGHTED", "IRT_2PL"]).optional(),
+    tryoutPackageId: z.string().uuid().nullish(),
   })
   .refine((v) => v.registrationCloseAt > v.registrationOpenAt, {
     path: ["registrationCloseAt"],
@@ -117,10 +122,45 @@ export async function saveCompetition(actor: Actor, raw: unknown, id?: string, a
       const paid = await tx.registration.count({ where: { competitionId: id, registrationType: "VIP", status: { not: "DRAFT" } } });
       if (paid > 0) throw invalidState("Harga VIP tidak bisa diubah setelah ada pendaftar VIP.");
     }
+    // Tipe event & metode penilaian: Try Out selalu IRT; tidak bisa diganti setelah terbit atau ada pendaftar.
+    const eventType = data.eventType ?? before?.eventType ?? "REGULER";
+    const isTryout = eventType === "TRY_OUT";
+    const scoringMethod = isTryout ? "IRT_2PL" : data.scoringMethod ?? before?.scoringMethod ?? "WEIGHTED";
+    const tryoutPackageId = isTryout ? (data.tryoutPackageId === undefined ? before?.tryoutPackageId ?? null : data.tryoutPackageId) : null;
+    if (before) {
+      const changed = before.eventType !== eventType || before.scoringMethod !== scoringMethod || before.tryoutPackageId !== tryoutPackageId;
+      if (changed) {
+        const registered = await tx.registration.count({ where: { competitionId: before.id } });
+        if (before.status !== "DRAFT" || registered > 0) throw invalidState("Tipe event, sistem penilaian, dan paket soal hanya bisa diubah saat event masih Draf dan belum ada pendaftar.");
+        if (before.eventType !== eventType) {
+          const subjects = await tx.competitionSubject.findMany({ where: { competitionId: before.id }, select: { id: true } });
+          if (eventType === "TRY_OUT" && subjects.length) throw invalidState("Hapus dulu jadwal mapel event ini sebelum mengubahnya menjadi Try Out.");
+          // Jadwal Try Out dibuat otomatis dari paket, jadi aman dibuang saat kembali ke Reguler.
+          if (before.eventType === "TRY_OUT") {
+            await tx.competitionSubjectQuestion.deleteMany({ where: { competitionSubjectId: { in: subjects.map((s) => s.id) } } });
+            await tx.competitionSubject.deleteMany({ where: { competitionId: before.id } });
+          }
+        }
+      }
+    }
+    const values = {
+      ...data,
+      eventType,
+      scoringMethod,
+      tryoutPackageId,
+      ...(isTryout ? { vipIncludedSubjects: TRYOUT_SUBTESTS.length, maxSubjectsFree: TRYOUT_SUBTESTS.length, maxSubjectsVip: TRYOUT_SUBTESTS.length } : {}),
+    } as const;
     const row = id
-      ? await tx.competition.update({ where: { id }, data: { ...data, slug, updatedById: actor.id } })
-      : await tx.competition.create({ data: { ...data, slug, createdById: actor.id, updatedById: actor.id } });
+      ? await tx.competition.update({ where: { id }, data: { ...values, slug, updatedById: actor.id } })
+      : await tx.competition.create({ data: { ...values, slug, createdById: actor.id, updatedById: actor.id } });
     if (afterSave) await afterSave(tx, row.id);
+    if (isTryout && row.status === "DRAFT") await materializeTryout(tx, row.id);
+    else if (isTryout && row.eventStartAt && row.eventEndAt) {
+      await tx.competitionSubject.updateMany({
+        where: { competitionId: row.id },
+        data: { windowStartAt: row.eventStartAt, startCloseAt: new Date(row.eventEndAt.getTime() - 60_000), windowEndAt: row.eventEndAt },
+      });
+    }
     await writeAudit(tx, { actor, action: id ? "COMPETITION.UPDATE" : "COMPETITION.CREATE", entityType: "competitions", entityId: row.id, before, after: row });
     return row;
   });
@@ -143,7 +183,13 @@ export async function changeCompetitionStatus(actor: Actor, id: string, next: Co
     if (!TRANSITIONS[c.status].includes(next)) {
       throw invalidState(`Status event tidak bisa diubah dari ${c.status} ke ${next}.`);
     }
-    if (next === "PUBLISHED" && c._count.subjects === 0) {
+    if (next === "PUBLISHED" && c.eventType === "TRY_OUT" && c.status === "DRAFT") {
+      // Snapshot soal diambil ulang tepat sebelum terbit.
+      await materializeTryout(tx, id);
+      if ((await tx.competitionSubject.count({ where: { competitionId: id } })) !== TRYOUT_SUBTESTS.length) {
+        throw new AppError("VALIDATION", "Pilih paket soal Try Out dan lengkapi waktu pelaksanaan sebelum menerbitkan.");
+      }
+    } else if (next === "PUBLISHED" && c._count.subjects === 0) {
       throw new AppError("VALIDATION", "Event harus punya minimal satu mata pelajaran sebelum diterbitkan.");
     }
     if (next === "PUBLISHED" && c.freeRegistrationEnabled && !isCurrentFreeEvidenceConfiguration(c.freeRequirements)) {
@@ -220,6 +266,12 @@ export async function deleteCompetition(actor: Actor, id: string) {
 export async function saveCompetitionSubject(actor: Actor, competitionId: string, raw: unknown) {
   const data = competitionSubjectSchema.parse(raw);
   return db.$transaction(async (tx) => {
+    const [event, subject] = await Promise.all([
+      tx.competition.findUnique({ where: { id: competitionId }, select: { eventType: true } }),
+      tx.subject.findUnique({ where: { id: data.subjectId }, select: { tryoutSubtest: true } }),
+    ]);
+    if (event?.eventType === "TRY_OUT") throw invalidState("Jadwal subtes Try Out dibuat otomatis dari paket soal.");
+    if (subject && subject.tryoutSubtest !== null) throw new AppError("VALIDATION", "Mapel subtes Try Out hanya untuk event Try Out.");
     const existing = await tx.competitionSubject.findUnique({
       where: { competitionId_subjectId: { competitionId, subjectId: data.subjectId } },
     });

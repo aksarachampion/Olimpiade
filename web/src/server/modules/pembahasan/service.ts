@@ -7,6 +7,8 @@ import { randomCode } from "@/server/lib/codes";
 import { AppError, invalidState, notFound } from "@/server/lib/errors";
 import { mediaKeysOf } from "@/lib/question-media";
 import { questionMediaKeys } from "@/server/modules/questions/media";
+import { hasEvaluationAccess } from "@/server/modules/irt/results";
+import { latestViableRun } from "@/server/modules/irt/service";
 
 /**
  * Pembahasan soal per mata pelajaran (halaman Hasil peserta).
@@ -31,16 +33,19 @@ export async function pembahasanStatus(userId: string, competitionSubjectIds: st
       select: {
         competitionSubjectId: true,
         examSession: { select: { status: true } },
-        registration: { select: { registrationType: true, pembahasanUnlocks: { where: { competitionSubjectId: { in: competitionSubjectIds } }, select: { competitionSubjectId: true } } } },
+        registration: { select: { registrationType: true, competitionId: true, pembahasanUnlocks: { where: { competitionSubjectId: { in: competitionSubjectIds } }, select: { competitionSubjectId: true } } } },
       },
     }),
     db.rankingRun.findMany({ where: { competitionSubjectId: { in: competitionSubjectIds }, status: "PUBLISHED" }, select: { competitionSubjectId: true } }),
   ]);
   const publishedIds = new Set(published.map((p) => p.competitionSubjectId));
+  const purchased = new Set(
+    (await db.eventEvaluationAccess.findMany({ where: { userId }, select: { competitionId: true } })).map((a) => a.competitionId),
+  );
   for (const r of rows) {
     const type = r.registration.registrationType;
     const unlocked = r.registration.pembahasanUnlocks.some((u) => u.competitionSubjectId === r.competitionSubjectId);
-    const via = type === "VIP" ? "VIP" : unlocked ? "KEY" : null;
+    const via = type === "VIP" ? "VIP" : unlocked || purchased.has(r.registration.competitionId) ? "KEY" : null;
     const state: PembahasanState = !publishedIds.has(r.competitionSubjectId)
       ? "NOT_PUBLISHED"
       : !r.examSession || r.examSession.status === "IN_PROGRESS" || r.examSession.status === "VOID"
@@ -56,21 +61,35 @@ async function requireAccess(userId: string, competitionSubjectId: string) {
   const rs = await db.registrationSubject.findFirst({
     where: { competitionSubjectId, registration: { userId, status: "ACTIVE" } },
     select: {
-      examSession: { select: { id: true, status: true } },
-      registration: { select: { id: true, registrationType: true, pembahasanUnlocks: { where: { competitionSubjectId }, select: { id: true } } } },
+      examSession: { select: { id: true, status: true, questionOrder: true } },
+      registration: { select: { id: true, registrationType: true, competitionId: true, competition: { select: { eventType: true } }, pembahasanUnlocks: { where: { competitionSubjectId }, select: { id: true } } } },
     },
   });
   if (!rs) throw notFound("Pembahasan");
-  const published = await db.rankingRun.findFirst({ where: { competitionSubjectId, status: "PUBLISHED" }, select: { id: true } });
+  // Try Out diumumkan lewat peringkat gabungan event, bukan ranking per mapel.
+  const published = rs.registration.competition.eventType === "TRY_OUT"
+    ? await db.tryoutRankingRun.findFirst({ where: { competitionId: rs.registration.competitionId, status: "PUBLISHED" }, select: { id: true } })
+    : await db.rankingRun.findFirst({ where: { competitionSubjectId, status: "PUBLISHED" }, select: { id: true } });
   if (!published) throw invalidState("Pembahasan dibuka setelah hasil mapel ini diumumkan.");
-  const open = rs.registration.registrationType === "VIP" || rs.registration.pembahasanUnlocks.length > 0;
+  const open = rs.registration.registrationType === "VIP" || rs.registration.pembahasanUnlocks.length > 0
+    || Boolean(await db.eventEvaluationAccess.findUnique({ where: { userId_competitionId: { userId, competitionId: rs.registration.competitionId } }, select: { id: true } }));
   if (!open) throw new AppError("FORBIDDEN", "Pembahasan untuk peserta Gratis dibuka dengan kunci pembahasan.");
   return { sessionId: rs.examSession?.id ?? null, via: rs.registration.registrationType === "VIP" ? ("VIP" as const) : ("KEY" as const) };
+}
+
+/** Persen peserta yang menjawab benar per soal: event IRT, hanya VIP atau pemilik akses evaluasi. */
+async function correctRates(userId: string, competitionSubjectId: string) {
+  const cs = await db.competitionSubject.findUnique({ where: { id: competitionSubjectId }, select: { competitionId: true, competition: { select: { scoringMethod: true } } } });
+  if (cs?.competition.scoringMethod !== "IRT_2PL" || !(await hasEvaluationAccess(userId, cs.competitionId))) return new Map<number, number>();
+  const run = await latestViableRun(competitionSubjectId);
+  const items = run ? await db.irtItemParameter.findMany({ where: { runId: run.id, responses: { gt: 0 } }, select: { questionNumber: true, correct: true, responses: true } }) : [];
+  return new Map(items.map((i) => [i.questionNumber, Math.round((i.correct / i.responses) * 100)]));
 }
 
 /** Isi pembahasan: soal sesuai urutan paket, kunci jawaban, jawaban peserta, dan penjelasan. */
 export async function getPembahasan(userId: string, competitionSubjectId: string) {
   const access = await requireAccess(userId, competitionSubjectId);
+  const rates = await correctRates(userId, competitionSubjectId);
   const [cs, entries, answers] = await Promise.all([
     db.competitionSubject.findUnique({
       where: { id: competitionSubjectId },
@@ -104,6 +123,7 @@ export async function getPembahasan(userId: string, competitionSubjectId: string
     const correct = e.question.options.find((o) => o.isCorrect) ?? null;
     return {
       number: e.questionNumber,
+      correctRate: rates.get(e.questionNumber) ?? null,
       text: e.question.content,
       images: mediaKeysOf(e.question.mediaFileKeys).map(media),
       annulled: e.question.isAnnulled,

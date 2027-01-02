@@ -157,3 +157,65 @@ input.bg-transparent:-webkit-autofill:focus {
     animation: none;
   }
 }
+
+/* Maskot Aksa: melayang pelan (hanya transform, ringan). */
+@keyframes aksa-float {
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.aksa-float {
+  animation: aksa-float 5s ease-in-out infinite;
+}
+
+@keyframes aksa-puzzled {
+  0%, 100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes aksa-mark {
+  0%, 100% {
+    transform: rotate(var(--tilt)) scale(1);
+  }
+  50% {
+    transform: translateY(-10px) rotate(calc(var(--tilt) * -1)) scale(1.15);
+  }
+}
+
+@keyframes aksa-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.8);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.04);
+  }
+}
+
+/* Muncul sekali, lalu mengambang pelan. */
+.aksa-hidup {
+  animation: aksa-pop 0.7s ease-out both, aksa-float 5s ease-in-out 0.7s infinite;
+}
+
+.aksa-puzzled {
+  animation: aksa-puzzled 4s ease-in-out infinite;
+}
+
+.aksa-mark {
+  animation: aksa-mark 2.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aksa-float,
+  .aksa-hidup,
+  .aksa-puzzled,
+  .aksa-mark {
+    animation: none;
+  }
+}

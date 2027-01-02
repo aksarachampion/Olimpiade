@@ -4,7 +4,7 @@
 // Pemakaian: npm run db:seed:master
 //
 // Angka-angka di sini mengikuti nilai kerja dokumen (PROVISIONAL):
-// VIP Rp30.000 (DEC-02), 30 soal (DEC-03), komposisi 9/8/7/6 bobot 2/3/4/5 (total 100 poin),
+// VIP Rp35.000 (DEC-02), 30 soal (DEC-03), komposisi 9/8/7/6 bobot 2/3/4/5 (total 100 poin),
 // durasi 120 menit (DEC-05). Ubah lewat panel admin setelah client memutuskan.
 import { randomBytes } from "node:crypto";
 import pg from "pg";

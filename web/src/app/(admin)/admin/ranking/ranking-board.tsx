@@ -138,7 +138,7 @@ export function RankingBoard({ subjects }: { subjects: BoardSubject[] }) {
                             <span className="truncate text-xs text-ink-muted">{r.school}</span>
                           </button>
                           <span className="tabular hidden text-right text-sm sm:block">
-                            <b>{r.totalPoints}</b><span className="text-xs text-ink-muted"> / {r.maxPoints}</span>
+                            <b>{r.totalPoints}</b>{r.maxPoints > 0 && <span className="text-xs text-ink-muted"> / {r.maxPoints}</span>}
                             <span className="block text-[11px] text-ink-muted">{fmtDuration(r.durationMs)}</span>
                           </span>
                           <span className="flex-none"><MedalBadge medal={r.medal} label={r.medalLabel} /></span>

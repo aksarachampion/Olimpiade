@@ -173,6 +173,17 @@ enum ExpiredPaymentCaseStatus {
 enum PaymentPurpose {
   REGISTRATION
   SUBJECT_ADDON
+  EVALUATION_ACCESS
+}
+
+enum EventType {
+  REGULER
+  TRY_OUT
+}
+
+enum ScoringMethod {
+  WEIGHTED
+  IRT_2PL
 }
 
 enum PaymentVerificationMethod {
@@ -520,6 +531,8 @@ model Subject {
   description      String?
   sortOrder        Int            @default(0) @map("sort_order")
   isActive         Boolean        @default(true) @map("is_active")
+  /// Terisi (1–7) bila mapel ini adalah subtes Try Out; tidak ditawarkan untuk event Reguler.
+  tryoutSubtest    Int?           @map("tryout_subtest")
   createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -567,6 +580,11 @@ model Competition {
   vipMaterialFileKey      String?              @map("vip_material_file_key")
   termsText               String?              @map("terms_text")
   paymentExpiryMinutes    Int                  @default(60) @map("payment_expiry_minutes")
+  eventType               EventType            @default(REGULER) @map("event_type")
+  scoringMethod           ScoringMethod        @default(WEIGHTED) @map("scoring_method")
+  /// Paket soal Try Out yang dipakai; kosong untuk event Reguler.
+  tryoutPackageId         String?              @map("tryout_package_id") @db.Uuid
+  tryoutPackage           TryoutPackage?       @relation(fields: [tryoutPackageId], references: [id], onDelete: Restrict)
   createdById             String?              @map("created_by") @db.Uuid
   createdBy               User?                @relation("CompetitionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   updatedById             String?              @map("updated_by") @db.Uuid
@@ -586,6 +604,8 @@ model Competition {
   leaderboardPrizes    LeaderboardPrize[]
   rewardWinners        RewardWinner[]
   affiliateProgram     AffiliateProgram?
+  tryoutRankingRuns    TryoutRankingRun[]
+  evaluationAccesses   EventEvaluationAccess[]
 
   @@index([status])
   @@map("competitions")
@@ -602,6 +622,8 @@ model CompetitionSubject {
   startCloseAt    DateTime                 @map("start_close_at") @db.Timestamptz
   windowEndAt     DateTime                 @map("window_end_at") @db.Timestamptz
   durationMinutes Int                      @default(120) @map("duration_minutes")
+  /// Durasi dalam detik bila tidak bulat per menit (subtes Try Out 42,5 menit). Kosong = pakai durationMinutes.
+  durationSeconds Int?                     @map("duration_seconds")
   questionCount   Int                      @default(30) @map("question_count")
   packageStatus   PackageStatus            @default(DRAFT) @map("package_status")
   status          CompetitionSubjectStatus @default(SCHEDULED)
@@ -620,6 +642,7 @@ model CompetitionSubject {
   rankingRuns          RankingRun[]
   certificates         Certificate[]
   rewardWinnerSubjects RewardWinnerSubject[]
+  irtRuns              IrtCalibrationRun[]
 
   @@unique([competitionId, subjectId])
   @@map("competition_subjects")
@@ -671,6 +694,8 @@ model Registration {
   reviewedById       String?            @map("reviewed_by") @db.Uuid
   reviewedBy         User?              @relation("RegistrationReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
   reviewNote         String?            @map("review_note")
+  /// Try Out: empat kampus & jurusan impian, urut prioritas: [{ university, major }].
+  tryoutTargets      Json?              @map("tryout_targets")
   /// Terisi bila termasuk N pendaftar pertama yang berhak kisi-kisi gratis.
   kisiGrantedAt      DateTime?          @map("kisi_granted_at") @db.Timestamptz
   createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz
@@ -683,6 +708,7 @@ model Registration {
   payments        Payment[]
   vipEarlyBenefit VipEarlyBenefit?
   affiliateReferral AffiliateReferral?
+  tryoutResults TryoutRankingResult[]
 
   @@unique([userId, competitionId])
   @@index([competitionId, status, registrationType])
@@ -821,6 +847,7 @@ model Payment {
   statusHistory PaymentStatusHistory[]
   addedSubjects RegistrationSubject[]
   expiryCase    PaymentExpiryCase?
+  evaluationAccess EventEvaluationAccess?
 
   @@index([registrationId])
   @@index([createdAt])
@@ -1160,6 +1187,7 @@ model Question {
 
   options        QuestionOption[]
   packageEntries CompetitionSubjectQuestion[]
+  tryoutEntries  TryoutPackageQuestion[]
   answers        ExamAnswer[]
 
   @@index([subjectId, difficulty, status])
@@ -1243,6 +1271,10 @@ model ExamSession {
   violationCount        Int                 @default(0) @map("violation_count")
   clientMeta            Json?               @map("client_meta")
   rowVersion            Int                 @default(1) @map("row_version")
+  /// Urutan tampil (question_number) yang diacak untuk peserta ini; kosong = urutan paket.
+  questionOrder         Int[]               @default([]) @map("question_order")
+  /// Nomor soal yang pernah ditampilkan (event IRT): membedakan "tidak ditampilkan" dari "tidak dijawab".
+  shownNumbers          Int[]               @default([]) @map("shown_numbers")
   createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -1251,6 +1283,7 @@ model ExamSession {
   results  ExamResult[]
   rankings RankingResult[]
   feedback ExamFeedback?
+  abilities IrtAbilityEstimate[]
 
   @@index([userId, status])
   @@index([competitionSubjectId, status])
@@ -1324,6 +1357,8 @@ model ExamResult {
   durationMs     BigInt      @map("duration_ms")
   scoredAt       DateTime    @default(now()) @map("scored_at") @db.Timestamptz
   scoredByJob    String?     @map("scored_by_job")
+  /// Skor tampilan IRT tanpa pembulatan (500 + 100·θ); kosong untuk Bobot Soal.
+  irtScore       Float?      @map("irt_score")
 
   rankings RankingResult[]
 
@@ -1371,6 +1406,8 @@ model RankingResult {
   examResult    ExamResult  @relation(fields: [examResultId], references: [id], onDelete: Restrict)
   rank          Int
   totalPoints   Int         @map("total_points")
+  /// Skor IRT tanpa pembulatan; kosong untuk Bobot Soal.
+  score         Float?
   durationMs    BigInt      @map("duration_ms")
   isTied        Boolean     @default(false) @map("is_tied")
   awardCategory String?     @map("award_category")
@@ -1743,4 +1780,149 @@ model PembahasanUnlock {
   @@unique([registrationId, competitionSubjectId])
   @@index([keyId])
   @@map("pembahasan_unlocks")
+}
+
+// ------------------------------------------------ TRY OUT & IRT 2PL --------
+
+/// Paket soal Try Out (Paket A, B, …) dari bank soal yang sama; dapat dipakai ulang di banyak event.
+model TryoutPackage {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  name        String   @unique
+  createdById String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  questions    TryoutPackageQuestion[]
+  competitions Competition[]
+
+  @@map("tryout_packages")
+}
+
+model TryoutPackageQuestion {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  packageId  String        @map("package_id") @db.Uuid
+  package    TryoutPackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  /// Urutan subtes 1–7 (tetap).
+  subtest    Int
+  number     Int
+  questionId String        @map("question_id") @db.Uuid
+  question   Question      @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([packageId, subtest, number])
+  @@unique([packageId, questionId])
+  @@map("tryout_package_questions")
+}
+
+/// Satu proses kalibrasi IRT per event-mapel (audit & reproduksi).
+model IrtCalibrationRun {
+  id                   String             @id @default(uuid(7)) @db.Uuid
+  competitionSubjectId String             @map("competition_subject_id") @db.Uuid
+  competitionSubject   CompetitionSubject @relation(fields: [competitionSubjectId], references: [id], onDelete: Restrict)
+  version              Int
+  viable               Boolean
+  algorithmVersion     String             @map("algorithm_version")
+  respondents          Int
+  iterations           Int
+  converged            Boolean
+  options              Json
+  reasons              String[]           @default([])
+  createdById          String             @map("created_by") @db.Uuid
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz
+
+  items     IrtItemParameter[]
+  abilities IrtAbilityEstimate[]
+
+  @@unique([competitionSubjectId, version])
+  @@map("irt_calibration_runs")
+}
+
+model IrtItemParameter {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  runId          String            @map("run_id") @db.Uuid
+  run            IrtCalibrationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  questionNumber Int               @map("question_number")
+  questionId     String            @map("question_id") @db.Uuid
+  a              Float?
+  b              Float?
+  seA            Float?            @map("se_a")
+  seB            Float?            @map("se_b")
+  responses      Int
+  correct        Int
+  status         String
+
+  @@unique([runId, questionNumber])
+  @@map("irt_item_parameters")
+}
+
+model IrtAbilityEstimate {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  runId         String            @map("run_id") @db.Uuid
+  run           IrtCalibrationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  examSessionId String            @map("exam_session_id") @db.Uuid
+  examSession   ExamSession       @relation(fields: [examSessionId], references: [id], onDelete: Restrict)
+  theta         Float
+  se            Float
+  score         Float
+  correct       Int
+  wrong         Int
+  blank         Int
+  presented     Int
+  answered      Int
+
+  @@unique([runId, examSessionId])
+  @@index([examSessionId])
+  @@map("irt_ability_estimates")
+}
+
+/// Peringkat event Try Out (rata-rata 7 subtes), terpisah dari ranking per mapel.
+model TryoutRankingRun {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  competitionId    String           @map("competition_id") @db.Uuid
+  competition      Competition      @relation(fields: [competitionId], references: [id], onDelete: Restrict)
+  version          Int
+  status           RankingRunStatus @default(DRAFT)
+  participantCount Int              @map("participant_count")
+  computedById     String           @map("computed_by") @db.Uuid
+  computedAt       DateTime         @default(now()) @map("computed_at") @db.Timestamptz
+  publishedById    String?          @map("published_by") @db.Uuid
+  publishedAt      DateTime?        @map("published_at") @db.Timestamptz
+  /// Run kalibrasi yang menjadi sumber skor, urut subtes.
+  sourceRunIds     String[]         @map("source_run_ids") @db.Uuid
+
+  results TryoutRankingResult[]
+
+  @@unique([competitionId, version])
+  @@map("tryout_ranking_runs")
+}
+
+model TryoutRankingResult {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  runId          String           @map("run_id") @db.Uuid
+  run            TryoutRankingRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  registrationId String           @map("registration_id") @db.Uuid
+  registration   Registration     @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+  userId         String           @map("user_id") @db.Uuid
+  rank           Int
+  isTied         Boolean          @default(false) @map("is_tied")
+  finalScore     Float            @map("final_score")
+  /// Skor 7 subtes sesuai urutan; 0 bila tidak dikerjakan.
+  subtestScores  Float[]          @map("subtest_scores")
+
+  @@unique([runId, registrationId])
+  @@index([runId, rank])
+  @@map("tryout_ranking_results")
+}
+
+/// Akses evaluasi & pembahasan pasca-event (peserta Gratis), dibeli lewat pembayaran yang ada.
+model EventEvaluationAccess {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  userId        String      @map("user_id") @db.Uuid
+  competitionId String      @map("competition_id") @db.Uuid
+  competition   Competition @relation(fields: [competitionId], references: [id], onDelete: Restrict)
+  paymentId     String      @unique @map("payment_id") @db.Uuid
+  payment       Payment     @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([userId, competitionId])
+  @@map("event_evaluation_access")
 }

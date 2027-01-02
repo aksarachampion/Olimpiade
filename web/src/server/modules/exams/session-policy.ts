@@ -49,7 +49,7 @@ export function planExtension(
  */
 export function planReset(
   s: { status: string },
-  cs: { status: string; startCloseAt: Date; windowEndAt: Date; durationMinutes: number; packageStatus: string },
+  cs: { status: string; startCloseAt: Date; windowEndAt: Date; durationMinutes: number; durationSeconds?: number | null; packageStatus: string },
   blockers: { rankingResults: number; certificates: number },
   now: Date,
 ): Plan<{ deadlineAt: Date }> {
@@ -60,7 +60,7 @@ export function planReset(
   if (blockers.certificates > 0) return { ok: false, message: "Sertifikat mapel ini sudah diterbitkan untuk peserta; reset tidak diizinkan." };
   if (cs.packageStatus !== "LOCKED") return { ok: false, message: "Paket soal tidak terkunci; reset tidak bisa dilakukan." };
   if (now > cs.startCloseAt) return { ok: false, message: "Batas waktu mulai ujian sudah lewat; gunakan perpanjangan waktu, bukan reset." };
-  const deadlineAt = new Date(Math.min(now.getTime() + cs.durationMinutes * 60_000, cs.windowEndAt.getTime()));
+  const deadlineAt = new Date(Math.min(now.getTime() + (cs.durationSeconds ?? cs.durationMinutes * 60) * 1000, cs.windowEndAt.getTime()));
   return { ok: true, value: { deadlineAt } };
 }
 

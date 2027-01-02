@@ -19,7 +19,7 @@ type Program = {
   feeTiers: AffiliateTier[];
   bonusTiers: AffiliateTier[];
   eligibleVip: boolean;
-  application: { status: string; submittedAt: string | Date; reviewNote: string | null; codeMode: "AUTO" | "CUSTOM"; requestedCode: string | null; codeReviewStatus: string; codeReviewNote: string | null } | null;
+  application: { status: string; submittedAt: string | Date; reviewNote: string | null } | null;
   affiliate: null | {
     id: string; status: string; joinedAt: string | Date; code: string | null; codeConfirmed: boolean; codeActive: boolean | null;
     referrals: Array<{ id: string; name: string; status: string; paymentStatus: string; createdAt: string | Date; discountAmount: string }>;
@@ -37,8 +37,6 @@ export function SobatAksaraDashboard({ programs }: { programs: Program[] }) {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [targets, setTargets] = useState<Record<string, number>>({});
-  const [codeModes, setCodeModes] = useState<Record<string, "AUTO" | "CUSTOM">>({});
-  const [codeDrafts, setCodeDrafts] = useState<Record<string, string>>({});
   const [copiedAffiliateId, setCopiedAffiliateId] = useState<string | null>(null);
 
   async function post(body: Record<string, string>) {
@@ -76,28 +74,28 @@ export function SobatAksaraDashboard({ programs }: { programs: Program[] }) {
       {programs.length === 0 && <Card className="flex flex-col gap-2"><b>Program affiliate belum dibuka</b><p className="text-sm text-ink-muted">Cek kembali saat panitia membuka Sobat Aksara untuk event berikutnya.</p><Link href="/event" className="mt-2 inline-flex min-h-11 w-fit items-center rounded-full bg-brand-blue px-5 font-bold text-white">Lihat event</Link></Card>}
       {programs.map((program) => {
         const target = targets[program.id] ?? 50;
-        const codeMode = codeModes[program.id] ?? "AUTO";
-        const codeDraft = codeDrafts[program.id] ?? "";
         const estimate = calculateAffiliateEarnings(target, program.feeTiers, program.bonusTiers);
         const affiliate = program.affiliate;
-        const confirmed = Boolean(program.isActive && affiliate?.code && affiliate.codeConfirmed && affiliate.codeActive);
+        // Riwayat, saldo, dan pencairan tampil untuk semua affiliate berkode; berbagi kode hanya saat kode benar-benar berlaku.
+        const joined = Boolean(affiliate?.code && affiliate.codeConfirmed);
+        const shareable = joined && program.isActive && affiliate?.status === "ACTIVE" && Boolean(affiliate.codeActive);
         const applicationPending = program.application?.status === "PENDING";
         const approvedWithoutCode = program.isActive && program.application?.status === "APPROVED" && !affiliate?.codeConfirmed;
         return (
           <Card key={program.id} className="flex flex-col gap-5 p-5 sm:p-7">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><p className="text-xs font-bold uppercase tracking-wide text-ink-muted">Event</p><h2 className="text-xl font-bold">{program.competition.name}</h2></div>
-              <Badge tone={confirmed ? "lime" : "blue"}>{confirmed ? "Affiliate aktif" : "Program Sobat Aksara"}</Badge>
+              <Badge tone={shareable ? "lime" : "blue"}>{shareable ? "Affiliate aktif" : "Program Sobat Aksara"}</Badge>
             </div>
             {!program.isActive && <p role="status" className="rounded-xl bg-canvas p-3 text-sm text-ink-muted">Program event ini sedang tidak menerima referral baru. Riwayat dan status pencairan tetap dapat dilihat.</p>}
-            {!program.eligibleVip && !applicationPending && !affiliate && (
+            {program.isActive && !program.eligibleVip && !applicationPending && !affiliate && (
               <div className="flex flex-col gap-3 rounded-2xl border border-brand-blue/20 bg-brand-blue-soft/50 p-5">
                 <h3 className="font-bold">Yuk, upgrade ke VIP dan jadi bagian dari Sobat Aksara!</h3>
                 <p className="text-sm leading-relaxed">Ajak teman-temanmu berkompetisi, kumpulkan referral, dan dapatkan bonus menarik di event ini.</p>
                 <Link href={`/event?eventId=${encodeURIComponent(program.competition.id)}&jenis=vip`} className="inline-flex min-h-11 w-fit items-center rounded-full bg-brand-blue px-5 font-bold text-white">Upgrade ke VIP</Link>
               </div>
             )}
-            {program.eligibleVip && (!program.application || program.application.status === "REJECTED") && !affiliate && (
+            {program.isActive && program.eligibleVip && (!program.application || program.application.status === "REJECTED") && !affiliate && (
               <>
                 <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
                   <section className="flex flex-col gap-3 rounded-2xl bg-canvas p-4">
@@ -122,27 +120,14 @@ export function SobatAksaraDashboard({ programs }: { programs: Program[] }) {
                   </div><p className="text-xs text-ink-muted">Simulasi memakai tier saat ini dan tidak menambah saldo affiliate.</p>
                 </section>
                 <div className="flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="max-w-2xl text-sm text-ink-muted">Kode diberikan setelah pengajuan disetujui admin. Kamu harus sudah memiliki pendaftaran VIP aktif pada event ini.</p>
-                  <div className="flex w-full flex-col gap-3 sm:max-w-sm">
-                    <label className="flex flex-col gap-1 text-sm font-semibold">Jenis kode
-                      <select value={codeMode} onChange={(event) => setCodeModes((current) => ({ ...current, [program.id]: event.target.value as "AUTO" | "CUSTOM" }))} className="h-11 rounded-xl border border-line bg-surface px-3">
-                        <option value="AUTO">Buat otomatis</option><option value="CUSTOM">Ajukan kode custom</option>
-                      </select>
-                    </label>
-                    {codeMode === "CUSTOM" && <label className="flex flex-col gap-1 text-sm font-semibold">Kode yang diajukan
-                      <input value={codeDraft} onChange={(event) => setCodeDrafts((current) => ({ ...current, [program.id]: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 32) }))} minLength={5} maxLength={32} placeholder="Contoh: AKSARA2027" className="h-11 rounded-xl border border-line px-3 font-mono uppercase" />
-                      <span className="text-xs font-normal text-ink-muted">5–32 huruf atau angka. Admin akan menyetujui atau menolak kode ini.</span>
-                    </label>}
-                    <Button variant="blue" disabled={busy === "apply" || (codeMode === "CUSTOM" && codeDraft.trim().length < 5)} onClick={() => void post({ action: "apply", competitionId: program.competition.id, codeMode, ...(codeMode === "CUSTOM" ? { requestedCode: codeDraft.trim() } : {}) })}>{busy === "apply" ? "Mengirim…" : "Daftar Sobat Aksara"}</Button>
-                  </div>
+                  <p className="max-w-2xl text-sm text-ink-muted">Kode referral dibuat otomatis (nama + event + tahun) setelah pengajuan disetujui admin. Kamu harus sudah memiliki pendaftaran VIP aktif pada event ini.</p>
+                  <Button variant="blue" className="shrink-0" disabled={busy === "apply"} onClick={() => void post({ action: "apply", competitionId: program.competition.id })}>{busy === "apply" ? "Mengirim…" : "Daftar Sobat Aksara"}</Button>
                 </div>
               </>
             )}
-            {applicationPending && <div role="status" className="rounded-2xl border border-warning/30 bg-warning-soft p-5"><h3 className="font-bold">Menunggu Persetujuan Admin</h3><p className="mt-2 text-sm leading-relaxed">Pengajuan Sobat Aksara kamu sedang diperiksa. {program.application?.codeMode === "CUSTOM" ? `Kode custom ${program.application.requestedCode} juga menunggu pemeriksaan.` : "Kode otomatis akan dibuat setelah pengajuan disetujui."}</p></div>}
-            {approvedWithoutCode && <div className="flex flex-col gap-3 rounded-2xl border border-warning/30 bg-warning-soft p-5"><div role="status"><h3 className="font-bold">{program.application?.codeReviewStatus === "PENDING" ? "Kode custom menunggu konfirmasi" : program.application?.codeReviewStatus === "REJECTED" ? "Kode custom ditolak" : "Pengajuan disetujui"}</h3><p className="mt-2 text-sm">{program.application?.codeReviewStatus === "PENDING" ? `Admin sedang memeriksa kode ${program.application.requestedCode}.` : program.application?.codeReviewStatus === "REJECTED" ? (program.application.codeReviewNote || "Kamu bisa mengajukan kode lain atau memakai kode otomatis.") : "Pilih kode custom atau buat kode otomatis."}</p></div>
-                {affiliate && program.application?.codeReviewStatus !== "PENDING" && <div className="flex flex-col gap-2 sm:max-w-sm"><label className="flex flex-col gap-1 text-sm font-semibold">Jenis kode<select value={codeMode} onChange={(event) => setCodeModes((current) => ({ ...current, [program.id]: event.target.value as "AUTO" | "CUSTOM" }))} className="h-11 rounded-xl border border-line bg-surface px-3"><option value="AUTO">Buat otomatis</option><option value="CUSTOM">Ajukan kode custom</option></select></label>{codeMode === "CUSTOM" && <input aria-label="Kode custom baru" value={codeDraft} onChange={(event) => setCodeDrafts((current) => ({ ...current, [program.id]: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 32) }))} minLength={5} maxLength={32} placeholder="5–32 huruf atau angka" className="h-11 rounded-xl border border-line px-3 font-mono uppercase"/>}<Button variant="blue" disabled={busy === "requestCode" || (codeMode === "CUSTOM" && codeDraft.trim().length < 5)} onClick={() => void post({ action: "requestCode", affiliateId: affiliate.id, codeMode, ...(codeMode === "CUSTOM" ? { requestedCode: codeDraft.trim() } : {}) })}>{busy === "requestCode" ? "Mengirim…" : codeMode === "CUSTOM" ? "Ajukan kode custom" : "Buat kode otomatis"}</Button></div>}
-              </div>}
-            {confirmed && affiliate && (
+            {applicationPending && <div role="status" className="rounded-2xl border border-warning/30 bg-warning-soft p-5"><h3 className="font-bold">Menunggu Persetujuan Admin</h3><p className="mt-2 text-sm leading-relaxed">Pengajuan Sobat Aksara kamu sedang diperiksa. Kode referral dibuat otomatis setelah disetujui.</p></div>}
+            {approvedWithoutCode && <div role="status" className="rounded-2xl border border-warning/30 bg-warning-soft p-5"><h3 className="font-bold">Pengajuan disetujui</h3><p className="mt-2 text-sm">Kode referralmu sedang disiapkan panitia.</p></div>}
+            {joined && affiliate && (
               <div className="flex flex-col gap-5">
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <Stat label="Kode referral" value={affiliate.code!} />
@@ -150,11 +135,12 @@ export function SobatAksaraDashboard({ programs }: { programs: Program[] }) {
                   <Stat label="Menunggu pembayaran/verifikasi" value={String(affiliate.pendingCount)} />
                   <Stat label="Bergabung" value={new Date(affiliate.joinedAt).toLocaleDateString("id-ID")} />
                 </div>
-                <div className="flex flex-wrap gap-2">
+                {program.isActive && !shareable && <p role="status" className="rounded-xl bg-warning-soft p-3 text-sm">Kode referralmu sedang dinonaktifkan panitia dan tidak bisa dipakai teman. Riwayat dan saldo tetap tersimpan.</p>}
+                {shareable && <div className="flex flex-wrap gap-2">
                   <Button variant="outline" onClick={() => void copyText(affiliate.code!, affiliate.id)}>{copiedAffiliateId === affiliate.id ? <span className="inline-flex items-center gap-2"><Icon name="check" size={16} /><span className="animate-bounce">Tersalin!</span></span> : "Salin kode"}</Button>
                   <Button variant="blue" onClick={() => { const text = `Daftar VIP ${program.competition.name} pakai kode ${affiliate.code}`; if (navigator.share) void navigator.share({ title: "Sobat Aksara", text }); else void copyText(text, affiliate.id); }}>Bagikan kode</Button>
                   {program.whatsappGroupUrl && <a href={program.whatsappGroupUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-line px-5 text-sm font-bold">Grup WhatsApp</a>}
-                </div>
+                </div>}
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <Stat label="Fee tier" value={formatRupiah(Number(affiliate.feeAmount))} />
                   <Stat label="Bonus per referral" value={formatRupiah(Number(affiliate.bonusPerReferral))} />

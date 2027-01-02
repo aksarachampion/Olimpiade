@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/layout/page-header";
+import { AksaEmote } from "@/components/brand/aksa-emote";
+import { Mascot } from "@/components/brand/mascot";
 import { Icon } from "@/components/ui/icon";
 import { Badge, ButtonLink, Card, Note } from "@/components/ui/primitives";
 import { examRules } from "@/lib/sample/kompetisi";
@@ -19,6 +21,22 @@ export const metadata: Metadata = { title: "Kompetisi Saya" };
 const difficultyLabel = { EASY: "Easy", MEDIUM: "Medium", HARD: "Hard", VERY_HARD: "Very Hard" } as const;
 
 const fmtWib = (d: Date) => new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" }).format(d);
+
+/** Dua huruf "TO" untuk mapel Try Out, tanpa ikut tanda baca. */
+const initials = (name: string) => name.slice(0, 3).replace(/[^A-Za-z0-9]+$/, "").toUpperCase();
+
+function ExamMeta({ startAt, questions, minutes }: { startAt: Date; questions: number; minutes: number }) {
+  const items = [["calendar", fmtWib(startAt)], ["clipboard", `${questions} soal`], ["clock", `${minutes} menit`]] as const;
+  return (
+    <span className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-ink-muted">
+      {items.map(([icon, text]) => (
+        <span key={icon} className="inline-flex items-center gap-1.5">
+          <Icon name={icon} size={14} /> {text}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export default async function KompetisiPage() {
   // Mapel nyata dari pendaftaran aktif; link ujian memakai ID pendaftaran mapel.
@@ -74,11 +92,23 @@ export default async function KompetisiPage() {
 
       <div className="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
         <section aria-label="Mapel saya" className="flex min-w-0 flex-col gap-3.5">
+          <div className="bg-hero-gradient relative mt-4 flex items-end gap-3 rounded-3xl text-white sm:gap-6">
+            <span aria-hidden="true" className="absolute top-5 right-6 hidden text-2xl text-[#ffc94d] sm:block">✦</span>
+            {/* Aksa sengaja sedikit keluar dari tepi atas banner. */}
+            <Mascot pose="bintang" alt="Aksa memegang buku" sizes="210px" preload className="aksa-hidup ml-2 w-24 flex-none sm:-mt-4 sm:ml-5 sm:w-52" />
+            <div className="flex min-w-0 flex-col items-start gap-3 self-center py-5 pr-5 sm:pr-10">
+              <p className="rounded-full bg-white px-4 py-1.5 text-base font-bold text-[#0b1240]">Hai, Champion! 👋</p>
+              <p className="text-sm leading-relaxed sm:text-base">
+                Baca tata tertib dan cek perangkatmu sebelum mulai. Kerjakan dengan tenang, teliti tiap soal, dan perhatikan waktunya.
+              </p>
+            </div>
+          </div>
+
           {/* Mapel yang siap dikerjakan */}
           {ready ? (
             <article className="flex flex-wrap items-center gap-5 rounded-3xl bg-brand-navy p-5 text-white sm:p-6">
               <span className="flex size-14 flex-none items-center justify-center rounded-2xl bg-brand-lime text-[15px] font-semibold text-brand-navy">
-                {ready.competitionSubject.subject.name.slice(0, 3).toUpperCase()}
+                {initials(ready.competitionSubject.subject.name)}
               </span>
               <span className="flex min-w-0 flex-[1_1_220px] flex-col gap-1.5">
                 <span className="text-xs font-bold text-brand-lime">
@@ -125,8 +155,12 @@ export default async function KompetisiPage() {
               </ButtonLink>
             </Card>
           ) : (
-            <Card className="rounded-[20px] text-sm text-ink-muted">
-              {upcoming.length > 0 ? "Belum ada ujian yang dibuka saat ini. Ruang ujian dibuka sesuai jadwal di bawah." : "Tidak ada ujian terjadwal yang tersisa untuk pendaftaranmu."}
+            <Card className="flex items-center gap-3 rounded-[20px] p-4 text-sm text-ink-muted sm:p-5">
+              <Icon name="calendar" size={28} className="flex-none text-brand-blue" />
+              <p className="min-w-0 flex-1">
+                {upcoming.length > 0 ? "Belum ada ujian yang dibuka saat ini. Ruang ujian dibuka sesuai jadwal di bawah." : "Tidak ada ujian terjadwal yang tersisa untuk pendaftaranmu."}
+              </p>
+              <AksaEmote mood="ngantuk" sizes="150px" className="mt-10 mr-4 w-24 flex-none sm:w-36" />
             </Card>
           )}
 
@@ -137,13 +171,11 @@ export default async function KompetisiPage() {
               className="flex flex-wrap items-center gap-4 rounded-[20px] border border-line bg-surface px-5 py-[18px]"
             >
               <span className="flex size-12 flex-none items-center justify-center rounded-[14px] bg-brand-blue-soft text-[13px] font-semibold text-brand-blue-deep">
-                {e.competitionSubject.subject.name.slice(0, 3).toUpperCase()}
+                {initials(e.competitionSubject.subject.name)}
               </span>
               <span className="flex min-w-0 flex-[1_1_200px] flex-col gap-1">
                 <span className="text-base font-bold">{e.competitionSubject.subject.name}</span>
-                <span className="text-[13px] text-ink-muted">
-                  {fmtWib(e.competitionSubject.windowStartAt)} · {e.competitionSubject.questionCount} soal · {e.competitionSubject.durationMinutes} menit
-                </span>
+                <ExamMeta startAt={e.competitionSubject.windowStartAt} questions={e.competitionSubject.questionCount} minutes={e.competitionSubject.durationMinutes} />
               </span>
               <span className="flex flex-wrap items-center gap-2.5">
                 <Badge tone="blue" className="px-3">
@@ -166,15 +198,14 @@ export default async function KompetisiPage() {
               className="flex flex-wrap items-center gap-4 rounded-[20px] border border-line bg-surface px-5 py-[18px]"
             >
               <span className="flex size-12 flex-none items-center justify-center rounded-[14px] bg-canvas text-[13px] font-semibold text-ink-muted">
-                {e.competitionSubject.subject.name.slice(0, 3).toUpperCase()}
+                {initials(e.competitionSubject.subject.name)}
               </span>
               <span className="flex min-w-0 flex-[1_1_200px] flex-col gap-1">
                 <span className="text-base font-bold">{e.competitionSubject.subject.name}</span>
-                <span className="text-[13px] text-ink-muted">
-                  {fmtWib(e.competitionSubject.windowStartAt)} · {e.competitionSubject.questionCount} soal · {e.competitionSubject.durationMinutes} menit
-                </span>
+                <ExamMeta startAt={e.competitionSubject.windowStartAt} questions={e.competitionSubject.questionCount} minutes={e.competitionSubject.durationMinutes} />
               </span>
-              <Badge tone={e.phase === "DONE" ? "green" : "gray"} className="px-3">
+              <Badge tone={e.phase === "DONE" ? "green" : "gray"} className="gap-1.5 px-3">
+                {e.phase === "DONE" && <Icon name="check" size={14} />}
                 {e.phase === "DONE" ? "Sudah dikumpulkan" : "Terlewat"}
               </Badge>
             </article>
@@ -209,9 +240,10 @@ export default async function KompetisiPage() {
 
         <aside className="grid min-w-0 gap-5 md:grid-cols-2 xl:grid-cols-1">
           {registration && vipBenefit?.eligible && (
-            <Card id="kisi-vip" className="flex scroll-mt-24 flex-col gap-3 md:col-span-2 xl:col-span-1">
-              <span className="flex items-center gap-3">
-                <span className="grid size-11 flex-none place-items-center rounded-[14px] bg-brand-lime text-brand-navy"><Icon name="book" /></span>
+            <Card id="kisi-vip" className="relative flex scroll-mt-24 flex-col gap-3 overflow-hidden bg-warning-soft md:col-span-2 xl:col-span-1">
+              <Mascot pose="vip" sizes="130px" className="aksa-hidup pointer-events-none absolute top-2 right-1 w-24 sm:w-28" />
+              <span className="flex min-h-24 items-center gap-3 pr-24 sm:pr-28">
+                <span className="grid size-11 flex-none place-items-center rounded-[14px] bg-[#ffc94d] text-[#0b1240]"><Icon name="star" /></span>
                 <span className="flex flex-col">
                   <h2 className="text-[17px] font-bold">Kisi-kisi VIP</h2>
                   <span className="text-xs text-ink-muted">Benefit VIP awal · urutan #{vipBenefit.ordinal}</span>

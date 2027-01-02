@@ -11,6 +11,7 @@ import { notify } from "@/server/modules/notifications/service";
 import { scoreSession } from "@/server/modules/scoring/service";
 import { SESSION_REASON_MIN, planExtension, planReset } from "./session-policy";
 import { EXAM_EVENT_TYPES, isExamViolation, type ExamEventName } from "@/lib/exam-protection";
+import { TRYOUT_SUBTESTS, shuffled } from "@/lib/tryout";
 
 /**
  * M-09 Mesin ujian. Semua waktu memakai jam SERVER (WV-22), bukan jam browser.
@@ -30,6 +31,17 @@ export async function listMyExams(userId: string, now = new Date()) {
     },
     orderBy: { competitionSubject: { windowStartAt: "asc" } },
   });
+  // Try Out: urut subtes tetap; subtes berikutnya baru tersedia setelah yang sebelumnya selesai.
+  rows.sort((a, b) =>
+    a.competitionSubject.windowStartAt.getTime() - b.competitionSubject.windowStartAt.getTime()
+    || (a.competitionSubject.subject.tryoutSubtest ?? 0) - (b.competitionSubject.subject.tryoutSubtest ?? 0));
+  const blocked = new Set<string>();
+  const openTryout = new Set<string>();
+  for (const r of rows) {
+    if (r.competitionSubject.subject.tryoutSubtest === null) continue;
+    if (openTryout.has(r.registrationId)) blocked.add(r.id);
+    else if (!r.examSession || r.examSession.status === "IN_PROGRESS") openTryout.add(r.registrationId);
+  }
   return rows.map((r) => {
     const cs = r.competitionSubject;
     const lobbyAt = new Date(cs.windowStartAt.getTime() - openBefore * 60_000);
@@ -42,7 +54,7 @@ export async function listMyExams(userId: string, now = new Date()) {
           : now < cs.windowStartAt
             ? "LOBBY" // tombol "Masuk ruang ujian" aktif, menunggu mulai
             : now <= cs.startCloseAt
-              ? "OPEN"
+              ? blocked.has(r.id) ? "UPCOMING" : "OPEN"
               : "MISSED";
     return { registrationSubjectId: r.id, competitionSubject: cs, session: r.examSession, lobbyAt, phase };
   });
@@ -110,7 +122,7 @@ export async function startExam(actor: Actor, raw: unknown) {
   const input = startSchema.parse(raw);
   const rs = await db.registrationSubject.findUnique({
     where: { id: input.registrationSubjectId },
-    include: { registration: true, competitionSubject: { include: { subject: { select: { name: true } } } }, examSession: true },
+    include: { registration: true, competitionSubject: { include: { subject: { select: { name: true, tryoutSubtest: true } } } }, examSession: true },
   });
   if (!rs || rs.registration.userId !== actor.id) throw notFound("Ujian");
   if (rs.registration.status !== "ACTIVE") throw invalidState("Pendaftaranmu belum aktif.");
@@ -121,6 +133,8 @@ export async function startExam(actor: Actor, raw: unknown) {
   }
 
   const cs = rs.competitionSubject;
+  const subtest = rs.competitionSubject.subject.tryoutSubtest;
+  if (subtest !== null) await requirePreviousSubtestsDone(rs.registrationId, subtest);
   const now = new Date();
   if (cs.packageStatus !== "LOCKED") throw invalidState("Paket soal belum siap. Hubungi panitia.");
   if (now < cs.windowStartAt) throw new AppError("WINDOW_CLOSED", "Ujian belum dimulai.");
@@ -128,8 +142,12 @@ export async function startExam(actor: Actor, raw: unknown) {
 
   // Durasi mengikuti aturan mapel (120 menit; Penalaran Skolastik 90 menit), sama dengan yang ditampilkan peserta.
   // Durasi dari jadwal mapel (selisih mulai–selesai yang diatur admin), bukan dari nama mapel.
-  const durationMinutes = rs.competitionSubject.durationMinutes;
-  const deadline = new Date(Math.min(now.getTime() + durationMinutes * 60_000, cs.windowEndAt.getTime()));
+  const durationSeconds = rs.competitionSubject.durationSeconds ?? rs.competitionSubject.durationMinutes * 60;
+  const deadline = new Date(Math.min(now.getTime() + durationSeconds * 1000, cs.windowEndAt.getTime()));
+  // Try Out: urutan soal diacak sekali per peserta dan disimpan di server, sehingga refresh tidak mengubahnya.
+  const questionOrder = subtest === null
+    ? []
+    : shuffled((await db.competitionSubjectQuestion.findMany({ where: { competitionSubjectId: cs.id }, orderBy: { questionNumber: "asc" }, select: { questionNumber: true } })).map((q) => q.questionNumber));
   try {
     return await db.examSession.create({
       data: {
@@ -140,6 +158,7 @@ export async function startExam(actor: Actor, raw: unknown) {
         deadlineAt: deadline,
         activeClientId: input.clientId,
         lastHeartbeatAt: now,
+        questionOrder,
       },
     });
   } catch (err) {
@@ -151,6 +170,28 @@ export async function startExam(actor: Actor, raw: unknown) {
     throw err;
   }
 }
+
+/** Semua subtes sebelum `subtest` harus sudah dikumpulkan; yang waktunya habis dikirim otomatis dulu. */
+async function requirePreviousSubtestsDone(registrationId: string, subtest: number) {
+  const siblings = await db.registrationSubject.findMany({
+    where: { registrationId, competitionSubject: { subject: { tryoutSubtest: { lt: subtest } } } },
+    select: { examSession: { select: { id: true, status: true, deadlineAt: true } } },
+  });
+  const grace = await getSetting("exam.grace_seconds");
+  let done = 0;
+  for (const { examSession } of siblings) {
+    if (!examSession) continue;
+    if (examSession.status === "IN_PROGRESS") {
+      if (Date.now() <= examSession.deadlineAt.getTime() + grace * 1000) continue;
+      await finalizeSubmission(examSession.id, "AUTO", examSession.deadlineAt);
+    }
+    done++;
+  }
+  if (done < subtest - 1) throw invalidState("Selesaikan subtes sebelumnya terlebih dahulu. Urutan subtes Try Out tidak bisa diubah.");
+}
+
+/** Posisi tampil (1..N) → question_number paket. Tanpa pengacakan, keduanya sama. */
+const canonicalNumber = (order: number[], position: number) => (order.length ? order[position - 1] : position);
 
 async function ownSession(actor: Actor, sessionId: string) {
   const s = await db.examSession.findUnique({ where: { id: sessionId } });
@@ -168,6 +209,7 @@ export async function getExamPaper(actor: Actor, sessionId: string, clientId: st
       where: { id: s.competitionSubjectId },
       include: {
         subject: true,
+        competition: { select: { scoringMethod: true } },
         packageQuestions: {
           orderBy: { questionNumber: "asc" },
           include: {
@@ -184,17 +226,45 @@ export async function getExamPaper(actor: Actor, sessionId: string, clientId: st
     }),
     db.examAnswer.findMany({ where: { examSessionId: s.id }, select: { questionNumber: true, selectedOptionId: true, isFlagged: true, clientSeq: true } }),
   ]);
+  const byNumber = new Map(cs.packageQuestions.map((p) => [p.questionNumber, p]));
+  const order = s.questionOrder.length ? s.questionOrder : cs.packageQuestions.map((p) => p.questionNumber);
+  const position = new Map(order.map((number, i) => [number, i + 1]));
   return {
     session: { id: s.id, status: s.status, startedAt: s.startedAt, deadlineAt: s.deadlineAt, serverNow: new Date() },
     subject: cs.subject.name,
-    questions: cs.packageQuestions.map((p) => ({
-      number: p.questionNumber,
-      content: p.question.content,
-      media: p.question.mediaFileKeys,
-      options: p.question.options,
-    })),
-    answers: answers.map((a) => ({ ...a, clientSeq: Number(a.clientSeq) })),
+    /** Event IRT: klien melaporkan soal yang sudah ditampilkan. */
+    trackShown: cs.competition.scoringMethod === "IRT_2PL",
+    questions: order.map((number, i) => {
+      const p = byNumber.get(number)!;
+      return {
+        number: s.questionOrder.length ? i + 1 : number,
+        content: p.question.content,
+        media: p.question.mediaFileKeys,
+        options: p.question.options,
+      };
+    }),
+    answers: answers.map((a) => ({ ...a, questionNumber: s.questionOrder.length ? position.get(a.questionNumber)! : a.questionNumber, clientSeq: Number(a.clientSeq) })),
   };
+}
+
+export const shownSchema = z.object({
+  clientId: z.string().min(8).max(100),
+  numbers: z.array(z.number().int().min(1).max(200)).min(1).max(200),
+});
+
+/** Catat soal yang sudah ditampilkan (event IRT) untuk membedakan "tidak ditampilkan" dari "tidak dijawab". */
+export async function markShown(actor: Actor, sessionId: string, raw: unknown) {
+  const input = shownSchema.parse(raw);
+  const s = await ownSession(actor, sessionId);
+  await assertWritable(s, input.clientId);
+  const numbers = [...new Set(input.numbers.map((n) => canonicalNumber(s.questionOrder, n)).filter((n): n is number => n !== undefined))];
+  if (numbers.length) {
+    await db.$executeRaw`
+      UPDATE exam_sessions
+      SET shown_numbers = ARRAY(SELECT DISTINCT unnest(shown_numbers || ${numbers}::int[]) ORDER BY 1)
+      WHERE id = ${s.id}::uuid AND status = 'IN_PROGRESS'`;
+  }
+  return { ok: true };
 }
 
 export const answerSchema = z.object({
@@ -225,8 +295,10 @@ export async function saveAnswer(actor: Actor, sessionId: string, raw: unknown) 
   const s = await ownSession(actor, sessionId);
   const writable = await assertWritable(s, input.clientId);
 
+  const questionNumber = canonicalNumber(s.questionOrder, input.questionNumber);
+  if (questionNumber === undefined) throw new AppError("VALIDATION", "Nomor soal tidak ada.");
   const entry = await db.competitionSubjectQuestion.findUnique({
-    where: { competitionSubjectId_questionNumber: { competitionSubjectId: s.competitionSubjectId, questionNumber: input.questionNumber } },
+    where: { competitionSubjectId_questionNumber: { competitionSubjectId: s.competitionSubjectId, questionNumber } },
     select: { questionId: true, question: { select: { options: { select: { id: true } } } } },
   });
   if (!entry) throw new AppError("VALIDATION", "Nomor soal tidak ada.");
@@ -248,7 +320,7 @@ export async function saveAnswer(actor: Actor, sessionId: string, raw: unknown) 
     if (!touched.count) throw new AppError("CONFLICT", "Sesi ujian berubah. Muat ulang halaman sebelum melanjutkan.");
     return tx.$executeRaw`
       INSERT INTO exam_answers (exam_session_id, question_number, question_id, selected_option_id, client_seq, is_flagged, answered_at)
-      VALUES (${s.id}::uuid, ${input.questionNumber}, ${entry.questionId}::uuid, ${input.selectedOptionId}::uuid, ${input.clientSeq}, ${input.isFlagged}, now())
+      VALUES (${s.id}::uuid, ${questionNumber}, ${entry.questionId}::uuid, ${input.selectedOptionId}::uuid, ${input.clientSeq}, ${input.isFlagged}, now())
       ON CONFLICT (exam_session_id, question_number) DO UPDATE
         SET selected_option_id = EXCLUDED.selected_option_id,
             client_seq = EXCLUDED.client_seq,
@@ -340,18 +412,26 @@ async function finalizeSubmission(sessionId: string, submitType: "MANUAL" | "AUT
     data: { status: "SUBMITTED", submitType, submittedAt, rowVersion: { increment: 1 } },
   });
   if (!res.count) return false;
-  const s = await db.examSession.findUniqueOrThrow({ where: { id: sessionId }, include: { competitionSubject: { include: { subject: true } } } });
+  const s = await db.examSession.findUniqueOrThrow({
+    where: { id: sessionId },
+    include: { competitionSubject: { include: { subject: true, competition: { select: { name: true } } } }, registrationSubject: { select: { registrationId: true } } },
+  });
+  // Try Out dihitung sebagai satu ujian: notifikasi setelah subtes terakhir, poin loyalti sekali per event.
+  const subtest = s.competitionSubject.subject.tryoutSubtest;
+  const label = subtest === null ? s.competitionSubject.subject.name : s.competitionSubject.competition.name;
   const points = await getSetting("loyalty.points_per_exam");
   await db.$transaction(async (tx) => {
-    await notify(tx, s.userId, "EXAM_SUBMITTED", `Jawaban ${s.competitionSubject.subject.name} tersimpan. Hasil diumumkan oleh panitia.`);
+    if (subtest === null || subtest === TRYOUT_SUBTESTS.length) {
+      await notify(tx, s.userId, "EXAM_SUBMITTED", `Jawaban ${label} tersimpan. Hasil diumumkan oleh panitia.`);
+    }
     if (points > 0) {
       await awardPoints(tx, {
         userId: s.userId,
         delta: points,
         sourceType: "EXAM_COMPLETED",
         sourceRef: s.id,
-        reason: `Menyelesaikan ujian ${s.competitionSubject.subject.name}`,
-        idempotencyKey: `exam:${s.id}`,
+        reason: `Menyelesaikan ujian ${label}`,
+        idempotencyKey: subtest === null ? `exam:${s.id}` : `exam:tryout:${s.registrationSubject.registrationId}`,
       });
     }
   });
@@ -464,7 +544,7 @@ export async function resetSession(actor: Actor, sessionId: string, reason: stri
     const s = await tx.examSession.findUnique({
       where: { id: sessionId },
       include: {
-        competitionSubject: { select: { status: true, startCloseAt: true, windowEndAt: true, durationMinutes: true, packageStatus: true } },
+        competitionSubject: { select: { status: true, startCloseAt: true, windowEndAt: true, durationMinutes: true, durationSeconds: true, packageStatus: true } },
         answers: { select: { questionNumber: true, selectedOptionId: true, isFlagged: true, answeredAt: true }, orderBy: { questionNumber: "asc" } },
         _count: { select: { rankings: true, results: true } },
       },
@@ -488,6 +568,7 @@ export async function resetSession(actor: Actor, sessionId: string, reason: stri
         activeClientId: null,
         lastHeartbeatAt: null,
         violationCount: 0,
+        shownNumbers: [],
         rowVersion: { increment: 1 },
       },
     });
@@ -566,13 +647,31 @@ export async function getExamEntry(actor: Actor, registrationSubjectId: string, 
     where: { id: registrationSubjectId },
     include: {
       registration: { select: { userId: true, status: true } },
-      competitionSubject: { include: { subject: { select: { name: true, educationLevel: { select: { name: true } } } }, competition: { select: { name: true } } } },
+      competitionSubject: { include: { subject: { select: { name: true, tryoutSubtest: true, educationLevel: { select: { name: true } } } }, competition: { select: { name: true } } } },
       examSession: { select: { id: true, status: true, deadlineAt: true, submittedAt: true } },
     },
   });
   if (!rs || rs.registration.userId !== actor.id || rs.registration.status !== "ACTIVE") return null;
   const cs = rs.competitionSubject;
   const session = rs.examSession;
+  const subtest = cs.subject.tryoutSubtest;
+  // Try Out: tautan ke subtes berikutnya (atau subtes yang harus dikerjakan lebih dulu).
+  let tryout: { order: number; total: number; nextHref: string | null; currentHref: string | null } | null = null;
+  if (subtest !== null) {
+    const siblings = await db.registrationSubject.findMany({
+      where: { registrationId: rs.registrationId },
+      select: { id: true, examSession: { select: { status: true } }, competitionSubject: { select: { subject: { select: { tryoutSubtest: true } } } } },
+    });
+    siblings.sort((a, b) => (a.competitionSubject.subject.tryoutSubtest ?? 0) - (b.competitionSubject.subject.tryoutSubtest ?? 0));
+    const next = siblings.find((x) => (x.competitionSubject.subject.tryoutSubtest ?? 0) > subtest);
+    const pending = siblings.find((x) => !x.examSession || x.examSession.status === "IN_PROGRESS");
+    tryout = {
+      order: subtest,
+      total: TRYOUT_SUBTESTS.length,
+      nextHref: next ? `/ujian/${next.id}` : null,
+      currentHref: pending && pending.id !== rs.id && (pending.competitionSubject.subject.tryoutSubtest ?? 0) < subtest ? `/ujian/${pending.id}` : null,
+    };
+  }
   const phase: "UPCOMING" | "OPEN" | "IN_PROGRESS" | "DONE" | "MISSED" = session
     ? session.status === "IN_PROGRESS" ? "IN_PROGRESS" : "DONE"
     : now < cs.windowStartAt
@@ -590,6 +689,7 @@ export async function getExamEntry(actor: Actor, registrationSubjectId: string, 
     windowEndAt: cs.windowEndAt.toISOString(),
     durationMinutes: cs.durationMinutes,
     packageReady: cs.packageStatus === "LOCKED",
+    tryout,
     phase,
     session: session ? { id: session.id, status: session.status, deadlineAt: session.deadlineAt.toISOString() } : null,
     serverNow: now.toISOString(),

@@ -528,7 +528,7 @@ participants.forEach((p, i) => {
     pending.receivedAmount = 3000;
     pending.anomaly = {
       kind: "AMOUNT_MISMATCH",
-      detail: "Provider melaporkan dana masuk Rp3.000, tagihan Rp30.000. Status ditahan NEEDS_REVIEW.",
+      detail: "Provider melaporkan dana masuk Rp3.000, tagihan Rp35.000. Status ditahan NEEDS_REVIEW.",
     };
     pending.webhooks.push(
       webhook(`WH-${pending.id.slice(4)}-9`, addMinutes(pending.createdAt, 11), "qris.payment.success", true, "Nominal tidak cocok (3000 ≠ 30000) — ditandai NEEDS_REVIEW", pending.reference, 3000),
@@ -542,7 +542,7 @@ participants.forEach((p, i) => {
     target.receivedAmount = target.amount;
     target.anomaly = {
       kind: "PAID_AFTER_EXPIRED",
-      detail: "Dana Rp30.000 diterima 47 menit setelah tagihan kedaluwarsa. Status tidak diubah otomatis.",
+      detail: "Dana Rp35.000 diterima 47 menit setelah tagihan kedaluwarsa. Status tidak diubah otomatis.",
     };
     target.webhooks.push(
       webhook(`WH-${target.id.slice(4)}-9`, t, "qris.payment.success", true, "Tagihan sudah EXPIRED — dicatat sebagai anomali", target.reference, target.amount),

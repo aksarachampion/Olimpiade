@@ -105,6 +105,7 @@ export const adminNavGroups: AdminNavGroup[] = [
       { href: "/admin/bank-soal", label: "Bank Soal", icon: "layers", ui: "UI-ADM-09" },
       { href: "/admin/soal", label: "Kelola Soal", icon: "edit", ui: "UI-ADM-10" },
       { href: "/admin/penilaian", label: "Penilaian", icon: "check", ui: "UI-ADM-12" },
+      { href: "/admin/tryout", label: "Try Out & IRT", icon: "check", ui: "UI-ADM-12", staffOnly: true },
       { href: "/admin/ranking", label: "Ranking", icon: "medal", ui: "UI-ADM-13", staffOnly: true },
       { href: "/admin/leaderboard", label: "Kelola Leaderboard", icon: "flag", staffOnly: true },
       { href: "/admin/hadiah", label: "Big & Main Reward", icon: "star", staffOnly: true },
